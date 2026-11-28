@@ -5,16 +5,25 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable
 
+CONTAINERS = {"crates", "packages", "apps", "libs", "modules", "services", "projects", "plugins"}
+DOMAINS = {"com", "org", "net", "io"}  # the start of a Java package: com.acme.app
+
 
 def parts(module: str) -> list[str]:
     """The parts of a dotted module name that say something.
 
-    Two things are dropped. In a project folder that sits inside a bigger repository
+    Four things are dropped. In a project folder that sits inside a bigger repository
     (`providers/x/src/pkg/...`) everything up to the nested `src` is the repository's layout,
-    not the code's. And a package whose name repeats (`app.app.x`) shows the name once.
+    not the code's; but a monorepo's folder of projects (`packages/x/src/...`) goes alone, because
+    the project's name says where the code is. A reverse domain (`com.acme.app...`) is not a place.
+    And a package whose name repeats (`app.app.x`) shows the name once.
     """
     names = module.split(".")
-    if "src" in names[1:]:
+    if len(names) > 2 and names[0] in CONTAINERS:
+        names = [names[1], *names[names.index("src", 2) + 1 :]] if "src" in names[2:] else names[1:]
+    elif len(names) > 3 and names[0] in DOMAINS:
+        names = names[2:]
+    elif "src" in names[1:]:
         cut = len(names) - 1 - names[::-1].index("src")
         if cut >= 1 and cut + 1 < len(names):
             names = names[cut + 1 :]

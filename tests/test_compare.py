@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from conftest import Project, compare, function, links, module
 
 A = "pkg/a.py"
@@ -31,6 +33,12 @@ def test_package_init_is_a_module_of_its_own(project: Project) -> None:
     assert module(data, "pkg/__init__.py")["name"] == "pkg.__init__"
 
 
+def lines_of(data: dict[str, Any], file: str, name: str) -> str:
+    """The function's code before, cut from the module's whole file by its line numbers, as the page does."""
+    fn, text = function(data, file, name), module(data, file)["file_before"]
+    return "\n".join(text.split("\n")[fn["bstart"] - 1 : fn["bend"]])
+
+
 def test_function_body_change_is_not_a_signature_change(project: Project) -> None:
     base = project.commit(
         {A: "def body(x):\n    return x\n\ndef sig(x):\n    return x\n\ndef same(x):\n    return x\n"}
@@ -43,7 +51,7 @@ def test_function_body_change_is_not_a_signature_change(project: Project) -> Non
     assert function(data, A, "body")["kind"] == "body"
     assert function(data, A, "sig")["kind"] == "sig"
     assert function(data, A, "sig")["now"] == "sig(x, y)"
-    assert function(data, A, "body")["src_before"] == "def body(x):\n    return x"
+    assert lines_of(data, A, "body") == "def body(x):\n    return x"
 
 
 def test_docs_only_change_is_marked(project: Project) -> None:
@@ -89,7 +97,7 @@ def test_call_guessed_by_a_unique_method_name(project: Project) -> None:
     fn = function(data, A, "run")
     assert fn["ch"] == ["pkg.b · Svc.unique_name"]
     assert fn["guessed"] == ["pkg.b · Svc.unique_name"]
-    assert data["reader"] == {"followed": 0, "guessed": 1, "missed": 0}
+    assert data["reader"] == {"followed": 0, "guessed": 1, "missed": 0, "languages": ["Python"]}
     assert next(iter(data["edges"].values()))["guessed"] == [["run", "Svc.unique_name"]]
 
 
@@ -101,13 +109,13 @@ def test_call_that_cannot_be_followed_is_counted_as_missed(project: Project) -> 
     fn = function(data, A, "run")
     assert fn["missed"] == ["s.work()"]
     assert fn["ch"] == []
-    assert data["reader"] == {"followed": 0, "guessed": 0, "missed": 1}
+    assert data["reader"] == {"followed": 0, "guessed": 0, "missed": 1, "languages": ["Python"]}
 
 
 def test_calls_into_libraries_and_builtins_are_not_counted(project: Project) -> None:
     base = project.commit({A: "def run():\n    pass\n"})
     head = project.commit({A: "import os\n\ndef run(x):\n    os.getcwd()\n    len(x)\n    x.get('k')\n"})
-    assert compare(project, base, head)["reader"] == {"followed": 0, "guessed": 0, "missed": 0}
+    assert compare(project, base, head)["reader"] == {"followed": 0, "guessed": 0, "missed": 0, "languages": ["Python"]}
 
 
 def test_emitting_an_event_runs_its_listener(project: Project) -> None:
@@ -167,7 +175,7 @@ def test_reader_totals_count_only_drawn_functions(project: Project) -> None:
     head = project.commit({A: "from pkg.quiet import one\n\ndef run():\n    one()\n    one()\n    one()\n"})
     data = compare(project, base, head)
     # The 20 calls inside the untouched module are not drawn, so they are not counted.
-    assert data["reader"] == {"followed": 3, "guessed": 0, "missed": 0}
+    assert data["reader"] == {"followed": 3, "guessed": 0, "missed": 0, "languages": ["Python"]}
 
 
 def test_reader_totals_add_up_and_use_before_side_for_deleted_functions(project: Project) -> None:
@@ -179,7 +187,7 @@ def test_reader_totals_add_up_and_use_before_side_for_deleted_functions(project:
     )
     head = project.commit({}, remove=(A,))
     data = compare(project, base, head)
-    assert data["reader"] == {"followed": 2, "guessed": 0, "missed": 0}
+    assert data["reader"] == {"followed": 2, "guessed": 0, "missed": 0, "languages": ["Python"]}
 
 
 def test_flow_steps_count_towards_the_totals(project: Project) -> None:
@@ -191,7 +199,7 @@ def test_flow_steps_count_towards_the_totals(project: Project) -> None:
     )
     data = compare(project, base, head)
     assert [s["fn"] for s in data["flows"][0]["now"]] == ["x", "mid", "leaf"]
-    assert data["reader"] == {"followed": 3, "guessed": 0, "missed": 0}
+    assert data["reader"] == {"followed": 3, "guessed": 0, "missed": 0, "languages": ["Python"]}
 
 
 def test_test_files_are_left_out(project: Project) -> None:

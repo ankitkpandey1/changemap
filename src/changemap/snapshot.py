@@ -43,31 +43,31 @@ def _decode(data: bytes) -> str:
 
 
 def load(repo: Repo, shas: list[str], cache: Cache) -> tuple[list[Snapshot], int]:
-    """Snapshots of these commits, and how many source files could not be read.
+    """Snapshots of these commits, and how many source files were not read: unparsable, or looking generated.
 
     A file that has the same blob id on both sides is parsed once.
     """
     trees = [repo.tree(sha) for sha in shas]
     paths = [readers.source_paths(tree) for tree in trees]
-    path_of = {tree[p]: p for tree, names in zip(trees, paths) for p in names}  # one path per blob
+    path_of = {tree[p]: p for tree, names in zip(trees, paths, strict=True) for p in names}  # one path per blob
     blobs = sorted(path_of)
     texts = cache.get(blobs)
     fresh: dict[str, str] = {}
     for blob, data in repo.blobs([b for b in blobs if b not in texts]):
         reader = readers.for_path(path_of[blob])
-        record = reader.parse(data) if reader and data is not None else None
+        record = reader.parse(data) if reader and data is not None and not readers.looks_generated(data) else None
         texts[blob] = fresh[blob] = base.dump(record)
     cache.put(fresh)
     records = {blob: base.load(text) for blob, text in texts.items()}
     unreadable = set()
     snapshots = []
-    for sha, tree, names in zip(shas, trees, paths):
+    for sha, tree, names in zip(shas, trees, paths, strict=True):
         good = {}
         for path in names:
             record = records[tree[path]]
             if record is None:
                 unreadable.add(path)
             else:
-                good[path] = record
+                good[path] = readers.finish(path, record)  # not cached: one blob can sit at two paths
         snapshots.append(Snapshot(repo, sha, tree, Index(good)))
     return snapshots, len(unreadable)

@@ -10,11 +10,23 @@ from __future__ import annotations
 import json
 from typing import Any, NamedTuple, Protocol
 
+MODULE = "<module>"  # the qual of the function that holds a file's top-level statements, when they make calls
+ANY_METHOD = "ANY"  # the method of a route label that answers every HTTP method: "ANY /x"
+ENTRY_KINDS = ("route", "task", "event", "main", "command")
+
 
 class Call(NamedTuple):
-    kind: str  # "name" for f(), "attr" for x.f()
+    """A call, as the language writes it. The linker decides what it runs.
+
+    kind "name" is `f()` and `new F()`. kind "attr" is `x.f()`, `X::f()` and `X.f()`; the base is the
+    receiver when it is one plain name: a variable, a class, "self" for `this`, or "self.field".
+    kind "route" is a request to another program: name "POST /x", run by whatever has that route.
+    kind "module" is a file loaded as a whole (`<script src>`): the name is the module's dotted name.
+    """
+
+    kind: str
     name: str
-    base: str | None  # the plain name `x` in x.f(), if the receiver is one
+    base: str | None
     line: int
 
 
@@ -26,16 +38,30 @@ class Func(NamedTuple):
     sig: str
     start: int  # first line, decorators included
     end: int
-    entry: tuple[str, str] | None  # ("route" | "task" | "event", label)
+    entry: tuple[str, str] | None  # (kind in ENTRY_KINDS, label); a label is unique in its module
     calls: list[Call]
     types: dict[str, str]  # local name -> class name, where the code says so
+    shown: str = ""  # the declaration as its language writes it, "f(a: A): R"; "" means "qual(sig)"
+    ctor: bool = False  # the constructor of `cls`, whatever its language calls it
+
+    def display(self) -> str:
+        return self.shown or f"{self.qual}({self.sig})"
 
 
 class Record(NamedTuple):
-    imports: dict[str, str]  # local name -> "module:name" ("module:" for `import module`)
+    # local name -> "module:name" ("module:" for `import module`, "module:*" for a star import: every name the
+    # module offers). A module starting with "/" is the exact full module name; without it the linker matches
+    # by the end of the name, which is how `./users` in one folder finds the file.
+    imports: dict[str, str]
     funcs: list[Func]
     emits: list[tuple[str, str, int]]  # (function qual, event name, line)
     consts: dict[str, str]  # NAME = literal, shortened
+    # Class -> member -> class of its value, "" for an object of a library class. The linker merges what
+    # the files of one class (a header and its source) say.
+    members: dict[str, dict[str, str]] = {}  # noqa: RUF012 (never changed)
+    bases: dict[str, list[str]] = {}  # noqa: RUF012  class -> its parents as written, nearest first
+    # Entry points registered away from the handler: (kind, label, the call that names the handler).
+    routes: list[tuple[str, str, Call]] = []  # noqa: RUF012
 
 
 class Reader(Protocol):
@@ -43,6 +69,13 @@ class Reader(Protocol):
 
     language: str  # shown to people, e.g. "Python"
     extensions: tuple[str, ...]  # e.g. (".py",)
+    # Method names that nearly every object of the language's library has (`get`, `map`). On a receiver of
+    # unknown type they are far more likely the library's than the project's, so the linker never guesses them.
+    builtins: frozenset[str]
+    # True when a type the code writes names the class exactly (Java, Rust, C++, TypeScript), so a type that no
+    # file of the project declares is a library's. False when it is a hint (Python annotations may be partial
+    # or strings), so the call stays a guess by method name.
+    exact_types: bool
 
     def is_test(self, path: str) -> bool:
         """Test files are left out of the map."""
@@ -54,7 +87,16 @@ class Reader(Protocol):
         """True for a file that stands for its folder (Python's `__init__.py`)."""
 
     def parse(self, source: bytes) -> Record | None:
-        """The file's definitions, calls and imports; None if the file cannot be read."""
+        """The file's definitions, calls and imports; None if the file cannot be read.
+
+        What it returns is cached by the file's content, so it must not depend on the path.
+        """
+
+    def finish(self, path: str, record: Record) -> Record:
+        """The record, with what needs the file's path: relative imports, entry points named by folders.
+
+        Called for every path, also with a record that came from the cache.
+        """
 
     def same_but_docs(self, a: str, b: str) -> bool:
         """True when two versions of a function differ only in comments and documentation."""
@@ -70,10 +112,31 @@ def load(text: str) -> Record | None:
     raw = json.loads(text)
     if raw is None:
         return None
-    imports, funcs, emits, consts = raw
-    return Record(imports, [_func(row) for row in funcs], [(e[0], e[1], e[2]) for e in emits], consts)
+    imports, funcs, emits, consts, members, bases, routes = raw
+    return Record(
+        imports,
+        [_func(row) for row in funcs],
+        [(e[0], e[1], e[2]) for e in emits],
+        consts,
+        members,
+        bases,
+        [(kind, label, Call(*call)) for kind, label, call in routes],
+    )
 
 
 def _func(row: list[Any]) -> Func:
     entry = (row[7][0], row[7][1]) if row[7] else None
-    return Func(row[0], row[1], row[2], row[3], row[4], row[5], row[6], entry, [Call(*c) for c in row[8]], row[9])
+    return Func(
+        row[0],
+        row[1],
+        row[2],
+        row[3],
+        row[4],
+        row[5],
+        row[6],
+        entry,
+        [Call(*c) for c in row[8]],
+        row[9],
+        row[10],
+        row[11],
+    )

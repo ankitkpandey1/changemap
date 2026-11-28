@@ -68,6 +68,7 @@ def test_the_litestar_pull_request_matches_the_sample() -> None:
 
     # 1. Only calls inside drawn functions are counted now (the sample counted the whole repository).
     total = ours["rest"].pop("reader")
+    assert total.pop("languages") == ["Python", "TypeScript/JavaScript", "HTML"]
     assert theirs["rest"].pop("reader") == {"followed": 243, "guessed": 71, "missed": 13}
     assert total == {"followed": 136, "guessed": 63, "missed": 10}
     # 2. A package's __init__.py that existed before is "changed", not "new".
@@ -95,4 +96,12 @@ def test_the_litestar_pull_request_matches_the_sample() -> None:
                     ]
                     reach["nodes"] = sorted(set(reach["nodes"]))
 
+    # 5. A function's code is not sent: the page cuts it from the module's whole file by line numbers.
+    for mod in ours["mods"].values():
+        for fn in mod["fns"]:
+            for side, key, text in (("before", "b", mod["file_before"]), ("now", "h", mod["file_now"])):
+                first, last = fn.pop(f"{key}start"), fn.pop(f"{key}end")
+                fn[f"src_{side}"] = None if first is None else "\n".join(text.split("\n")[first - 1 : last])
+    # 6. icons.tsx has a line of over 2,000 characters (inline SVG paths), so it looks generated and is not read.
+    assert ours["rest"].pop("skipped") == 1
     assert ours == theirs

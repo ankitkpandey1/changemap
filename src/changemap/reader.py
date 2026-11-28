@@ -3,19 +3,27 @@
 Only names are used; nothing is executed or imported. A call is *followed* when its target is
 certain, *guessed* when only the method name points to one class, and *missed* when it may be
 project code that could not be linked. Calls into libraries are not counted at all.
+
+The rules know no language. What a language does is said by its reader, in the record: a constructor
+is a flagged function; a class has members, parents and a module; an import is a module and a name,
+or a star (`"module:*"`) that makes every name of the module visible. Names are looked up in this
+order: the module itself; what it imports; what its star imports make visible, followed from module
+to module and including the modules that include or implement them (a header's source). A name that
+more than one module offers is never followed. Calls are linked within one language, except where a
+reader names another on purpose: a star import, a `route` call, a `module` call.
 """
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 
-from changemap.readers import module_name
-from changemap.readers.base import Call, Func, Record
+from changemap import readers
+from changemap.readers.base import ANY_METHOD, MODULE, Call, Func, Record
 
-# Method names of the built-in containers. `x.get()` on a receiver of unknown type is far more
-# likely a dict than a project class, so these are never linked by name.
-BUILTIN_METHODS = {n for t in (dict, list, str, set, bytes, tuple) for n in dir(t)}
+ANY_METHODS = {ANY_METHOD, "ALL", "ROUTE", "*"}
+MAX_DEPTH = 8  # parents followed, and re-exports
 
 
 @dataclass(frozen=True)
@@ -38,7 +46,8 @@ class Index:
     """The functions of one commit and the calls between them."""
 
     def __init__(self, records: dict[str, Record]):
-        """`records` maps the path of each readable, non-test Python file to its record."""
+        """`records` maps the path of each readable, non-test source file to its record."""
+        self.names = readers.module_names(records)  # path -> module
         self.paths: dict[str, str] = {}  # module -> path
         self.defs: dict[str, Func] = {}  # "module:Class.method" -> function
         self.by_module: dict[str, list[str]] = defaultdict(list)
@@ -50,28 +59,81 @@ class Index:
         self.missed: dict[str, list[str]] = defaultdict(list)
         self.tally: dict[str, Tally] = {}  # per function: how its calls were linked
         self._imports: dict[str, dict[str, str]] = {}
+        self._lang: dict[str, str] = {}  # module -> language
+        self._exact: dict[str, bool] = {}  # module -> are the types its language writes exact
+        self._builtins: dict[str, frozenset[str]] = {}  # module -> the method names its language's objects all have
         self._emits: list[tuple[str, str, int]] = []
+        self._named: dict[str, str] = {}  # "module:name" -> qual; a class's constructor is found by the class name
+        self._where: dict[str, list[str]] = defaultdict(list)  # name -> modules that offer it
+        self._classes: dict[str, list[str]] = defaultdict(list)  # class -> modules that declare it
+        self._members: dict[str, dict[str, dict[str, str]]] = {}  # module -> class -> member -> class
+        self._bases: dict[str, dict[str, list[str]]] = {}  # module -> class -> parents
+        self._registered: list[tuple[str, str, str, Call]] = []
         for path in sorted(records):
             self._add(path, records[path])
         self._suffixes: dict[str, list[str]] = defaultdict(list)
+        self._within: dict[str, list[str]] = defaultdict(list)  # a folder -> the modules directly in it
         for mod in self.paths:
             parts = mod.split(".")
             for i in range(len(parts)):
                 self._suffixes[".".join(parts[i:])].append(mod)
+                if i < len(parts) - 1:
+                    self._within[".".join(parts[i:-1])].append(mod)
+        self._stars: dict[str, list[str]] = {}
+        self._included_by: dict[str, list[str]] = defaultdict(list)
+        for mod, imports in self._imports.items():
+            targets = []
+            for value in imports.values():
+                if value.endswith(":*") and (found := self._star(value[:-2])):
+                    targets += [m for m in found if m != mod]
+            self._stars[mod] = list(dict.fromkeys(targets))
+            for target in self._stars[mod]:
+                self._included_by[target].append(mod)
+        self._closures: dict[str, frozenset[str]] = {}
+        self._sights: dict[str, frozenset[str]] = {}
+        self._routes: dict[tuple[str, str], list[str]] = defaultdict(list)
         self._link()
 
     def _add(self, path: str, record: Record) -> None:
-        mod = module_name(path)
+        mod = self.names[path]
+        reader = readers.for_path(path)
         self.paths[mod] = path
+        self._lang[mod] = reader.language if reader else ""
+        self._builtins[mod] = reader.builtins if reader else frozenset()
+        self._exact[mod] = reader.exact_types if reader else False
         self.consts[mod] = record.consts
         self._imports[mod] = record.imports
+        self._members[mod] = record.members
+        self._bases[mod] = record.bases
+        for cls in {*record.members, *record.bases}:
+            self._declare(mod, cls)
         for func in record.funcs:
             qual = f"{mod}:{func.qual}"
             self.defs[qual] = func
             self.by_module[mod].append(qual)
+            self._named[qual] = qual
+            self._where[func.qual].append(mod)
+            if func.cls:
+                self._declare(mod, func.cls)
             if func.entry:
                 self.entries[qual] = func.entry
+        for func in record.funcs:  # the constructor of a class is the function a call to the class runs
+            for key in {func.cls, (func.cls or "").rsplit(".", 1)[-1]} if func.ctor else ():
+                if key and f"{mod}:{key}" not in self._named:
+                    self._named[f"{mod}:{key}"] = f"{mod}:{func.qual}"
+                    self._where[key].append(mod)
         self._emits += [(f"{mod}:{q}", event, line) for q, event, line in record.emits]
+        self._registered += [(mod, kind, label, call) for kind, label, call in record.routes]
+
+    def _declare(self, mod: str, cls: str) -> None:
+        for key in {cls, cls.rsplit(".", 1)[-1]}:
+            if mod not in self._classes[key]:
+                self._classes[key].append(mod)
+
+    @property
+    def languages(self) -> set[str]:
+        """The languages of the files in this index."""
+        return set(self._lang.values())
 
     def tally_of(self, quals: set[str]) -> Tally:
         """The sum of the call tallies of these functions."""
@@ -80,30 +142,130 @@ class Index:
             total = total.plus(self.tally.get(qual, Tally()))
         return total
 
-    def _modules(self, dotted: str) -> list[str]:
-        """The project modules a dotted import name can mean, by matching its end."""
-        return self._suffixes.get(dotted, [])
+    # ---- where names are found
 
-    def _find(self, dotted: str, name: str) -> str | None:
-        """The function `name` in the project module `dotted` stands for."""
-        for mod in self._modules(dotted):
-            for qual in (f"{mod}:{name}", f"{mod}:{name}.__init__"):
-                if qual in self.defs:
+    def _modules(self, dotted: str, mod: str | None = None) -> list[str]:
+        """The project modules an import can mean. "/a.b" is exactly the module a.b; "a.b" is any module that
+        ends so. With `mod`, only the modules in the same language."""
+        if dotted.startswith("/"):
+            found = [dotted[1:]] if dotted[1:] in self.paths else []
+        else:
+            found = self._suffixes.get(dotted, [])
+        return [m for m in found if self._lang[m] == self._lang[mod]] if mod else found
+
+    def _star(self, dotted: str) -> list[str]:
+        """The modules a star import makes visible: the module itself, or else the modules in that folder."""
+        found = self._modules(dotted)
+        return found or ([] if dotted.startswith("/") else self._within.get(dotted, []))
+
+    def _closure(self, mod: str) -> frozenset[str]:
+        """The module and every module its star imports reach, one star after another."""
+        found = self._closures.get(mod)
+        if found is None:
+            seen, stack = {mod}, [mod]
+            while stack:
+                for target in self._stars.get(stack.pop(), ()):
+                    if target not in seen:
+                        seen.add(target)
+                        stack.append(target)
+            found = self._closures[mod] = frozenset(seen)
+        return found
+
+    def _sight(self, mod: str) -> frozenset[str]:
+        """The modules whose names `mod` sees: those its stars reach, and those that include or implement them."""
+        found = self._sights.get(mod)
+        if found is None:
+            reach = set(self._closure(mod))
+            for target in self._closure(mod):
+                reach.update(self._included_by.get(target, ()))
+            found = self._sights[mod] = frozenset(reach)
+        return found
+
+    def _join(self, module: str, name: str) -> str:
+        return module + name if module.endswith("/") else f"{module}.{name}"
+
+    def _offered(self, mod: str, key: str, implementers: bool = True) -> list[str]:
+        """The functions named `key` in the modules that `mod` sees through star imports."""
+        sight = self._sight(mod) if implementers else self._closure(mod)
+        return [self._named[f"{m}:{key}"] for m in self._where.get(key, ()) if m in sight]
+
+    def _exported(self, modules: list[str], name: str, local: str, depth: int = 0) -> str | None:
+        """What module(s) offer under `name`: a function of its own, or one it re-exports through a star import.
+
+        An import of the default export that finds none is the function the importer named."""
+        for want in (name, local) if name == "default" else (name,):
+            for mod in modules:
+                if (qual := self._named.get(f"{mod}:{want}")) is not None:
+                    return qual
+            if depth < MAX_DEPTH:
+                for mod in modules:
+                    found = self._offered(mod, want, implementers=False)
+                    if len(found) == 1:
+                        return found[0]
+        return None
+
+    # ---- classes
+
+    def _homes(self, mod: str, cls: str) -> list[tuple[str, str]] | None:
+        """(module, class there) for each place the class `cls` is meant in `mod`; None for a library class."""
+        if mod in self._classes.get(cls, ()):  # and the files it is declared or defined in beside this one
+            return [(mod, cls), *((m, cls) for m in self._classes[cls] if m != mod and m in self._sight(mod))]
+        imported = self._imports[mod].get(cls)
+        if imported:
+            module, _, name = imported.rpartition(":")
+            found = self._modules(module, mod)
+            if not found:
+                return None
+            return [(m, name if name and name != "default" else cls) for m in found]
+        sight = self._sight(mod)
+        homes = [(m, cls) for m in self._classes.get(cls, ()) if m in sight]
+        return homes or (
+            None if self._exact[mod] else []
+        )  # a type nobody here declares: a library's, if it is written exactly
+
+    def _method(self, mod: str, cls: str, name: str, depth: int = 0) -> str | None:
+        """The method `cls.name` as `mod` sees the class: where the class is, then its parents."""
+        homes = self._homes(mod, cls) or []
+        found = {q for m, c in homes if (q := self._named.get(f"{m}:{c}.{name}")) is not None}
+        if len(found) == 1:
+            return next(iter(found))
+        if found or depth >= MAX_DEPTH:
+            return None
+        for m, c in homes:
+            for parent in self._bases.get(m, {}).get(c, ()):
+                if (qual := self._method(m, parent, name, depth + 1)) is not None:
                     return qual
         return None
 
+    def _member(self, mod: str, cls: str, member: str) -> str | None:
+        """The class of `cls`'s member, from any file that says: "" for a library object."""
+        for m, c in self._homes(mod, cls) or []:
+            if (found := self._members[m].get(c, {}).get(member)) is not None:
+                return found
+        return None
+
+    # ---- the links
+
     def _link(self) -> None:
-        methods: dict[str, list[str]] = defaultdict(list)
-        for qual in self.defs:
+        methods: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for qual, func in self.defs.items():
             name = qual.split(":")[1]
-            if "." in name and not name.endswith("__"):
-                methods[name.rsplit(".", 1)[1]].append(qual)
+            if "." in name and not name.endswith("__") and not func.ctor:
+                methods[(self._lang[qual.split(":")[0]], name.rsplit(".", 1)[1])].append(qual)
+        for mod, kind, label, call in self._registered:  # a route named away from its handler
+            found = self._target(mod, None, {}, call, methods)
+            if found and found[0] and found[0] not in self.entries:
+                self.entries[found[0]] = (kind, label)
+        for qual, (kind, label) in sorted(self.entries.items()):
+            if kind == "route":
+                method, _, path = label.partition(" ")
+                self._routes[(ANY_METHOD if method in ANY_METHODS else method, _route_path(path))].append(qual)
         certain: set[tuple[str, str]] = set()
         for qual, func in self.defs.items():
             mod = qual.split(":")[0]
             followed = guessed = missed = 0
             for call in func.calls:
-                found = self._target(mod, func, call, methods)
+                found = self._target(mod, func.cls, func.types, call, methods)
                 if found is None:
                     continue  # a library, a builtin, or a local variable: not counted
                 target, guess = found
@@ -132,44 +294,73 @@ class Index:
                 self.ordered[qual].append((line, target))
 
     def _target(
-        self, mod: str, func: Func, call: Call, methods: dict[str, list[str]]
+        self, mod: str, cls: str | None, types: dict[str, str], call: Call, methods: dict[tuple[str, str], list[str]]
     ) -> tuple[str | None, bool] | None:
         """(target, guessed) for a call; (None, False) if missed; None if it is not counted."""
-        imports = self._imports[mod]
-        name, base = call.name, call.base
+        if call.kind == "route":
+            return self._by_route(call.name)
+        if call.kind == "module":
+            found = [q for m in self._modules(call.name) if (q := self._named.get(f"{m}:{MODULE}"))]
+            return (found[0], False) if len(found) == 1 else None
         if call.kind == "name":
-            for qual in (f"{mod}:{name}", f"{mod}:{name}.__init__"):
-                if qual in self.defs:
-                    return qual, False
-            if name not in imports:
-                return None
-            target_mod, target_name = imports[name].split(":")
-            if not self._modules(target_mod) or not target_name:
-                return None
-            found = self._find(target_mod, target_name)
-            return (found, False) if found else None
+            return self._by_name(mod, call.name)
+        if call.kind != "attr":
+            return None
+        name, base = call.name, call.base
+        imports = self._imports[mod]
         target = None
-        if base == "self" and func.cls and f"{mod}:{func.cls}.{name}" in self.defs:
-            target = f"{mod}:{func.cls}.{name}"
+        if base == "self" and cls:
+            target = self._method(mod, cls, name)
         elif base in imports:
-            target_mod, target_name = imports[base].split(":")
-            if not self._modules(target_mod):
-                return None
+            module, _, member = imports[base].rpartition(":")
             # `from pkg import mod` then mod.func(), `import pkg.mod`, or Class.method()
-            target = self._find(f"{target_mod}.{target_name}" if target_name else target_mod, name) or (
-                self._find(target_mod, f"{target_name}.{name}") if target_name else None
-            )
-        elif base in func.types:
-            cls = func.types[base]
-            if f"{mod}:{cls}.{name}" in self.defs:
-                target = f"{mod}:{cls}.{name}"
-            elif cls in imports:
-                target_mod, target_name = imports[cls].split(":")
-                target = self._find(target_mod, f"{target_name}.{name}") if target_name else None
+            where = self._modules(self._join(module, member) if member else module, mod)
+            if not where and not self._modules(module, mod):
+                return None  # a library
+            target = self._exported(where, name, base) or self._method(mod, base, name)
+        elif base is not None:
+            held = types.get(base)
+            if held is None and cls:
+                held = self._member(mod, cls, base[5:] if base.startswith("self.") else base)
+            if held == "" or (held and self._homes(mod, held) is None):
+                return None  # an object of a library class: its methods are not the project's
+            target = self._method(mod, held or base, name)
         if target:
             return target, False
         # Receiver of unknown type: go by the method name if only one class has it.
-        candidates = [] if name in BUILTIN_METHODS else methods.get(name, [])
+        candidates = [] if name in self._builtins[mod] else methods.get((self._lang[mod], name), [])
         if not candidates:
             return None
         return (candidates[0], True) if len(candidates) == 1 else (None, False)
+
+    def _by_name(self, mod: str, name: str) -> tuple[str | None, bool] | None:
+        """A call `f()` or `new F()`: in the module, in what it imports, or in what it sees through star imports."""
+        if (qual := self._named.get(f"{mod}:{name}")) is not None:
+            return qual, False
+        imported = self._imports[mod].get(name)
+        if imported:
+            module, _, member = imported.rpartition(":")
+            found = self._modules(module, mod)
+            if not found or not member:
+                return None
+            qual = self._exported(found, member, name)
+            return (qual, False) if qual else None
+        seen = self._offered(mod, name)
+        if not seen:
+            return None
+        return (seen[0], False) if len(set(seen)) == 1 else (None, False)
+
+    def _by_route(self, label: str) -> tuple[str | None, bool] | None:
+        """A request to a route: the function whose entry is that route, if there is exactly one."""
+        method, _, path = label.partition(" ")
+        key = _route_path(path)
+        found = self._routes.get((method, key)) or self._routes.get((ANY_METHOD, key))
+        if not found:
+            return None
+        return (found[0], False) if len(found) == 1 else (None, False)
+
+
+def _route_path(path: str) -> str:
+    """A route's path with every parameter (`<id>`, `{id}`, `:id`, `[id]`) as `{}`, so that routes compare."""
+    path = re.sub(r"\{[^}]*\}|<[^>]*>|\[+[^\]]*\]+|(?<=/):\w+", "{}", path.split("?")[0])
+    return path.rstrip("/") or "/"

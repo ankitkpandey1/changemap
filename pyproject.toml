@@ -9,7 +9,7 @@ description = "A clickable map of what a pull request changed: one offline HTML 
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [{ name = "The changemap authors" }]
 keywords = [
     "pull request",
@@ -28,16 +28,29 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Quality Assurance",
     "Topic :: Software Development :: Version Control :: Git",
     "Typing :: Typed",
 ]
-dependencies = []
+# Each grammar is a wheel of its own, built against the stable ABI, so it works on every Python from 3.10.
+# tree-sitter: the parser runtime every language below needs.
+# -c: C files and headers (the C++ reader reads both). -cpp: C++. -html: pages and their script tags.
+# -java, -rust: Java and Rust. -javascript, -typescript: JavaScript and TypeScript (JSX and TSX too).
+dependencies = [
+    "tree-sitter>=0.25",
+    "tree-sitter-c>=0.24",
+    "tree-sitter-cpp>=0.23.4",
+    "tree-sitter-html>=0.23.2",
+    "tree-sitter-java>=0.23.5",
+    "tree-sitter-javascript>=0.25",
+    "tree-sitter-rust>=0.24.2",
+    "tree-sitter-typescript>=0.23.2",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13"]
@@ -66,7 +79,7 @@ addopts = "-ra"
 
 [tool.ruff]
 line-length = 120
-target-version = "py39"
+target-version = "py310"
 src = ["src", "tests"]
 extend-exclude = ["prototype", "web", "examples", "skills"]
 

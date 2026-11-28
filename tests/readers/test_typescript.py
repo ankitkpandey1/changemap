@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import pytest
+
+from changemap.reader import Index
+from changemap.readers.base import Call, Func, Record
+from changemap.readers.typescript import TypeScriptReader
+
+READER = TypeScriptReader()
+
+
+def read(source: str) -> Record:
+    record = READER.parse(source.encode())
+    assert record is not None
+    return record
+
+
+def funcs(source: str) -> dict[str, Func]:
+    return {f.qual: f for f in read(source).funcs}
+
+
+def test_function_shapes_and_names() -> None:
+    found = funcs(
+        """
+export function plain(a: number): string { function inner() { hidden(); } return inner(); }
+const arrow = async (x) => x;
+let expr = function () {};
+export default () => 1;
+class Box {
+  static make() {}
+  get size() { return 1; }
+  set size(v) {}
+  constructor() {}
+  handler = () => 1;
+}
+const api = { list: () => 1, get() {}, nested: { deep() {} } };
+exports.old = function () {};
+Legacy.prototype.run = function () {};
+export const Card = ({ id }: Props) => <div />;
+export const Memo = React.memo(() => <i />);
+"""
+    )
+    assert set(found) == {
+        "plain", "arrow", "expr", "default", "Box.make", "Box.get size", "Box.set size", "Box.constructor",
+        "Box.handler", "api.list", "api.get", "api.nested.deep", "old", "Legacy.run", "Card", "Memo",
+    }  # fmt: skip
+    assert found["plain"].sig == "a: number -> string"
+    assert [c.name for c in found["plain"].calls] == [
+        "hidden",
+        "inner",
+    ]  # `inner` is not listed; its calls are `plain`'s
+    assert found["Box.make"].cls == "Box" and found["api.nested.deep"].cls == "api.nested"
+
+
+def test_lines_include_decorators_and_export() -> None:
+    found = funcs(
+        "@Controller()\nexport class A {\n  @Get('x')\n  @Auth()\n  run() {\n  }\n}\nexport const f = () => {\n}\n"
+    )
+    assert (found["A.run"].line, found["A.run"].start, found["A.run"].end) == (5, 3, 6)
+    assert (found["f"].line, found["f"].start, found["f"].end) == (8, 8, 9)
+
+
+def test_digest_ignores_comments_and_layout_only() -> None:
+    a = funcs("function f(a) { return g(a); }")["f"]
+    b = funcs("/** doc */\nfunction f(a) {\n  // why\n  return g( a )\n}")["f"]
+    c = funcs("function f(a) { return h(a); }")["f"]
+    assert a.digest == b.digest != c.digest
+    assert READER.same_but_docs("run(a) { /* x */ return 1 }", "run(a) {\n return 1; // y\n}")
+    assert not READER.same_but_docs("run(a) { return 1 }", "run(a) { return 2 }")
+
+
+def test_calls_in_written_order() -> None:
+    calls = funcs(
+        """
+class A {
+  run() { a(); this.b(); x?.c(); p.q.d(); new Foo(); ns.make(); this.r.e(); <Panel />; <div />; }
+}
+"""
+    )["A.run"].calls
+    assert [(c.kind, c.name, c.base) for c in calls] == [
+        ("name", "a", None), ("attr", "b", "self"), ("attr", "c", "x"), ("attr", "d", None),
+        ("name", "Foo", None), ("attr", "make", "ns"), ("attr", "e", "self.r"), ("name", "Panel", None),
+    ]  # fmt: skip
+
+
+def test_imports_in_every_form() -> None:
+    record = read(
+        """
+import Def, { a as b, c } from "../svc/user.js";
+import * as ns from "@/lib/x/index";
+import fs from "node:fs";
+import q = require("./q");
+const { d, e: f } = require("./m");
+const g = require("./g").h;
+export { z as y } from "./z";
+export * from "./barrel";
+"""
+    )
+    assert record.imports == {
+        "Def": "../svc/user.js:default",
+        "b": "../svc/user.js:a",
+        "c": "../svc/user.js:c",
+        "ns": "lib.x:",
+        "fs": "node.fs:default",
+        "q": "./q:",
+        "d": "./m:d",
+        "f": "./m:e",
+        "g": "./g:h",
+        "y": "./z:z",
+        "*./barrel": "./barrel:*",
+    }  # relative ones are as written: `finish` resolves them with the file's folder
+    resolved = READER.finish("web/src/a.ts", record).imports
+    assert resolved["Def"] == "/web.svc.user:default" and resolved["*./barrel"] == "/web.src.barrel:*"
+
+
+def test_types_from_parameters_properties_and_new() -> None:
+    source = """
+class A {
+  private store: Store;
+  constructor(private readonly repo: Repo<User>, plain: Plain) { this.cache = new Cache(); }
+  run(svc: ns.Service) { const q = new Queue(); const n: Net = make(); }
+}
+"""
+    found = funcs(source)
+    assert found["A.constructor"].types["repo"] == "Repo"
+    assert found["A.run"].types == {"svc": "Service", "q": "Queue", "n": "Net"}
+    assert read(source).members == {"A": {"store": "Store", "repo": "Repo", "cache": "Cache"}}
+
+
+def test_express_routes() -> None:
+    record = read(
+        """
+import { list } from "./users";
+app.get("/ping", (req, res) => { res.send(); });
+router.post("/users", auth, create);
+router.get("/users", list);
+axios.get("/users", config);
+function create() {}
+"""
+    )
+    by_entry = {f.entry: f for f in record.funcs if f.entry}
+    assert by_entry[("route", "GET /ping")].calls == [Call("attr", "send", "res", 3)]
+    assert by_entry[("route", "POST /users")].qual == "create"
+    assert record.routes == [("route", "GET /users", Call("name", "list", None, 5))]  # the handler is elsewhere
+    assert len(by_entry) == 2
+
+
+def test_nest_decorators() -> None:
+    found = funcs(
+        """
+@Controller("cats")
+export class CatsController {
+  @Get() all() {}
+  @Post(":id") one() {}
+  @OnEvent("cat.born") born() {}
+  @Cron("0 * * * *") tick() {}
+  @Process() work() {}
+}
+"""
+    )
+    assert found["CatsController.all"].entry == ("route", "GET /cats")
+    assert found["CatsController.one"].entry == ("route", "POST /cats/:id")
+    assert found["CatsController.born"].entry == ("event", "event cat.born")
+    assert found["CatsController.tick"].entry == ("task", "cron 0 * * * *")
+    assert found["CatsController.work"].entry == ("task", "process CatsController.work")
+
+
+def test_events_and_workers() -> None:
+    record = read(
+        """
+bus.on("saved", (doc) => { index(doc); });
+export function save() { bus.emit("saved", 1); socket.on("data", noop); }
+new Worker("mail", async (job) => { send(job); });
+"""
+    )
+    assert record.emits == [("save", "saved", 3)]
+    assert {f.entry for f in record.funcs if f.entry} == {("event", "event saved"), ("task", "worker mail")}
+
+
+def test_consts_are_short_literals() -> None:
+    record = read('const LIMIT = 5;\nconst NAME = "a";\nconst lower = 1;\nconst BIG = ' + '"' + "x" * 80 + '";')
+    assert record.consts["LIMIT"] == "5" and record.consts["NAME"] == '"a"'
+    assert "lower" not in record.consts and len(record.consts["BIG"]) == 60
+
+
+@pytest.mark.parametrize(
+    ("path", "test"),
+    [
+        ("src/a.test.ts", True), ("src/a.spec.tsx", True), ("src/__tests__/a.ts", True), ("src/__mocks__/a.js", True),
+        ("e2e/a.ts", True), ("cypress/a.ts", True), ("src/a.stories.tsx", True), ("src/types.d.ts", True),
+        ("dist/a.js", True), ("web/node_modules/p/a.js", True), ("vendor/a.js", True), ("a.min.js", True),
+        ("src/a.ts", False), ("src/latest.tsx", False),
+    ],
+)  # fmt: skip
+def test_is_test(path: str, test: bool) -> None:
+    assert READER.is_test(path) is test
+
+
+def test_module_names() -> None:
+    assert READER.module_name("src/svc/user.service.ts") == "src.svc.user.service"
+    assert READER.module_name("src/svc/index.tsx") == "src.svc" and READER.is_package("src/svc/index.tsx")
+    assert not READER.is_package("src/svc/user.ts")
+
+
+@pytest.mark.parametrize("source", [b"", b"function (((", b"\xff\xfe class {", b"const x = <<<", b"a\n" * 10])
+def test_bad_input_never_raises(source: bytes) -> None:
+    record = READER.parse(source)
+    assert record is None or isinstance(record, Record)
+
+
+def test_javascript_and_tsx_with_type_assertions() -> None:
+    assert "run" in funcs("const run = function (cb) { return cb(); };\nmodule.exports = { run };")
+    assert "f" in funcs("function f() { return <string>g(); }")
+
+
+def test_linker_follows_imports_this_types_and_routes() -> None:
+    files = {
+        "src/users/service.ts": "export class UserService { find(id: string) { return this.load(id); } load() {} }",
+        "src/users/index.ts": "export const make = () => 1;\n",
+        "src/api/routes.ts": (
+            'import { UserService } from "../users/service";\n'
+            'import { make } from "../users";\n'
+            "export function show(svc: UserService) { make(); return svc.find('1'); }\n"
+            'router.get("/users/:id", show);\n'
+        ),
+    }
+    index = Index({path: READER.finish(path, read(text)) for path, text in files.items()})
+    assert index.calls["src.api.routes:show"] == {"src.users:make", "src.users.service:UserService.find"}
+    assert index.calls["src.users.service:UserService.find"] == {"src.users.service:UserService.load"}
+    assert index.entries["src.api.routes:show"] == ("route", "GET /users/:id")

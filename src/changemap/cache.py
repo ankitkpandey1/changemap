@@ -1,7 +1,7 @@
 """An on-disk cache of parsed files, keyed by git blob id.
 
 A blob id names the exact bytes of a file, so a record never goes stale. The file name carries
-the changemap and Python versions, because the record's contents depend on both. The cache is
+the changemap and Python versions and the record format, because the record's contents depend on them. The cache is
 only a speed-up: if it cannot be opened or written, the tool carries on without it.
 """
 
@@ -15,6 +15,7 @@ from pathlib import Path
 
 from changemap import __version__
 
+FORMAT = 2  # the shape of a stored record; a new number starts a new file
 CHUNK = 500  # SQLite limits how many `?` one statement may hold
 
 
@@ -38,7 +39,7 @@ class Cache:
         self._db: sqlite3.Connection | None = None
         if not enabled:
             return
-        name = f"index-{__version__}-py{sys.version_info[0]}.{sys.version_info[1]}.sqlite"
+        name = f"index-{__version__}-f{FORMAT}-py{sys.version_info[0]}.{sys.version_info[1]}.sqlite"
         try:
             folder = cache_dir()
             folder.mkdir(parents=True, exist_ok=True)

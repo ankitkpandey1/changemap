@@ -71,6 +71,7 @@ def _visit(body: list[ast.stmt], prefix: str, funcs: list[Func], emits: list[tup
                     entry=entry,
                     calls=calls,
                     types=types,
+                    ctor=node.name == "__init__",
                 )
             )
 
@@ -169,6 +170,8 @@ class PythonReader:
 
     language = "Python"
     extensions: tuple[str, ...] = (".py",)
+    builtins = frozenset(n for t in (dict, list, str, set, bytes, tuple) for n in dir(t))
+    exact_types = False
 
     def is_test(self, path: str) -> bool:
         return "/tests/" in path or "/test_" in path or path.startswith("tests/") or "conftest" in path
@@ -183,6 +186,9 @@ class PythonReader:
     def parse(self, source: bytes) -> Record | None:
         """The record of a file, or None if it cannot be read."""
         return parse_source(source)
+
+    def finish(self, path: str, record: Record) -> Record:
+        return record
 
     def same_but_docs(self, a: str, b: str) -> bool:
         return same_but_docs(a, b)

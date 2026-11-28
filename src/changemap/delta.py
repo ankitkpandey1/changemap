@@ -5,18 +5,18 @@ The shape of the result is the page's own data shape; see web/src/types.ts.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any
 
 from changemap import naming, readers
 from changemap.reader import Index, Tally
-from changemap.readers import module_name
 from changemap.readers.base import Func
 from changemap.snapshot import Snapshot
 
 MAX_STEPS = 16  # a flow lists at most this many steps ...
 MAX_DEPTH = 4  # ... and goes at most this deep into the calls
 FLOW_ORDER = ["moved", "added", "removed", "touched"]
+LISTED_KINDS = ("route", "main", "command")  # entry points a person starts: listed when they reach changed code
 
 Data = dict[str, Any]
 
@@ -36,10 +36,14 @@ def changed_modules(base: Snapshot, head: Snapshot) -> dict[str, str]:
     for path in sorted(paths):
         if base.files.get(path) == head.files.get(path):
             continue
-        mod = module_name(path)
-        before, now = mod in base.index.paths, mod in head.index.paths
-        if before or now:
-            status[mod] = "changed" if before and now else "new" if now else "gone"
+        before, now = base.index.names.get(path), head.index.names.get(path)
+        if before and before == now:
+            status[before] = "changed"
+        else:  # a file that is new, deleted, or named differently now (it shares its name with another file)
+            if before:
+                status[before] = "gone"
+            if now:
+                status[now] = "new"
     return status
 
 
@@ -146,16 +150,18 @@ class Delta:
                     or bq in called_from_outside
                     or hq in called_from_outside
                     or not name.split(".")[-1].startswith("_"),
-                    "before": f"{name}({bf.sig})" if bf else None,
-                    "now": f"{name}({hf.sig})" if hf else None,
+                    "before": bf.display() if bf else None,
+                    "now": hf.display() if hf else None,
                     "bline": bf.line if bf else None,
                     "hline": hf.line if hf else None,
                     "cb": self._calls_of(self.b, bq) if bq else [],
                     "ch": self._calls_of(self.h, hq) if hq else [],
                     "missed": sorted(set(side.missed.get(qual, []))),
                     "guessed": sorted(self._label(t) for t in side.calls.get(qual, ()) if (qual, t) in side.guessed),
-                    "src_before": src_before,
-                    "src_now": src_now,
+                    "bstart": bf.start if bf and self.base.text(b_paths or "") is not None else None,
+                    "bend": bf.end if bf and self.base.text(b_paths or "") is not None else None,
+                    "hstart": hf.start if hf and self.head.text(h_paths or "") is not None else None,
+                    "hend": hf.end if hf and self.head.text(h_paths or "") is not None else None,
                     "docs_only": readers.same_but_docs(h_paths or b_paths or "", src_before, src_now),
                 }
             )
@@ -276,7 +282,7 @@ class Delta:
             [
                 route(self.h, q)
                 for q in self.h.entries
-                if self.h.entries[q][0] == "route"
+                if self.h.entries[q][0] in LISTED_KINDS
                 and q in self.b.entries
                 and (q in changed or self.h.calls.get(q, set()) & changed)
             ]
@@ -315,10 +321,20 @@ class Delta:
         walk(start, 0)
         return out
 
+    def _flow_keys(self, index: Index) -> dict[str, str]:
+        """The entry points of a commit by label. A route's label says which route it is; the label of
+        another kind (`main` of two programs) is shared, so it gets the module: "main · app.cli"."""
+        count = Counter(label for kind, label in index.entries.values() if kind != "route")
+        return {
+            label
+            if kind == "route" or count[label] == 1
+            else f"{label} · {naming.short(self._display(module_of(q)))}": q
+            for q, (kind, label) in index.entries.items()
+        }
+
     def flows(self) -> list[Data]:
         """Entry points the change adds, removes, moves or reaches into, with steps before and now."""
-        before = {label: q for q, (_, label) in self.b.entries.items()}
-        now = {label: q for q, (_, label) in self.h.entries.items()}
+        before, now = self._flow_keys(self.b), self._flow_keys(self.h)
         out = []
         for label in sorted(set(before) | set(now)):
             b, h = before.get(label), now.get(label)
@@ -368,7 +384,14 @@ def build(base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: in
         "hsha": head.sha,
         "hidden": delta.hidden,
         "flows": flows,
-        "reader": {"followed": totals.followed, "guessed": totals.guessed, "missed": totals.missed},
+        "reader": {
+            "followed": totals.followed,
+            "guessed": totals.guessed,
+            "missed": totals.missed,
+            "languages": [
+                r.language for r in readers.READERS if r.language in {*base.index.languages, *head.index.languages}
+            ],
+        },
         "counts": {k: sum(1 for v in delta.status.values() if v == k) for k in ("new", "gone", "changed")},
         "title": title,
     }

@@ -101,7 +101,7 @@ class WorkingRepo(Repo):
             done = self.git("hash-object", "--stdin-paths", data="".join(n + "\n" for n in crlf).encode())
             ids = done.stdout.decode().split()
             if done.returncode == 0 and len(ids) == len(crlf):
-                out.update(zip(crlf, ids))
+                out.update(zip(crlf, ids, strict=True))
             else:
                 out.update({n: _git_hash((self.path / n).read_bytes()) for n in crlf})
         return out
@@ -144,7 +144,9 @@ def _key(mod: Data) -> str:
 
 def _print(mod: Data) -> tuple[str, str, dict[str, str]]:
     """A fingerprint of one drawn module: its status, its file text now, each of its functions."""
-    return mod["status"], _digest(mod.get("file_now")), {f["name"]: _digest(f) for f in mod["fns"]}
+    text = mod.get("file_now") or ""
+    code = {f["name"]: "\n".join(text.split("\n")[f["hstart"] - 1 : f["hend"]]) for f in mod["fns"] if f.get("hstart")}
+    return mod["status"], _digest(text), {f["name"]: _digest([f, code.get(f["name"])]) for f in mod["fns"]}
 
 
 def fresh(before: Data | None, data: Data, files: Sequence[str], at: str) -> Data:
