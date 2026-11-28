@@ -349,7 +349,7 @@ function summary(data: Data, id: string) {
   return out.join("; ") || "Not edited";
 }
 
-function CallList({ data, calls, side, go, own, guessed }: { data: Data; calls: Call[]; side: "a" | "b"; go: Props["go"]; own?: boolean; guessed?: Set<string> }) {
+function CallList({ data, calls, side, go, own }: { data: Data; calls: Call[]; side: "a" | "b"; go: Props["go"]; own?: boolean }) {
   if (!calls.length) return <p className="mut">None found. The script follows direct calls and emitted events; a call through an object it cannot type is not seen.</p>;
   const order = { now: 0, before: 1, both: 2 };
   return (
@@ -374,7 +374,7 @@ function CallList({ data, calls, side, go, own, guessed }: { data: Data; calls: 
               )}
               <span className="mut">{data.mods[mod].name}</span>
               <code>{fn}</code>
-              {side === "b" && guessed?.has(`${data.mods[mod].name} · ${fn}`) && <span className="tag t-guess">matched by name</span>}
+              {c.guess && <span className="tag t-guess">matched by name</span>}
               {own && side === "a" && (
                 <>
                   <ArrowRight size={13} aria-label="calls" />
@@ -581,7 +581,7 @@ function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; in
       )}
       {(!f.route || calls.some((c) => c.b === view.id && c.fb === f.name)) && <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.fb === f.name)} side="a" go={go} />}
       <h3>Calls</h3>
-      <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.fa === f.name)} side="b" go={go} guessed={new Set(f.guessed)} />
+      <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.fa === f.name)} side="b" go={go} />
       {!!f.missed?.length && (
         <>
           <h3>Calls the script could not follow</h3>
@@ -628,6 +628,7 @@ function LinkView({ data, arrow, go }: Props) {
             <button className="linkish" onClick={() => go(fn(c.b, c.fb))}>
               <code>{c.fb}</code>
             </button>
+            {c.guess && <span className="tag t-guess">matched by name</span>}
             <span className={`when w-${c.when}`}>{c.when === "now" ? "new call" : c.when === "before" ? "call removed" : "as before"}</span>
           </div>
         ))}
@@ -635,9 +636,11 @@ function LinkView({ data, arrow, go }: Props) {
   );
 }
 
-function StepCard({ data, s, i, side, go }: { data: Data; s: Step; i: number; side: "before" | "now"; go: Props["go"] }) {
+const stepKey = (s: Step) => `${s.mod}\u0000${s.fn}`;
+
+function StepCard({ data, s, i, side, lone, go }: { data: Data; s: Step; i: number; side: "before" | "now"; lone: boolean; go: Props["go"] }) {
   const kind = s.st === "same" ? "other" : s.st === "changed" ? "changed" : side === "now" ? "new" : "gone";
-  const word = s.st === "same" ? "not edited" : s.st === "changed" ? (side === "now" ? "code changed" : "as it was, before the edit") : side === "now" ? "new here" : "gone";
+  const word = s.st === "same" ? "not edited" : s.st === "changed" ? (side === "now" ? "code changed" : "as it was, before the edit") : side === "now" ? "new code" : "code deleted";
   const index = s.m ? data.mods[s.m].fns.findIndex((f) => f.name === s.fn) : -1;
   const body = (
     <>
@@ -646,6 +649,12 @@ function StepCard({ data, s, i, side, go }: { data: Data; s: Step; i: number; si
         <span className="mut small">{s.mod}</span>
         <code>{s.fn}</code>
         <span className="small">{word}</span>
+        {(lone || s.g) && (
+          <span className="step-tags">
+            {lone && <span className="tag t-flow">{side === "now" ? "new in this flow" : "no longer runs"}</span>}
+            {s.g && <span className="tag t-guess">matched by name</span>}
+          </span>
+        )}
       </span>
     </>
   );
@@ -659,20 +668,26 @@ function StepCard({ data, s, i, side, go }: { data: Data; s: Step; i: number; si
 }
 
 /** Two or more unedited steps in a row fold into one row; the steps keep their true numbers. */
-function FlowCol({ data, side, steps, go }: { data: Data; side: "before" | "now"; steps: Step[]; go: Props["go"] }) {
+function FlowCol({ data, side, steps, other, go }: { data: Data; side: "before" | "now"; steps: Step[]; other: Step[]; go: Props["go"] }) {
   const [opened, setOpened] = useState<Set<number>>(() => new Set());
+  const there = new Set(other.map(stepKey));
+  const lone = (s: Step) => !there.has(stepKey(s));
   const out: ReactNode[] = [];
   for (let i = 0; i < steps.length; i++) {
+    const start = i;
     let j = i;
-    while (j < steps.length && steps[j].st === "same") j++;
-    if (j - i >= 2 && !opened.has(i)) {
+    // only a step that is unedited and also runs on the other side can be folded away
+    while (j < steps.length && steps[j].st === "same" && !lone(steps[j])) j++;
+    const card = (k: number) => <StepCard key={k} data={data} s={steps[k]} i={k} side={side} lone={lone(steps[k])} go={go} />;
+    if (j - start < 2) out.push(card(start));
+    else if (opened.has(start)) for (let k = start; k < j; k++) out.push(card(k));
+    else
       out.push(
-        <button key={i} className="step step-fold" onClick={() => setOpened(new Set(opened).add(i))}>
-          {j - i} steps not edited
+        <button key={start} className="step step-fold" onClick={() => setOpened(new Set(opened).add(start))}>
+          {j - start} steps not edited
         </button>,
       );
-      i = j - 1;
-    } else out.push(<StepCard key={i} data={data} s={steps[i]} i={i} side={side} go={go} />);
+    if (j - start >= 2) i = j - 1;
   }
   return <>{out}</>;
 }
@@ -697,7 +712,7 @@ function FlowView({ data, view, go }: Props & { view: { kind: "flow"; index: num
     return (
       <div className="flow-col">
         <div className="flow-head">{side === "before" ? "Before" : "Now"}</div>
-        {steps.length ? <FlowCol key={view.index + side} data={data} side={side} steps={steps} go={go} /> : <div className="step empty">{side === "before" ? "Did not exist" : "Removed"}</div>}
+        {steps.length ? <FlowCol key={view.index + side} data={data} side={side} steps={steps} other={f[side === "now" ? "before" : "now"]} go={go} /> : <div className="step empty">{side === "before" ? "Did not exist" : "Removed"}</div>}
       </div>
     );
   };

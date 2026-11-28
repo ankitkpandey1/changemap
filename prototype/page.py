@@ -42,6 +42,7 @@ node = lambda m: m if m in status else "pkg:" + strip(m)[0]
 
 def fn_edges(tree):
     out = defaultdict(list)
+    names = defaultdict(set)  # arrow -> function pairs on it that were linked by name only
     for a, bs in tree.calls.items():
         ma = a.split(":")[0]
         for b in bs:
@@ -51,10 +52,12 @@ def fn_edges(tree):
             na, nb = node(ma), node(mb)
             if na != nb:
                 out[(na, nb)].append((a.split(":")[1], b.split(":")[1]))
-    return out
+                if (a, b) in tree.guessed:
+                    names[(na, nb)].add((a.split(":")[1], b.split(":")[1]))
+    return out, names
 
 
-eb, eh = fn_edges(base), fn_edges(head)
+(eb, gb), (eh, gh) = fn_edges(base), fn_edges(head)
 keys = [k for k in set(eb) | set(eh) if (k in eb) != (k in eh) or (k[0] in status and k[1] in status)]
 hidden = len(set(eb) | set(eh)) - len(keys)
 nodes = sorted({n for k in keys for n in k} | set(status))
@@ -157,7 +160,8 @@ edges = {}
 for i, k in enumerate(sorted(keys)):
     when = "both" if k in eb and k in eh else "before" if k in eb else "now"
     edges[f"e{i}"] = dict(a=nid[k[0]], b=nid[k[1]], when=when, first=k in first_pairs,
-                          before=sorted(set(eb.get(k, []))), now=sorted(set(eh.get(k, []))))
+                          before=sorted(set(eb.get(k, []))), now=sorted(set(eh.get(k, []))),
+                          guessed=sorted(gb.get(k, set()) | gh.get(k, set())))
 
 ekey = {(nodes_k[0], nodes_k[1]): eid for eid, nodes_k in ((eid, k) for eid, k in zip([f"e{i}" for i in range(len(keys))], sorted(keys)))}
 
@@ -200,16 +204,16 @@ def steps(tree, other, start):
     """What an entry point runs, in the order the calls are written. Depth first, each function once."""
     out, seen = [], set()
 
-    def walk(q, depth):
+    def walk(q, depth, guess=False):
         if q in seen or len(out) >= 16 or depth > 4:
             return
         seen.add(q)
         m, fn = q.split(":")
         n = node(m)
         st = "same" if q in other.defs and other.defs[q][2] == tree.defs[q][2] else ("changed" if q in other.defs else "only")
-        out.append(dict(m=nid.get(n), mod=short(m) if m in status else n[4:], fn=fn, d=depth, st=st))
+        out.append(dict(m=nid.get(n), mod=short(m) if m in status else n[4:], fn=fn, d=depth, st=st, **({"g": True} if guess else {})))
         for _, t in sorted(set(tree.ordered.get(q, ()))):
-            walk(t, depth + 1)
+            walk(t, depth + 1, (q, t) in tree.guessed)
     walk(start, 0)
     return out
 
@@ -287,8 +291,9 @@ if "<svg" not in r.stdout:
     sys.exit("dot failed: " + r.stderr[:500])
 svg = r.stdout[r.stdout.index("<svg"):]
 
+assert head.followed_sites + head.guessed_sites + head.unresolved == head.total, "reader totals do not add up"
 DATA = dict(mods=mods, edges=edges, gone_routes=gone_routes, new_routes=new_routes, touched_routes=touched_routes,
-            repo=REPO, bsha=BSHA, hsha=HSHA, hidden=hidden, flows=flows(), reader=dict(followed=head.total - head.unresolved - len(head.guessed), guessed=len(head.guessed), missed=head.unresolved),
+            repo=REPO, bsha=BSHA, hsha=HSHA, hidden=hidden, flows=flows(), reader=dict(followed=head.followed_sites, guessed=head.guessed_sites, missed=head.unresolved),
             counts={k: sum(1 for v in status.values() if v == k) for k in ("new", "gone", "changed")})
 if os.environ.get("CHANGEMAP_JSON"):  # the data alone, for the React page in web/
     DATA["title"] = sys.argv[2] if len(sys.argv) > 2 else ""

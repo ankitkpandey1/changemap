@@ -410,6 +410,7 @@ export function App({ data }: { data: Data }) {
             <span><i className="ln l-now" />new call</span>
             <span><i className="ln l-before" />call removed</span>
             <span><i className="ln l-mixed" />calls added and removed</span>
+            <span><i className="ln l-guess" />matched by name only</span>
             <span className="mut">+3 −1 ~2 = functions added, removed, changed</span>
             <span className="mut">Click a box to open it, its title to close it. An arrow means “calls”.</span>
             <a href="https://github.com/ankitkpandey1/changemap/issues/new?template=feedback.yml" target="_blank" rel="noreferrer">Feedback</a>

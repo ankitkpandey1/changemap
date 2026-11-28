@@ -45,8 +45,8 @@
     --dots: #2a3038;
     --mask: rgba(20, 23, 28, 0.7);
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-    --word-add: #2a6b40;
-    --word-del: #7a2e29;
+    --word-add: #3b8f5a;
+    --word-del: #b5483f;
   }
 }
 :root[data-theme="dark"] {
@@ -69,8 +69,8 @@
   --dots: #2a3038;
   --mask: rgba(20, 23, 28, 0.7);
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  --word-add: #2a6b40;
-  --word-del: #7a2e29;
+  --word-add: #3b8f5a;
+  --word-del: #b5483f;
   }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -80,7 +80,6 @@ a { color: var(--blue); }
 button { font: inherit; color: inherit; }
 button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 .mut { color: var(--mut); }
-.plain { font-weight: 400; text-transform: none; letter-spacing: 0; }
 
 .app { height: 100%; display: flex; flex-direction: column; }
 header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
@@ -162,7 +161,6 @@ aside { width: 420px; max-width: 45vw; overflow: auto; background: var(--card); 
 .s-before { background: var(--red-solid); }
 
 .map-top { position: absolute; left: 12px; top: 12px; right: 64px; display: flex; align-items: center; gap: 10px; pointer-events: none; }
-.hint { padding: 6px 12px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 12.5px; color: var(--mut); box-shadow: var(--shadow); }
 .pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); cursor: pointer; font-weight: 500; font-size: 13px; box-shadow: var(--shadow); }
 .pill:hover { border-color: var(--blue); color: var(--blue); }
 .legend { position: absolute; left: 12px; bottom: 12px; right: 230px; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; pointer-events: none; box-shadow: var(--shadow); }
@@ -170,6 +168,7 @@ aside { width: 420px; max-width: 45vw; overflow: auto; background: var(--card); 
 .legend i { width: 16px; height: 12px; border-radius: 3px; border: 1.5px solid var(--grey-line); background: var(--card); }
 .legend i.ln { height: 0; border: 0; border-top: 2.5px solid; border-radius: 0; }
 .legend i.l-before { border-top-style: dashed; }
+.legend i.l-guess { border-top-style: dotted; border-top-width: 3px; border-top-color: var(--edge); }
 .l-now { border-color: var(--green) !important; }
 .l-mixed { border-color: var(--amber-line) !important; }
 .note { padding: 8px 10px; border-radius: 8px; background: var(--amber-bg); }
@@ -258,6 +257,8 @@ button.dl-fold { width: 100%; min-width: 0; min-height: 32px; padding: 4px 12px;
 .walk { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; }
 .walk .btn { min-height: 32px; padding: 0 10px; }
 .walk .btn:disabled { opacity: 0.4; cursor: default; }
+.t-flow { color: var(--blue); border-color: var(--blue); font-size: 11.5px; padding: 0 7px; }
+.step-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
 .t-guess { background: var(--bg); color: var(--mut); font-size: 11.5px; padding: 0 7px; }
 .missed { margin: 6px 0; padding-left: 18px; }
 .legend a { pointer-events: auto; }

@@ -160,6 +160,9 @@ class Tree:
         self.total = 0
         self.ordered = defaultdict(list)  # qual -> resolved callees in the order the calls are written
         self.guessed = set()              # (caller, callee) pairs linked by method name only
+        self.guessed_sites = 0            # call sites linked by method name only
+        self.followed_sites = 0           # call sites linked for certain
+        certain = set()                   # pairs some call site links for certain
         self.missed = defaultdict(list)   # qual -> calls that may be project code but could not be linked
         methods = defaultdict(list)
         for d in self.defs:
@@ -218,9 +221,14 @@ class Tree:
                     self.ordered[q].append((line, tgt))
                     if guess:
                         self.guessed.add((q, tgt))
+                        self.guessed_sites += 1
+                    else:
+                        self.followed_sites += 1
+                        certain.add((q, tgt))
                 else:
                     self.unresolved += 1
                     self.missed[q].append(f"{base}.{name}()" if kind == "attr" else f"{name}()")
+        self.guessed -= certain  # a pair that is also called for certain is not a guess
         # emitting an event runs its listeners: draw that as a call
         listeners = defaultdict(list)
         for q, (kind, label) in self.entries.items():

@@ -44,6 +44,8 @@ export interface Link {
   first: boolean;
   before: [string, string][];
   now: [string, string][];
+  /** pairs, on either side, that were linked by method name only */
+  guessed?: [string, string][];
 }
 
 export interface Reach {
@@ -80,6 +82,8 @@ export interface Step {
   d: number;
   /** same on both sides, changed, or only on this side */
   st: "same" | "changed" | "only";
+  /** reached through a call linked by method name only */
+  g?: boolean;
 }
 
 export interface Flow {

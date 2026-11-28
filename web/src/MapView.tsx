@@ -205,7 +205,8 @@ export function MapView({ data, layout, open, mode, focus, picked, badges, seen,
           style: {
             stroke: color,
             strokeWidth: picked === a.id ? 4 : kind === "both" ? 1.3 : 2.2,
-            strokeDasharray: kind === "before" && mode === "change" ? "6 5" : undefined,
+            strokeDasharray: kind === "before" && mode === "change" ? "6 5" : a.guessed === a.calls.length ? "1.5 5" : undefined,
+            strokeLinecap: a.guessed === a.calls.length ? "round" : undefined,
           },
           markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
         };

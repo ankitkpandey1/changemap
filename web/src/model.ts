@@ -16,6 +16,8 @@ export interface Call {
   b: string;
   fb: string;
   when: "before" | "now" | "both";
+  /** linked by method name only */
+  guess: boolean;
 }
 
 const callCache = new WeakMap<Data, Call[]>();
@@ -25,21 +27,23 @@ export function allCalls(data: Data): Call[] {
   const hit = callCache.get(data);
   if (hit) return hit;
   const out: Call[] = [];
-  const add = (a: string, b: string, before: string[][], now: string[][]) => {
+  const add = (a: string, b: string, before: string[][], now: string[][], guessed: string[][] = []) => {
     const key = (p: string[]) => p.join("\u0000");
+    const named = new Set(guessed.map(key));
     const was = new Set(before.map(key));
     const is = new Set(now.map(key));
     for (const k of new Set([...was, ...is])) {
       const [fa, fb] = k.split("\u0000");
-      out.push({ a, fa, b, fb, when: was.has(k) && is.has(k) ? "both" : is.has(k) ? "now" : "before" });
+      out.push({ a, fa, b, fb, when: was.has(k) && is.has(k) ? "both" : is.has(k) ? "now" : "before", guess: named.has(k) });
     }
   };
-  for (const e of Object.values(data.edges)) add(e.a, e.b, e.before, e.now);
+  for (const e of Object.values(data.edges)) add(e.a, e.b, e.before, e.now, e.guessed);
   // calls that stay inside one module are only recorded on the changed functions
   for (const [id, m] of Object.entries(data.mods)) {
     const inside = (list: string[], fn: string) =>
       list.map((c) => c.split(" · ")).filter(([mod]) => mod === m.name).map(([, callee]) => [fn, callee]);
-    add(id, id, m.fns.flatMap((f) => inside(f.cb, f.name)), m.fns.flatMap((f) => inside(f.ch, f.name)));
+    const named = m.fns.flatMap((f) => inside(f.guessed ?? [], f.name));
+    add(id, id, m.fns.flatMap((f) => inside(f.cb, f.name)), m.fns.flatMap((f) => inside(f.ch, f.name)), named);
   }
   callCache.set(data, out);
   return out;
@@ -169,6 +173,8 @@ export interface Arrow {
   added: number;
   gone: number;
   kept: number;
+  /** how many of the calls were linked by method name only */
+  guessed: number;
   calls: Call[];
 }
 
@@ -181,10 +187,11 @@ export function arrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
     const t = rep(data, open, c.b, c.fb);
     if (s === t) continue;
     const id = `${s}>${t}`;
-    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, calls: [] };
+    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, calls: [] };
     if (c.when === "now") a.added++;
     else if (c.when === "before") a.gone++;
     else a.kept++;
+    if (c.guess) a.guessed++;
     a.calls.push(c);
     out.set(id, a);
   }
