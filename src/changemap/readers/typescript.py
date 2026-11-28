@@ -979,8 +979,9 @@ def _parents(node: Node) -> list[str]:
     found = []
     for heritage in (c for c in node.children if c.type == "class_heritage"):
         for clause in heritage.named_children:
-            for value in clause.children_by_field_name("value") if clause.type == "extends_clause" else [clause]:
-                ref = _reference(_bare(value), 0) if clause.type == "extends_clause" else None
+            extends = clause.type == "extends_clause"
+            for value in clause.children_by_field_name("value") if extends else clause.named_children:
+                ref = _reference(_bare(value), 0) if extends else None
                 found.append(ref.name if ref else _named_type(value) or "")
     return [name for name in found if name]
 

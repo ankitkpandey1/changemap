@@ -252,3 +252,18 @@ def test_same_input_gives_the_same_data(project: Project) -> None:
     base = project.commit({A: "def f():\n    pass\n", B: "def g():\n    pass\n"})
     head = project.commit({A: "from pkg.b import g\n\ndef f():\n    g()\n"})
     assert compare(project, base, head) == compare(project, base, head)
+
+
+def test_typed_receiver_follows_the_one_class_that_implements_the_method(project: Project) -> None:
+    repo = "export interface Repo { find(): void }\nexport class Mem implements Repo { find() {} }\n"
+    other = "export class Lib2 { go() {} }\nexport class Mine extends Parent {}\n"
+    base = project.commit({"src/repo.ts": repo, "src/other.ts": other, "src/run.ts": "export function run() {}\n"})
+    head = project.commit(
+        {
+            "src/run.ts": 'import { Repo } from "./repo";\nimport { Mine } from "./other";\n'
+            "export function run(r: Repo, m: Mine) { r.find(); m.go(); }\n"
+        }
+    )
+    counts = compare(project, base, head)["reader"]
+    # `find` is defined by the one class that implements `Repo`; `Mine` may inherit `go` from a library parent
+    assert (counts["followed"], counts["guessed"], counts["missed"]) == (1, 0, 0)
