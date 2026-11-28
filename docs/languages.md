@@ -13,14 +13,24 @@ ignores comments and layout. How calls are linked is the same for all of them: s
 
 Files: `.py`.
 
-- Reads functions, methods, classes, imports, named constants, and types from annotated
-  parameters and `x = Class()`.
+- Reads functions, methods, classes, imports (relative ones are resolved from the file's place,
+  and standard library modules are never taken for project files), named constants, and what
+  each name holds: annotated parameters, `x = Class()`, `self.attr` set in `__init__` or
+  annotated in the class, module-level variables, dataclass and NamedTuple fields, `with`
+  targets, `for` targets over a typed list, and a name checked with `isinstance`. A function's
+  declared return type, or the class a function plainly returns, types what `f()` gives back.
+- Followed through: `self`, `cls`, `super()`, class and static methods, properties,
+  `module.Class`, and imported variables. A name given two different classes is not typed.
 - Entry points: HTTP decorators with a path (`get`, `post`, `put`, `patch`, `delete`, `route`,
-  `websocket`, `head`), `task` and `shared_task`, `listener("name")` event handlers. `emit("name")`
-  calls are recorded as emitted events.
+  `websocket`, `head`, with the prefix of a router made in the same file); Django `path()` and
+  `re_path()` (also `.as_view()`) and DRF `router.register()`; management commands (named from
+  their file); `task` and `shared_task`; Django signals (`@receiver`, `.connect`); click and typer
+  commands; `if __name__ == "__main__":`. `emit("name")` calls are recorded as emitted events.
+- Module-level code is one function, `<module>`.
 - Left out as tests: `tests/`, `test_*` and `conftest` files.
-- Misses: calls on untyped values, decorators that wrap or register in ways the patterns above
-  do not cover.
+- Misses: calls on untyped values, dynamic attributes and managers, and the prefix of a router
+  or `include()` that lives in another file (a file is read on its own). `[project.scripts]` is
+  not read.
 
 ## TypeScript and JavaScript
 
@@ -42,12 +52,20 @@ Files: `.ts .tsx .mts .cts .js .jsx .mjs .cjs`.
 Files: `.java`.
 
 - Reads classes, interfaces, enums, records, constructors, fields (their types resolve calls made
-  through them), parents and interfaces. Overloads are one entry.
-- Entry points: Spring `@GetMapping` and friends and `@RequestMapping`, JAX-RS verbs with
-  `@Path`, `@EventListener`, Kafka, Rabbit and JMS listeners, `@Scheduled`, `@Async`, and
-  `public static void main(String[])`.
+  through them), parents and interfaces. Overloads are one entry; if they return different
+  things, the return type is left unknown.
+- Types: declared types, `var` from `new`, a cast or a call, and the declared return type of a
+  method, so `a.b().c()` and builder chains are followed. A capitalised name that no file
+  declares (`System.out`, `List.of`) is a library, not a guess.
+- Class setup: static blocks, enum constants and static field values are one function named
+  `Class (static setup)`; instance field values and instance initialisers are `Class (field setup)`.
+- Entry points: Spring `@GetMapping` and friends and `@RequestMapping`, functional routes
+  (`route().GET("/x", h::list)`), JAX-RS verbs with `@Path`, `@EventListener`, Kafka, Rabbit and
+  JMS listeners, `@Scheduled`, `@Async`, `CommandLineRunner` and `ApplicationRunner`, picocli
+  `@Command` classes, and `public static void main(String[])`.
 - Left out: `src/test`, and files ending `Test.java`, `Tests.java`, `IT.java`.
-- Misses: reflection, and wiring done in configuration files.
+- Misses: reflection, wiring done in configuration files, lambda parameters, and calls on
+  values whose type is a type variable.
 
 ## Rust
 
