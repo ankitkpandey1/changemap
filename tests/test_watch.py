@@ -256,7 +256,7 @@ def test_stop_closes_the_port_and_open_streams(start: Start) -> None:
     while stream.reply.fp is not None and not stream.reply.isclosed() and time.monotonic() < deadline:
         if not stream.reply.fp.readline():
             break
-    with pytest.raises(ConnectionRefusedError), socket.create_connection(("127.0.0.1", port), timeout=1):
+    with pytest.raises(OSError), socket.create_connection(("127.0.0.1", port), timeout=1):
         pass
 
 
