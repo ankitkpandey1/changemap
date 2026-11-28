@@ -173,6 +173,99 @@ def test_bad_input_does_not_raise(source: bytes) -> None:
     assert parse_source(source) is not None
 
 
+NASTY = [
+    [
+        "#define DEFINE_OPS(n) static const struct ops n = { .read = n##_read, [2] = f }",
+        "DEFINE_OPS(a);",
+        "SYSCALL_DEFINE3(x, int, a, int, b) { return a; }",
+    ],
+    [
+        "int f(a, b) int a; char *b; { return a; }",
+        "int (*g(int x))(int) { return 0; }",
+        "int (*h)(int) = 0;",
+    ],
+    [
+        "#if A",
+        "void f() {",
+        "#elif B",
+        "void g() {",
+        "#else",
+        "int h() {",
+        "#endif",
+        "}",
+    ],
+    [
+        "template <class T, int N = 3> struct S { template <class U> auto f(U u) -> decltype(u) { return u; } };",
+        "template <> void S<int>::g() {}",
+    ],
+    [
+        "struct P { P operator+(const P&) const; operator bool() const { return true; }",
+        "P& operator()(int) = delete; };",
+        "void* operator new(size_t) { return 0; }",
+    ],
+    [
+        "namespace { struct { int a; } x; void f() {} }",
+        "struct { int (*cb)(int); } t = { .cb = f };",
+        "static void (*const tbl[])(void) = { f, g };",
+    ],
+    [
+        "auto l = [](int a) { return [=](int b) { return a + b; }; };",
+        "void f() { auto g = [this, &x = y]() mutable noexcept -> int { return 1; }; }",
+    ],
+    [
+        '[[nodiscard]] __attribute__((noreturn)) static inline void f(void)",
+        '__attribute__((cold)) { __asm__ volatile("nop"); }',
+        "int x __attribute__((aligned(8)));",
+    ],
+    [
+        "struct s a = { .x = 1, .y = { [0] = 2 } };",
+        "int f(void) { return ({ int t = 1; t; }) + (int)sizeof(struct s) + typeof(a.x) {0}; }",
+    ],
+    [
+        'extern "C" { void f(void) {} }',
+        'extern "C" void g(void) {}',
+        'extern "C++" { namespace n { void h() {} } }',
+    ],
+    [
+        "void f() try { g(); } catch (...) { h(); }",
+        "A::A() try : B(1) {} catch (...) {}",
+        "void A::~A() {}",
+    ],
+    [
+        "class A final : public B<int>, virtual C { using B::f; friend void g(); A() = default;",
+        "~A() override = default; };",
+    ],
+    [
+        "typedef struct { int (*fn)(void); } T;",
+        "enum class E : int { a, b };",
+        "using F = void (*)(int);",
+        "void (*signal(int, void (*)(int)))(int);",
+    ],
+    [
+        "int main(void) { for (;;) { switch (x) { case 1: goto out; default: break; } } out: return 0; }",
+    ],
+    [
+        "void f() { a->b->c.d(e)->f(g)(h); (*p)(1); ((void (*)(int))q)(2); x.template y<int>(); T::template z<1>(); }",
+    ],
+    [
+        "concept C = requires(T t) { t.f(); };",
+        "template <C T> void f(T) requires true {}",
+        "co_await x; co_return;",
+    ],
+    [
+        "#define X(a) a",
+        "X(void f() {})",
+        "void (g)(void) {}",
+        "int (h)(int) { return 1; }",
+    ],
+]
+
+
+@pytest.mark.parametrize("source", NASTY)
+def test_nasty_sources_do_not_raise(source: list[str]) -> None:
+    parse_source("\n".join(source).encode())  # every shape of declarator, macro and extension: the reader never raises
+
+
 @pytest.fixture
 def project():  # type: ignore[no-untyped-def]
     def build(files: dict[str, str]) -> Index:

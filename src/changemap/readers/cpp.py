@@ -348,6 +348,8 @@ class _Scan:
         """Note a defined method by its name, so a call to it without `this->` is known to be a method."""
         decl, _ = self.function_declarator(node.child_by_field_name("declarator"))
         names = self.parts(decl.child_by_field_name("declarator")) if decl is not None else []
+        if not names:
+            return
         owner = (names[-2] if len(names) > 1 else path[-1] if path else "").split(".")[-1]
         if owner and names[-1] != owner and not names[-1].startswith("~"):
             self.methods.setdefault(owner, set()).add(names[-1])
