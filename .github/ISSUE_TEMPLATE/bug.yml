@@ -1,0 +1,49 @@
+name: Bug report
+description: The tool does something it should not, with steps anyone can repeat.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use a public project or a small example you wrote. Do not paste private code, names or
+        URLs. Security problems: use SECURITY.md, not this form.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat
+      description: The exact command, and a public repository and commits if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `changemap doctor`
+      description: Include the version it prints.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and system
+      description: Only if the problem is in the page. For example Firefox on Linux.
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Privacy
+      options:
+        - label: This issue contains no private code, names or URLs
+          required: true

@@ -1,0 +1,10 @@
+{
+  "name": "changemap",
+  "version": "0.1.0",
+  "description": "Turns a pull request, two commits or a plan into one offline HTML map of what changed. The skill tells your agent how to run the changemap command and how to answer from its data file.",
+  "author": { "name": "The changemap authors" },
+  "homepage": "https://github.com/ankitkpandey1/changemap",
+  "repository": "https://github.com/ankitkpandey1/changemap",
+  "license": "Apache-2.0",
+  "keywords": ["pull-request", "code-review", "call-graph", "diff", "map"]
+}

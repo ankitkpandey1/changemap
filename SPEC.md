@@ -1,7 +1,8 @@
 # changemap: build spec
 
 This is the handover document. It says what to build, in what order, and how to know it works.
-`CLAUDE.md` holds the rules. `prototype/` and `examples/` show the idea working.
+`AGENTS.md` holds the rules. `REQUIREMENTS.md` wins where the two disagree. `prototype/` and
+`examples/` show the idea working.
 
 ## 1. What it is for
 
@@ -18,22 +19,32 @@ Who uses it:
 - A reviewer, on a teammate's pull request.
 - An author, on their own branch before asking for review.
 
-## 2. The one command
+## 2. The command
 
-    changemap [BASE] [HEAD]
+    changemap                    current branch against the default branch's merge base
+    changemap BASE HEAD          two commits or refs
+    changemap pr NUMBER          a GitHub pull request, through the `gh` tool
+    changemap --plan plan.json   draw a plan file on today's code (section 10)
+    changemap doctor             check git, the Python version and optional gh; print versions
+    changemap feedback           draft a GitHub issue about the tool itself
+    changemap --version
+
+Options: `--out FILE` (default `changemap.html` in the current folder), `--open` (open the page
+in the browser), `--json FILE` (also write the data file agents read; section 4), `--repo DIR`.
 
 - `BASE` defaults to the merge base of `HEAD` and the repo's default branch. `HEAD` defaults to
   the current commit.
-- `changemap pr 123` uses the base and head of that pull request (through `gh`).
-- Output: `changemap.html` in the current folder. `-o FILE` changes that. `--open` opens it.
-- `--json FILE` also writes the delta file (section 4).
-- `--plan FILE` draws a plan file (section 10).
-- Exit code 0 when a page was written. Errors are one plain sentence that says what to do.
+- The command prints the path of the page it wrote.
+- Exit code 0 when a page was written. `doctor` exits non-zero only on a real failure. Errors
+  are one plain sentence that says what to do.
+- `feedback` follows the flow in `skills/changemap/references/feedback.md`: a draft, never a
+  filed issue without the user's yes. Feedback about the tool is not the same as flags.
 
 It reads both commits straight from git objects. It never checks anything out and never changes
-the working tree.
+the working tree. It makes no network request; only `pr` and `feedback` use `gh`.
 
-No other options in the first release.
+No other options in the first release. The command is in progress; this section is the
+contract it is being built to.
 
 ## 3. How it is built
 
@@ -51,17 +62,21 @@ Suggested layout (small on purpose):
 
     changemap/            Python package: cli.py, git.py, delta.py, render.py
       extract/            one small reader per language on a shared core (section 6)
-      page.html           the built page template, committed
+      page.html           the built page template, shipped in the package
     web/                  page source (TypeScript); builds page.html
-    skills/changemap/     the Claude Code skill
+    skills/changemap/     the agent skill (Agent Skills format)
+    .claude-plugin/       Claude Code plugin and marketplace files
     tests/  examples/
 
-Install: `uv tool install changemap` or `pipx`. Python 3.9+. Users do not need Node, a JVM,
-a compiler or Graphviz; `web/` is built by maintainers and the result is committed.
+Install: `uv tool install changemap` or `pipx install changemap`. Python 3.9+. Users do not
+need Node, a JVM, a compiler or Graphviz; maintainers build `web/` and the built page ships
+inside the package.
 
 ## 4. The delta file
 
 One JSON document. Field names may change during the build; the content may not shrink.
+Not built yet: the page and `--json` still use the prototype's data shape (see
+`skills/changemap/references/data-file.md`); this section is where they are going.
 
     version, repo_url, base_sha, head_sha, title
     modules[]      id, name, path, group (package), status: new | deleted | changed | not_edited
@@ -98,8 +113,8 @@ Definitions:
   modules. Links from touched modules to the rest of the system that did not change are counted
   and left out.
 - **reaches_change**: an entry point that existed before and can reach a changed function.
-  Follow calls to any depth and record the distance. The page lists the nearest first and says
-  how many are further away. (The prototype stops at distance 1; that is a shortcut to fix.)
+  Follow calls to any depth and record the distance. The flow list shows the nearest first.
+  (The prototype stops at distance 1; that is a shortcut to fix.)
 - **moved**: a function or module that left one place and appeared in another with the same
   body (compare body hashes, then names). Shown as "moved", never as one deleted plus one new.
 - **sure**: every call link says how it was found. `resolved` means the reader followed the
@@ -116,51 +131,69 @@ Definitions:
 
 ## 5. The page
 
-The prototype page is the reference for behaviour: open
-`examples/litestar-fullstack-pr237.html`. Keep what it does; fix what section 9 lists.
+REQUIREMENTS.md says what the page must do; this section says how it is built and what exists.
+The page in `web/` is the reference for behaviour. `examples/litestar-fullstack-react.html`
+shows it on a public pull request. The old `examples/litestar-fullstack-pr237.html` is the
+prototype's page and is not a reference any more.
 
-Layout: a header (title, the two commits, Before / Now / What changed, search), a row of
-headline counts, the map on the left, a detail panel on the right.
+### What the page does today
 
-Must do:
+- **The map is the first screen.** Boxes are packages: the ones the change touched, plus the
+  ones one call away. No click is needed to see the picture.
+- **Details open in place.** Click a package and it opens into its modules; a module opens into
+  its functions and the calls between them. Click a box's title to close it. Neighbours keep
+  their positions. Calls roll up to whatever boxes are on the map. Boxes a view opened close
+  again when the view is left.
+- **One layout for Before, Now and What changed.** The layout is computed once for the union of
+  both sides, so boxes never move when the switch changes. Deleted things are not drawn in Now;
+  new things are not drawn in Before.
+- **Colour plus words.** Green new, red deleted, amber changed, plain not edited. Every colour
+  also has its word in the legend and in the panel. Functions where only comments or
+  docstrings changed are drawn grey and counted.
+- **Arrows mean "calls".** A new call, a removed call, and both are drawn differently. Calls
+  matched by method name only are marked in a different line style and listed in the legend.
+- **The details panel opens on a click and closes again** (the X, or `Esc`). It is secondary
+  to the map; it never replaces the picture with a long list.
+- **Click a function**: its diff, one column, per function, with tabs Before, Now and
+  Whole file (the whole file on each side). `j` and `k`, and the Previous and Next buttons,
+  walk through the changed functions in map order.
+- **Click an arrow**: the pairs of calls behind it, added and removed.
+- **How it runs (flows).** Routes, tasks and event listeners that are new, moved, removed or
+  run changed code are shown as ordered steps, before and now side by side, with added,
+  removed and changed steps marked. Choosing a flow numbers its path on the map. Each step
+  opens its function. The order is the order calls are written in the code.
+- **Parts of the change.** Modules joined by a new or removed call can be lit up together.
+- **Flags.** The reader can flag a box, an arrow or a flow and write a note. Notes are kept in
+  the browser, listed in one place, and copied or downloaded as Markdown (`# Review notes:`,
+  numbered items, each with `Where:` and the note) for the author or an AI agent. Flags never
+  leave the machine.
+- **What the reader could not follow.** The page shows the totals: calls followed for certain,
+  matched by method name only, and not followed. The data file carries the same
+  `reader: {followed, guessed, missed}`.
+- **What you have looked at** is marked on the boxes.
+- **Search** over module names, function names and route paths. `/` focuses it, `Esc` returns
+  to the whole picture.
+- **"Whole picture" button** returns to the first screen; Back and Forward in the browser walk
+  through the views, and every view has an address (`#...`), so a link can point at one box,
+  arrow or flow.
+- **Light and dark theme.** It starts from the system setting; a switch in the header changes
+  it and the choice is remembered in the browser.
+- Zoom with scroll, move by dragging, minimap. Works in current Chrome, Firefox and Safari.
 
-- **One fixed layout** for Before, Now and What changed. Boxes never move when the view
-  switches. Deleted things hide in Now, new things hide in Before.
-- **Colour plus words.** Red deleted, green new, amber changed, white not edited. Every colour
-  also has its word in the legend and in the panel; never colour alone.
-- **Overview first.** The page opens on packages, not files: one box per package that the
-  change touched, plus the packages one call away. Click a package to open it into its modules.
-  Arrows between closed packages are one thick arrow with a count. A 15,000-line change with
-  150 touched modules must open as a picture a person can read in ten seconds.
-- **Box size and text size follow the amount of change.** At "fit to screen" on a 1440×900
-  display every visible box name is readable. Check by measuring.
-- **A list view of the same data** for when the map is too tangled: groups, then modules,
-  then functions, in reading order.
-- **What you have looked at** is marked, so on a big change you can see what is left.
-- **Click a box**: status, file path, link to the code at the right commit, functions grouped as
-  deleted / new / signature changed / body changed, main ones first and helpers folded, new
-  named values, "calls" and "is called by".
-- **Click a function**: signature before and after, links to the code at each commit, what it
-  calls before and after.
-- **Click an arrow**: the calls removed, added, and on both sides. Arrows have a wide click
-  target.
-- **Click an entry point**: light up what it reaches. The highlight follows the Before / Now
-  switch and the panel says which side is shown. This is the "how the flow was, how it is now"
-  view and must be one click from the overview.
-- **Overview panel** (the start state): the headline counts, the deleted and new modules, the
-  ten modules with the most change, entry points that changed, and what the tool could not see.
-- **Search** over module names, function names and route paths.
-- **Every state has an address** (`#...`), so a link can point at one box, arrow or route.
-- **Keyboard**: `/` search, `Esc` overview, `1` `2` `3` views, Tab reaches everything.
-- **Hover** shows a one-line summary. Zoom with scroll, move by dragging, a Fit button.
-- Light and dark theme from the system setting. Works in current Chrome, Firefox and Safari.
+### Not built yet
 
-Words on the page follow CLAUDE.md rule 4. Test the wording on someone new to the tool.
+- The plan view in the page (section 10), editing a plan, and plan against built.
+- Calling lines on arrows (the lines added or removed in a call).
+- Step order that follows branches and loops.
+- `--watch`.
+- Moved-code detection beyond a deleted and a new module in one package sharing function
+  names.
+- A page that reads the delta file of section 4; it reads the prototype's data shape today.
+- Languages other than Python.
+
+Words on the page follow AGENTS.md rule 3. Test the wording on someone new to the tool.
 
 ### How the page is made
-
-Use a front-end framework; the prototype's hand-written script strings will not stay
-maintainable.
 
 - TypeScript + React, built with Vite into a single HTML file (`vite-plugin-singlefile`).
 - The map is drawn with React Flow (`@xyflow/react`): zoom, drag, minimap and click handling
@@ -168,13 +201,10 @@ maintainable.
 - Layout by ELK (`elkjs`, layered, left to right, nested groups), computed in the browser.
   Parts with no call between them are laid out one by one and packed into rows; otherwise the
   layered layout stacks them into one tall column.
-- `web/` holds a first working version of this page. It reads the prototype's data shape, not
-  yet the delta file of section 4. Build with `npm run build` in `web/`.
-
 - Lay out the union of before and after once, so boxes never move between views.
 - Layout must be deterministic for a given delta.
-- Budget: the built page under 2 MB (it is 1.8 MB now, most of it ELK); a 10,000-line pull
-  request opens in under 2 seconds.
+- Build with `npm run build` in `web/`. The built page is about 1.9 MB, most of it ELK. There
+  is no size budget beyond that; a 10,000-line pull request must open in under 2 seconds.
 
 If ELK cannot keep nested groups readable on the acceptance examples, say so with screenshots
 before choosing something else.
@@ -231,19 +261,25 @@ then build.
 
 ## 8. The skill
 
-`skills/changemap/SKILL.md`. Kept thin, because the tool does the work.
+`skills/changemap/SKILL.md`, in the open Agent Skills format (agentskills.io), so it works in
+more than Claude Code. Kept thin, because the tool does the work. Detail is in
+`skills/changemap/references/`: `data-file.md`, `plan-file.md`, `feedback.md`.
 
 1. Find the two commits from what the user said (a PR number, a branch, "my changes").
-2. Run `changemap`, open the page, tell the user where it is.
-3. Optional, and the only place tokens are spent: read the delta JSON (not the diff) and write
-   at most five plain sentences on what the change does. Show them in the chat, marked as
-   written by a model. Do not put model text into the page.
-4. Answer follow-up questions from the delta JSON first, and read code only when asked.
-5. When proposing a feature or a large change, write a plan file (section 10), run
-   `changemap --plan`, and show the page before writing code.
+2. Run `changemap ... --json FILE --open`, tell the user where the page is.
+3. Pass on `reader: {followed, guessed, missed}`: what the script could not follow.
+4. Answer follow-up questions from the data file first; read code only when asked.
+5. A summary only when the user asks: at most five plain sentences from the data file, labelled
+   as written by a model. Never put model text into the page.
+6. When proposing a feature or a large change, write a plan file (section 10), run
+   `changemap --plan`, and wait for the user's review before writing code.
+7. When the user hands back a flags Markdown file, answer or fix each item, then run
+   changemap again.
+8. Feedback about the tool follows `references/feedback.md`: draft, search for duplicates,
+   leave out the user's code and names, show the draft, file only after a yes.
 
-Package the repo as a Claude Code plugin (`.claude-plugin/plugin.json`) so one install gives
-the skill and the command.
+The plugin (`.claude-plugin/`) gives Claude Code the skill. The `changemap` command is
+installed separately.
 
 ## 9. Known faults of the prototype to fix
 
@@ -346,7 +382,7 @@ were opened in full; treat details as leads to check, not as settled fact.
   neutral. Hence a reading order and the "looked at" marks.
 - Moved and renamed code must be detected or the picture lies (GumTree, RefactoringMiner).
 - For graphs that change over time people prefer boxes and arrows, but that advantage shrinks
-  as graphs grow; a matrix or list stays readable. Hence overview first and the list view.
+  as graphs grow; a matrix or list stays readable. Hence the map starts at packages, and flows are ordered lists.
 - Python call graphs by static analysis reach high precision but miss calls (PyCG reports
   about 99% precision and 70% recall). Hence the `sure` mark and the blind-spot count.
 - stack-graphs is archived; SCIP indexers and Joern need Node, a JVM or a building project.

@@ -3,9 +3,13 @@
 `plan.json` is the plan for building changemap, written in the format the tool itself will read
 (SPEC.md section 10). It was written by a model before any code, so every item is a claim.
 
+Not built yet: `changemap --plan` and the plan view in the page. Until they exist, this file
+is the input they must draw.
+
 It is here for two reasons:
 
-1. It is the first input for `changemap --plan`. When that command exists, it must draw this file.
+1. It is the first input for `changemap --plan`. When that command is built, it must draw this
+   file.
 2. After each milestone, `changemap --plan plan/plan.json BASE HEAD` should show what was built,
    what was not, and what was built but not planned.
 

@@ -150,17 +150,25 @@ Done in the page (`web/`), shown on the public example:
 
 - The map opens in place: package, then modules, then functions. Calls roll up to whatever
   boxes are on the map.
-- Click a function: its diff, with Before and Now tabs. Click an arrow: the calls behind it.
-- Flow: routes and event listeners that are new, moved, removed or run changed code, as
+- Click a function: its diff, with Before, Now and Whole file tabs. Click an arrow: the calls
+  behind it.
+- Flow: routes, tasks and event listeners that are new, moved, removed or run changed code, as
   ordered steps before and now, numbered on the map.
+- Flags with notes, exported as Markdown for the author or an AI agent.
+- The reader's totals (followed, matched by name, not followed) are shown; calls matched by
+  method name are marked.
 - Functions where only comments changed are drawn grey and counted.
 - Parts of the change: modules joined by a new or removed call can be lit up together.
+- Back and Forward, a light and dark switch, search, and `/`, `Esc`, `j`, `k` keys.
 
 Still missing:
 
-- Whole-file view inside the page (it links to the file on GitHub); calling lines on arrows.
+- Plan view in the real page, editing a plan, comments on planned boxes, and plan against
+  built.
+- `--watch`.
+- Calling lines on arrows.
 - Step order follows the order calls are written, not branches or loops.
 - Moved code is found only when a deleted and a new module in one package share function names.
-- No installable command yet, so no install section in the README.
-- No plan view in the real page, no comments, no editing, no `--watch`.
-- Only Python is read. The page still reads the prototype's data shape, not the SPEC delta.
+- Languages other than Python (TypeScript and JavaScript, C and C++, Java, Rust, HTML).
+- The installable command (in progress), so the README is written for the release.
+- The page still reads the prototype's data shape, not the SPEC delta.
