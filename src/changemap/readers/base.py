@@ -22,6 +22,14 @@ class Call(NamedTuple):
     receiver when it is one plain name: a variable, a class, "self" for `this`, or "self.field".
     kind "route" is a request to another program: name "POST /x", run by whatever has that route.
     kind "module" is a file loaded as a whole (`<script src>`): the name is the module's dotted name.
+
+    A base that starts with "=" is an expression, not a name: `=self.db().conn` is the `conn` of the result
+    of `self.db()`. Its parts are separated by "." and read left to right. The first part is "self", a name in
+    the function's `types`, a class (or `a::B`), or a call of a function (`f()`, `a::f()`). After it come a
+    field (`conn`), a call (`db()`) and `?`, which unwraps one layer (Option, Result, a future, a list item).
+    A call written `~name()` returns what its receiver is when the receiver is wrapped and the project has no
+    such method (`clone`, `iter`); `?name()` unwraps like `?`. The linker reads what the project says about the
+    parts and gives up at the first one it cannot read.
     """
 
     kind: str
@@ -40,9 +48,13 @@ class Func(NamedTuple):
     end: int
     entry: tuple[str, str] | None  # (kind in ENTRY_KINDS, label); a label is unique in its module
     calls: list[Call]
-    types: dict[str, str]  # local name -> class name, where the code says so
+    # local name -> class name, where the code says so. A leading "?" is one wrapper layer (`?Foo` is a list or
+    # an Option of Foo, so its own methods are the library's); a value starting with "=" is an expression, as in
+    # `Call.base`.
+    types: dict[str, str]
     shown: str = ""  # the declaration as its language writes it, "f(a: A): R"; "" means "qual(sig)"
     ctor: bool = False  # the constructor of `cls`, whatever its language calls it
+    ret: str = ""  # the class a call returns, as the file names it, with "?" for each wrapper layer; "" if unknown
 
     def display(self) -> str:
         return self.shown or f"{self.qual}({self.sig})"
@@ -139,4 +151,5 @@ def _func(row: list[Any]) -> Func:
         row[9],
         row[10],
         row[11],
+        row[12],
     )
