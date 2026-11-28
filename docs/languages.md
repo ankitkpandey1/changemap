@@ -63,17 +63,30 @@ Files: `.rs`.
 
 ## C and C++
 
-Files: `.c .h .cc .cpp .cxx .hpp .hh .hxx .ipp .inl`.
+Files: `.c .h .cc .cpp .cxx .hpp .hh .hxx .ipp .inl .def`.
 
 - Reads functions, classes and methods, constructors and destructors, overloads (one entry),
   `#include` of project headers. A header and its source file are two modules whose members are
-  joined, so a call into `x.h` finds the definition in `x.cpp`.
-- Entry points: `main`, `wmain`, `WinMain`; route registrations like `svr.Get("/x", handler)`;
-  callbacks given to `signal`, `atexit` and threads.
+  joined, so a call into `x.h` finds the definition in `x.cpp`. Headers are not folded into the
+  source: a declaration in a header is drawn only when it has a body.
+- A C `static` function, or one in an unnamed namespace, is seen only from files that include its
+  file, so two files with a `static` function of the same name never link to each other.
+- Calls follow receiver chains (`a.b().c()`), declared return types, `auto`, `->` through
+  `RefCountedPtr`/`unique_ptr`-style wrappers, `using` aliases and template parameters. A call on a
+  std, libc or absl object is neither followed nor counted as missed.
+- A function named without being called (a callback argument, `ops->read = f`, an entry of a
+  table such as `file_operations` or Redis's command table) is a reference, followed only when the
+  name is certain. A file-level table that names functions is drawn as a function that refers to each.
+- Entry points: `main`, `wmain`, `WinMain`; `module_init`/`module_exit` and the `*_initcall`
+  macros; `SYSCALL_DEFINEn`; Redis commands from the command table (`commands.def`); gRPC service
+  methods as `RPC /Service/Method`; route registrations like `svr.Get("/x", handler)`,
+  `CROW_ROUTE(app, "/x")(handler)` and Drogon's `registerHandler`; callbacks given to `signal`,
+  `sa_handler`, `atexit`, threads, work items, timers and interrupts.
 - Left out: `test`, `tests`, `third_party`, `vendor`, `external`, `build` and `generated` folders,
   files named `*_test.*`, `test_*`, `*.pb.*`, `moc_*`.
-- Misses: calls through function pointers, operators written as `a + b`, and functions made by
-  macros (except `TEST(...)`-like definitions).
+- Misses: a name that two headers both define (the kernel's `spin_lock`), variables of an unstated
+  type, operators written as `a + b`, and functions made by macros (except `TEST(...)` and
+  `SYSCALL_DEFINE` definitions). Calls through function pointers and struct fields are not followed.
 
 ## HTML templates
 
