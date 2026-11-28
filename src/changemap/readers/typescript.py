@@ -36,8 +36,11 @@ NEST_HTTP = {"Get", "Post", "Put", "Patch", "Delete", "Head", "Options", "All"}
 NEST_TASKS = {"Cron", "Interval", "Timeout", "Process"}
 ROUTER = re.compile(r"(app|router|routes?|server|fastify|hono|koa)$", re.IGNORECASE)
 EMITTER = re.compile(r"(emitter|events?|bus|dispatcher|pubsub|hub)$", re.IGNORECASE)
-TEST_FILE = re.compile(r"\.(test|spec|stories)\.[^./]+$")
-TEST_DIRS = {"__tests__", "__mocks__", "e2e", "cypress"}
+TEST_FILE = re.compile(r"\.(test|spec|unittest|e2e|bench|stories)\.[^./]+$")
+TEST_DIRS = {
+    "test", "tests", "spec", "specs", "__tests__", "__mocks__", "e2e", "cypress", "fixtures", "__fixtures__", "testdata",
+    "benchmark", "benchmarks",
+}  # fmt: skip
 GENERATED_DIRS = {"dist", "build", "node_modules", "vendor"}
 LAYOUT = frozenset({";", ",", '"', "'"})  # optional, or changed by a formatter
 ROUTE_VERBS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}  # the exports of a Next.js route file
@@ -111,7 +114,8 @@ def _reference(node: Node, line: int) -> Call | None:
     if node.type == "member_expression":
         prop, obj = node.child_by_field_name("property"), node.child_by_field_name("object")
         if prop is not None and obj is not None:
-            return Call("attr", text(prop), _receiver(obj), line)
+            base = _receiver(obj)
+            return None if base in GLOBALS else Call("attr", text(prop), base, line)
     return None
 
 
@@ -192,7 +196,15 @@ def _accessor(node: Node) -> str:
     return ""
 
 
-# Methods of arrays, strings, maps, promises and emitters, which most objects of a script have.
+# The namespaces and objects every script has. Calls on them are the language's, never the project's.
+GLOBALS = frozenset(
+    {"Object", "Array", "Math", "JSON", "Promise", "Number", "String", "Boolean", "Date", "Reflect", "Symbol", "BigInt"}
+    | {"Intl", "Atomics", "Buffer", "console", "process", "globalThis", "window", "document", "Error", "RegExp", "URL"}
+    | {"Map", "Set", "WeakMap", "WeakSet", "Proxy", "Uint8Array", "TextEncoder", "TextDecoder", "AbortController"}
+)  # fmt: skip
+
+# Methods of strings, arrays, regular expressions, maps, promises, streams and loggers, which most objects
+# of a script have.
 BUILTINS = frozenset(
     {
         "map",
@@ -242,6 +254,10 @@ BUILTINS = frozenset(
         "entries",
         "add",
         "clear",
+        *"charAt charCodeAt codePointAt split replace replaceAll match matchAll trim trimStart trimEnd startsWith".split(),
+        *"endsWith padStart padEnd repeat substring substr toLowerCase toUpperCase localeCompare normalize search at".split(),
+        *"exec test fill lastIndexOf findLast findLastIndex copyWithin toFixed toPrecision toLocaleString".split(),
+        *"log debug info warn error trace write end close pipe destroy pause resume then".split(),
     }
 )
 
@@ -430,6 +446,8 @@ class _File:
         elif value.type == "call_expression" and _wrapped(value) is not None:
             self._add(name, None, _wrapped(value) or value, head, extent, decorators)
         else:
+            if (kind := _new_type(value)) and name != "default":
+                self.bases[name] = [kind]  # an instance has the methods of its class
             self._top_scan(value)
 
     def _assignment(self, node: Node, extent: Node) -> None:
