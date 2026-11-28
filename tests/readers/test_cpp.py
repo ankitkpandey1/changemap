@@ -213,7 +213,7 @@ NASTY = [
         "void f() { auto g = [this, &x = y]() mutable noexcept -> int { return 1; }; }",
     ],
     [
-        '[[nodiscard]] __attribute__((noreturn)) static inline void f(void)",
+        "[[nodiscard]] __attribute__((noreturn)) static inline void f(void)",
         '__attribute__((cold)) { __asm__ volatile("nop"); }',
         "int x __attribute__((aligned(8)));",
     ],
