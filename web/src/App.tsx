@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
-import { GitCompareArrows, Maximize2, Search } from "lucide-react";
+import { ArrowLeft, ArrowRight, Flag, GitCompareArrows, Maximize2, Moon, PanelRightOpen, Search, Sun, X } from "lucide-react";
+import { useFlags } from "./flags";
 import { layout, type Layout } from "./layout";
 import { MapView, type Badge } from "./MapView";
 import { allCalls, arrows, fnId, fnsOf, isFn, isPkg, packages, parseFn, parts, pkgId, rep, reveal } from "./model";
@@ -16,10 +17,14 @@ const MODES: [Mode, string][] = [
 interface Loc {
   mode: Mode;
   view: View;
+  /** the summary is open beside the map; only matters on the whole picture */
+  panel?: boolean;
 }
 
+type Theme = "light" | "dark";
+
 /** The address holds the view, so any view can be linked and Back works. */
-function toHash({ mode, view }: Loc) {
+function toHash({ mode, view, panel }: Loc) {
   const v = (() => {
     switch (view.kind) {
       case "pkg":
@@ -37,7 +42,7 @@ function toHash({ mode, view }: Loc) {
       case "search":
         return `q/${encodeURIComponent(view.q)}`;
       case "overview":
-        return "";
+        return panel ? "summary" : "";
       default:
         return view.kind;
     }
@@ -53,11 +58,11 @@ function fromHash(hash: string, data: Data): Loc {
   else if (kind === "mod" && data.mods[a]) view = { kind, id: a };
   else if (kind === "fn" && data.mods[a]?.fns[+b]) view = { kind, id: a, index: +b };
   else if (kind === "link" && a) view = { kind, id: decodeURIComponent(a) };
-  else if (kind === "flows") view = { kind };
+  else if (kind === "flows" || kind === "flags") view = { kind };
   else if (kind === "flow" && data.flows?.[+a]) view = { kind, index: +a };
   else if (kind === "part" && parts(data)[+a]) view = { kind, index: +a };
   else if (kind === "q" && a) view = { kind: "search", q: decodeURIComponent(a) };
-  return { mode, view };
+  return { mode, view, panel: kind === "summary" };
 }
 
 /** Boxes that must be open for a view to be seen on the map. */
@@ -177,6 +182,29 @@ export function App({ data }: { data: Data }) {
   const [fitKey, setFitKey] = useState(0);
   const [seen, markSeen] = useSeen(`changemap:${data.bsha}:${data.hsha}`);
   const search = useRef<HTMLInputElement>(null);
+  const flags = useFlags(data);
+  const flagged = useMemo(() => new Set(flags.list.map((f) => f.key)), [flags.list]);
+  const [theme, setTheme] = useState<Theme>(() => {
+    try {
+      const t = localStorage.getItem("changemap:theme");
+      if (t === "light" || t === "dark") return t;
+    } catch {
+      /* fall through to the system setting */
+    }
+    return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+  const flip = () => {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    try {
+      localStorage.setItem("changemap:theme", next);
+    } catch {
+      /* the choice lasts for this visit only */
+    }
+  };
 
   useEffect(() => {
     let live = true;
@@ -284,10 +312,20 @@ export function App({ data }: { data: Data }) {
   const picked = v.kind === "pkg" ? pkgId(v.group) : v.kind === "mod" ? v.id : v.kind === "fn" ? fnId(v.id, data.mods[v.id].fns[v.index].name) : v.kind === "link" ? v.id : null;
   const short = (s: string) => s.slice(0, 7);
   const q = v.kind === "search" ? v.q : "";
+  // The map has the whole width until something is clicked; details then open beside it.
+  const side = v.kind !== "overview" || !!loc.panel;
 
   return (
     <div className="app">
       <header>
+        <div className="nav">
+          <button className="icon" onClick={() => history.back()} aria-label="Back" title="Back (Alt + left arrow)">
+            <ArrowLeft size={17} aria-hidden="true" />
+          </button>
+          <button className="icon" onClick={() => history.forward()} aria-label="Forward" title="Forward (Alt + right arrow)">
+            <ArrowRight size={17} aria-hidden="true" />
+          </button>
+        </div>
         <div className="brand">
           <GitCompareArrows size={18} aria-hidden="true" /> changemap
         </div>
@@ -322,6 +360,12 @@ export function App({ data }: { data: Data }) {
           />
           <kbd>/</kbd>
         </label>
+        <button className={`pill${flags.list.length ? " has" : ""}`} onClick={() => go({ mode: loc.mode, view: { kind: "flags" } })}>
+          <Flag size={14} aria-hidden="true" /> Flags{flags.list.length ? ` · ${flags.list.length}` : ""}
+        </button>
+        <button className="icon" onClick={flip} aria-label={theme === "dark" ? "Switch to light" : "Switch to dark"} title={theme === "dark" ? "Switch to light" : "Switch to dark"}>
+          {theme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
+        </button>
       </header>
       <main>
         <section className="map" aria-label="Map of the change">
@@ -336,6 +380,7 @@ export function App({ data }: { data: Data }) {
                 picked={picked}
                 badges={badges}
                 seen={seen}
+                flagged={flagged}
                 fitKey={fitKey}
                 onBox={onBox}
                 onArrow={(id) => go({ mode: loc.mode, view: { kind: "link", id } })}
@@ -346,6 +391,11 @@ export function App({ data }: { data: Data }) {
             <p className="mut wait">Drawing the map…</p>
           )}
           <div className="map-top">
+            {!side && (
+              <button className="pill" onClick={() => go({ mode: loc.mode, view: { kind: "overview" }, panel: true })}>
+                <PanelRightOpen size={14} aria-hidden="true" /> Summary
+              </button>
+            )}
             {(pinned.size > 0 || v.kind !== "overview") && (
               <button className="pill" onClick={whole}>
                 <Maximize2 size={14} aria-hidden="true" /> Whole picture
@@ -364,9 +414,14 @@ export function App({ data }: { data: Data }) {
             <span className="mut">Click a box to open it, its title to close it. An arrow means “calls”.</span>
           </div>
         </section>
-        <aside aria-label="Details" className={v.kind === "fn" || v.kind === "flow" ? "wide" : ""}>
-          <Panel data={data} view={v} mode={loc.mode} seen={seen} arrow={arrow} go={(view) => go({ mode: loc.mode, view })} />
-        </aside>
+        {side && (
+          <aside aria-label="Details" className={v.kind === "fn" || v.kind === "flow" ? "wide" : ""}>
+            <button className="icon close" onClick={() => go({ mode: loc.mode, view: { kind: "overview" } })} aria-label="Close this panel" title="Close (Esc)">
+              <X size={17} aria-hidden="true" />
+            </button>
+            <Panel data={data} view={v} mode={loc.mode} seen={seen} arrow={arrow} flags={flags} go={(view) => go({ mode: loc.mode, view, panel: true })} />
+          </aside>
+        )}
       </main>
     </div>
   );

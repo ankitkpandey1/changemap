@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { ArrowRight, ChevronRight, ExternalLink, Layers, Route as RouteIcon, Zap } from "lucide-react";
+import { ArrowRight, ChevronRight, ClipboardCopy, Download, ExternalLink, Flag as FlagIcon, Layers, Route as RouteIcon, Trash2, Zap } from "lucide-react";
+import { toMarkdown, type Flags } from "./flags";
 import { Code, Diff } from "./Diff";
-import { allCalls, packages, parts, pkgLine, quiet, tally, type Arrow, type Call } from "./model";
+import { allCalls, fnId, packages, parts, pkgId, pkgLine, quiet, tally, type Arrow, type Call } from "./model";
 import { WORD, type Data, type Flow, type Fn, type Mod, type Mode, type Step, type View } from "./types";
 
 interface Props {
@@ -11,7 +12,127 @@ interface Props {
   seen: Set<string>;
   /** the arrow that was clicked, when the view is a link */
   arrow: Arrow | null;
+  flags: Flags;
   go: (view: View) => void;
+}
+
+/** What a flag on the current view points at. */
+function target(data: Data, view: View, arrow: Arrow | null): { key: string; title: string; where: string } | null {
+  const name = (id: string) => (id.startsWith("p:") ? id.slice(2) : id.startsWith("f:") ? id.slice(id.indexOf(":", 2) + 1) : data.mods[id].name);
+  switch (view.kind) {
+    case "pkg":
+      return { key: pkgId(view.group), title: `Package \`${view.group}\``, where: "" };
+    case "mod": {
+      const m = data.mods[view.id];
+      return { key: view.id, title: `Module \`${m.name}\` (${WORD[m.status]})`, where: m.file ?? "" };
+    }
+    case "fn": {
+      const m = data.mods[view.id];
+      const f = m.fns[view.index];
+      const line = f.hline ?? f.bline;
+      return { key: fnId(view.id, f.name), title: `Function \`${f.name}\` in \`${m.name}\` (${f.docs_only ? "only comments changed" : WORD[f.kind]})`, where: m.file ? `${m.file}${line ? ":" + line : ""}` : "" };
+    }
+    case "link":
+      return arrow ? { key: arrow.id, title: `Calls from \`${name(arrow.s)}\` to \`${name(arrow.t)}\``, where: arrow.calls.map((c) => `${c.fa} -> ${c.fb}`).join(", ") } : null;
+    case "flow":
+      return { key: "flow:" + data.flows![view.index].label, title: `Flow \`${data.flows![view.index].label}\``, where: "" };
+    default:
+      return null;
+  }
+}
+
+function FlagBox({ data, view, arrow, flags }: Props) {
+  const t = target(data, view, arrow);
+  const had = t ? flags.get(t.key) : undefined;
+  const [note, setNote] = useState(had?.note ?? "");
+  const [open, setOpen] = useState(!!had);
+  if (!t) return null;
+  if (!open)
+    return (
+      <button className="flag-btn" onClick={() => setOpen(true)}>
+        <FlagIcon size={14} aria-hidden="true" /> Flag this for the author
+      </button>
+    );
+  return (
+    <div className="flag-box">
+      <label>
+        <span>
+          <FlagIcon size={14} aria-hidden="true" /> {had ? "Flagged. Your note:" : "What is wrong or unclear here?"}
+        </span>
+        <textarea rows={3} value={note} autoFocus={!had} onChange={(e) => setNote(e.target.value)} placeholder="For example: nothing calls this, is it wired up?" />
+      </label>
+      <div className="flag-acts">
+        <button className="btn primary" onClick={() => flags.set({ ...t, note })}>
+          {had ? "Save note" : "Add flag"}
+        </button>
+        {had ? (
+          <button
+            className="btn"
+            onClick={() => {
+              flags.remove(t.key);
+              setNote("");
+              setOpen(false);
+            }}
+          >
+            Remove flag
+          </button>
+        ) : (
+          <button className="btn" onClick={() => setOpen(false)}>
+            Cancel
+          </button>
+        )}
+        {had && had.note === note && <span className="mut small">Saved. Find all flags under “Flags” at the top.</span>}
+      </div>
+    </div>
+  );
+}
+
+function FlagsView({ data, flags, go }: Props) {
+  const md = toMarkdown(data, flags.list);
+  const [copied, setCopied] = useState(false);
+  const download = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+    a.download = "changemap-review.md";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  return (
+    <>
+      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ["Flags", null]]} />
+      <h2>Your flags</h2>
+      {flags.list.length === 0 ? (
+        <p className="mut">Nothing flagged yet. Open a package, module, function, arrow or flow and press “Flag this for the author”.</p>
+      ) : (
+        <>
+          <p className="mut small">Kept in this browser. Copy them as Markdown to give to the AI agent or to paste in the pull request.</p>
+          <div className="flag-acts">
+            <button
+              className="btn primary"
+              onClick={() => navigator.clipboard.writeText(md).then(() => setCopied(true), () => setCopied(false))}
+            >
+              <ClipboardCopy size={14} aria-hidden="true" /> {copied ? "Copied" : "Copy as Markdown"}
+            </button>
+            <button className="btn" onClick={download}>
+              <Download size={14} aria-hidden="true" /> Download .md
+            </button>
+          </div>
+          {flags.list.map((f) => (
+            <div key={f.key} className="flag-item">
+              <div className="flag-title">{f.title.replace(/`/g, "")}</div>
+              {f.where && <code className="small">{f.where}</code>}
+              <p>{f.note || <span className="mut">No note.</span>}</p>
+              <button className="linkish" onClick={() => flags.remove(f.key)}>
+                <Trash2 size={13} aria-hidden="true" /> Remove
+              </button>
+            </div>
+          ))}
+          <h3>What will be copied</h3>
+          <pre className="md">{md}</pre>
+        </>
+      )}
+    </>
+  );
 }
 
 const n = (k: number, one: string, many = one + "s") => `${k} ${k === 1 ? one : many}`;
@@ -224,7 +345,7 @@ function summary(data: Data, id: string) {
 }
 
 function CallList({ data, calls, side, go, own }: { data: Data; calls: Call[]; side: "a" | "b"; go: Props["go"]; own?: boolean }) {
-  if (!calls.length) return <p className="mut">None found.</p>;
+  if (!calls.length) return <p className="mut">None found. The script follows direct calls and emitted events; a call through an object it cannot type is not seen.</p>;
   const order = { now: 0, before: 1, both: 2 };
   return (
     <>
@@ -370,7 +491,12 @@ function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; in
         {f.kind !== "gone" && <Source data={data} side="now" file={m.file} line={f.hline} />}
       </p>
       <h3>Is called by</h3>
-      <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.fb === f.name)} side="a" go={go} />
+      {f.route && (
+        <p className="mut">
+          Run by the framework for <span className="route">{f.route}</span>.
+        </p>
+      )}
+      {(!f.route || calls.some((c) => c.b === view.id && c.fb === f.name)) && <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.fb === f.name)} side="a" go={go} />}
       <h3>Calls</h3>
       <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.fa === f.name)} side="b" go={go} />
     </>
@@ -378,7 +504,7 @@ function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; in
 }
 
 function LinkView({ data, arrow, go }: Props) {
-  if (!arrow) return <Overview data={data} view={{ kind: "overview" }} mode="change" seen={new Set()} arrow={null} go={go} />;
+  if (!arrow) return <p className="mut">This arrow is not on the map right now.</p>;
   const name = (id: string) => (id.startsWith("p:") ? id.slice(2) : id.startsWith("f:") ? id.slice(id.indexOf(":", 2) + 1) : data.mods[id].name);
   const fn = (mod: string, f: string): View => {
     const index = data.mods[mod].fns.findIndex((x) => x.name === f);
@@ -522,8 +648,20 @@ function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: str
 }
 
 export function Panel(p: Props) {
+  const key = JSON.stringify(p.view);
+  return (
+    <>
+      <Body {...p} />
+      <FlagBox key={key} {...p} />
+    </>
+  );
+}
+
+function Body(p: Props) {
   const v = p.view;
   switch (v.kind) {
+    case "flags":
+      return <FlagsView {...p} />;
     case "pkg":
       return <PkgView {...p} view={v} />;
     case "mod":

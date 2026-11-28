@@ -88,6 +88,7 @@ export type View =
   | { kind: "fn"; id: string; index: number }
   | { kind: "link"; id: string }
   | { kind: "flows" }
+  | { kind: "flags" }
   | { kind: "flow"; index: number }
   | { kind: "part"; index: number }
   | { kind: "search"; q: string };

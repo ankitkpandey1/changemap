@@ -29,6 +29,7 @@ class Tree:
         self.decos = {}
         self.names_called = {}
         self.raw = {}       # qual -> (module imports, list of call descriptors)
+        self.emits = []     # (qual, event name, line): app.emit("name") runs the listeners of that event
         files = [p for p in root.rglob("*.py") if not is_test(str(p.relative_to(root)))]
         self.mods = {}
         for p in files:
@@ -75,6 +76,10 @@ class Tree:
                             elif isinstance(f, ast.Attribute):
                                 base = f.value.id if isinstance(f.value, ast.Name) else None
                                 calls.append(("attr", f.attr, base, c.lineno))
+                                if f.attr == "emit":
+                                    ev = [k.value for k in c.keywords if k.arg == "event_id"] + c.args[:1]
+                                    if ev and isinstance(ev[0], ast.Constant) and isinstance(ev[0].value, str):
+                                        self.emits.append((q, ev[0].value, c.lineno))
                     self.raw[q] = (mod, cls, imports, calls)
                     self.decos[q] = [ast.unparse(d) for d in n.decorator_list]
                     self.names_called[q] = {c[1] for c in calls}
@@ -150,6 +155,15 @@ class Tree:
                     self.ordered[q].append((line, tgt))
                 else:
                     self.unresolved += 1
+        # emitting an event runs its listeners: draw that as a call
+        listeners = defaultdict(list)
+        for q, (kind, label) in self.entries.items():
+            if kind == "event":
+                listeners[label[len("event "):]].append(q)
+        for q, event, line in self.emits:
+            for tgt in listeners.get(event, ()):
+                self.calls[q].add(tgt)
+                self.ordered[q].append((line, tgt))
 
 
 def main():

@@ -12,7 +12,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { ChevronDown, ChevronRight, Check } from "lucide-react";
+import { ChevronDown, ChevronRight, Check, Flag } from "lucide-react";
 import type { Layout } from "./layout";
 import { arrows, fnHidden, fnsOf, isFn, modHidden, parseFn, pkgLine, quiet, tally, tree, type VNode } from "./model";
 import type { Data, Mode, Status } from "./types";
@@ -37,6 +37,7 @@ type BoxData = {
   dim: boolean;
   picked: boolean;
   seen: boolean;
+  flagged: boolean;
   badge?: Badge;
 };
 
@@ -80,6 +81,7 @@ function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
           <ChevronDown size={15} aria-hidden="true" />
           <span className="box-name">{d.label}</span>
           <Counts d={d} />
+          {d.flagged && <Flag size={13} className="flagged" aria-label="flagged" />}
           <span className="shell-line">{d.line}</span>
         </div>
         {badge}
@@ -92,6 +94,7 @@ function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
         {d.canOpen && <ChevronRight size={14} aria-hidden="true" className="chev" />}
         <span className="box-name">{d.label}</span>
         {d.seen && <Check size={12} aria-label="looked at" className="seen" />}
+        {d.flagged && <Flag size={13} className="flagged" aria-label="flagged" />}
         <Counts d={d} />
       </span>
       {d.kind === "pkg" && <span className="box-line">{d.line}</span>}
@@ -113,6 +116,7 @@ interface Props {
   picked: string | null;
   badges: Map<string, Badge>;
   seen: Set<string>;
+  flagged: Set<string>;
   /** changes when the map should bring the lit boxes into view */
   fitKey: number;
   onBox: (id: string) => void;
@@ -120,7 +124,7 @@ interface Props {
   onNothing: () => void;
 }
 
-export function MapView({ data, layout, open, mode, focus, picked, badges, seen, fitKey, onBox, onArrow, onNothing }: Props) {
+export function MapView({ data, layout, open, mode, focus, picked, badges, seen, flagged, fitKey, onBox, onArrow, onNothing }: Props) {
   const flow = useReactFlow();
 
   const { nodes, lit } = useMemo(() => {
@@ -129,7 +133,7 @@ export function MapView({ data, layout, open, mode, focus, picked, badges, seen,
     const add = (n: VNode, parent?: string): boolean => {
       const b = layout[n.id];
       if (!b) return false;
-      let d: Omit<BoxData, "dim" | "picked" | "seen" | "badge" | "kind" | "label" | "open">;
+      let d: Omit<BoxData, "dim" | "picked" | "seen" | "flagged" | "badge" | "kind" | "label" | "open">;
       let hidden = false;
       if (n.kind === "pkg") {
         const ids = Object.keys(data.mods).filter((k) => data.mods[k].group === n.label);
@@ -162,7 +166,7 @@ export function MapView({ data, layout, open, mode, focus, picked, badges, seen,
         hidden,
         draggable: false,
         zIndex: n.kind === "pkg" ? 0 : n.kind === "mod" ? 1 : 2,
-        data: { ...d, kind: n.kind, label: n.label, open: n.open, dim: false, picked: picked === n.id, seen: seen.has(n.id), badge: badges.get(n.id) },
+        data: { ...d, kind: n.kind, label: n.label, open: n.open, dim: false, picked: picked === n.id, seen: seen.has(n.id), flagged: flagged.has(n.id), badge: badges.get(n.id) },
       });
       // a box is lit when it, or anything inside it, is in focus
       let on = !focus || focus.has(n.id);
@@ -173,7 +177,7 @@ export function MapView({ data, layout, open, mode, focus, picked, badges, seen,
     };
     tree(data, open).forEach((n) => add(n));
     return { nodes, lit };
-  }, [data, layout, open, mode, focus, picked, badges, seen]);
+  }, [data, layout, open, mode, focus, picked, badges, seen, flagged]);
 
   const edges = useMemo<Edge[]>(() => {
     return arrows(data, open, mode)
