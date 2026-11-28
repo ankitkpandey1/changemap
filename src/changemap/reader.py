@@ -91,6 +91,8 @@ class Index:
                 self._included_by[target].append(mod)
         self._closures: dict[str, frozenset[str]] = {}
         self._sights: dict[str, frozenset[str]] = {}
+        self._home_cache: dict[tuple[str, str], list[tuple[str, str]] | None] = {}
+        self._declared: dict[tuple[str, str], list[str]] = {}
         self._reaches: dict[str, frozenset[str]] = {}
         self._children: dict[str, list[tuple[str, str, str]]] | None = (
             None  # parent -> (module, child, parent as written)
@@ -212,6 +214,12 @@ class Index:
 
     def _homes(self, mod: str, cls: str) -> list[tuple[str, str]] | None:
         """(module, class there) for each place the class `cls` is meant in `mod`; None for a library class."""
+        key = (mod, cls)
+        if key not in self._home_cache:
+            self._home_cache[key] = self._find_homes(mod, cls)
+        return self._home_cache[key]
+
+    def _find_homes(self, mod: str, cls: str) -> list[tuple[str, str]] | None:
         if mod in self._classes.get(cls, ()):  # and the files it is declared or defined in beside this one
             return [(mod, cls), *((m, cls) for m in self._classes[cls] if m != mod and m in self._sight(mod))]
         imported = self._imports[mod].get(cls)
@@ -220,12 +228,31 @@ class Index:
             found = self._modules(module, mod)
             if not found:
                 return None
-            return [(m, name if name and name != "default" else cls) for m in found]
+            want = name if name and name != "default" else cls
+            return [(m, want) for found_in in found for m in self._declaring(found_in, want)]
         sight = self._sight(mod)
         homes = [(m, cls) for m in self._classes.get(cls, ()) if m in sight]
         return homes or (
             None if self._exact[mod] else []
         )  # a type nobody here declares: a library's, if it is written exactly
+
+    def _declaring(self, mod: str, cls: str, depth: int = 0) -> list[str]:
+        """Where `cls` is declared when `mod` is where it was imported from: `mod` itself, or the file that a barrel
+        (`export * from "./x"`, `export { A } from "./x"`) passes it on from."""
+        if mod in self._classes.get(cls, ()) or depth >= MAX_DEPTH:
+            return [mod]
+        key = (mod, cls)
+        found = self._declared.get(key)
+        if found is None:
+            self._declared[key] = [mod]  # a cycle of barrels ends here
+            forwarded = self._imports[mod].get(cls)
+            if forwarded:
+                module, _, name = forwarded.rpartition(":")
+                via = [d for m in self._modules(module, mod) for d in self._declaring(m, name or cls, depth + 1)]
+            else:
+                via = [m for m in self._closure(mod) if m != mod and m in self._classes.get(cls, ())]
+            found = self._declared[key] = list(dict.fromkeys(via)) or [mod]
+        return found
 
     def _method(self, mod: str, cls: str, name: str, depth: int = 0) -> str | None:
         """The method `cls.name` as `mod` sees the class: where the class is, then its parents."""

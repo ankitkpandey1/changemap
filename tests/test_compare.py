@@ -273,3 +273,15 @@ def test_a_field_that_shares_a_method_name_with_its_own_class_is_not_a_recursion
     base = project.commit({A: "class App:\n    def param(self, x):\n        pass\n"})
     head = project.commit({A: "class App:\n    def param(self, x):\n        self.router.param(x)\n"})
     assert compare(project, base, head)["reader"] == {"followed": 0, "guessed": 0, "missed": 0, "languages": ["Python"]}
+
+
+def test_a_class_imported_through_a_barrel_is_found_where_it_is_declared(project: Project) -> None:
+    files = {
+        "src/svc/impl.ts": "export class Svc { work() {} }\n",
+        "src/svc/index.ts": 'export * from "./impl";\n',
+        "src/run.ts": "export function run() {}\n",
+    }
+    base = project.commit(files)
+    head = project.commit({"src/run.ts": 'import { Svc } from "./svc";\nexport function run(s: Svc) { s.work(); }\n'})
+    counts = compare(project, base, head)["reader"]
+    assert (counts["followed"], counts["guessed"], counts["missed"]) == (1, 0, 0)
