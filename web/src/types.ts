@@ -1,6 +1,8 @@
 export type Status = "new" | "gone" | "changed" | "other";
 export type FnKind = "new" | "gone" | "sig" | "body";
-export type Mode = "before" | "now" | "change";
+export type Mode = "before" | "now" | "change" | "built";
+/** Plan against built: whether a planned item was found in the real code */
+export type Built = "yes" | "no";
 
 export interface Fn {
   name: string;
@@ -22,6 +24,12 @@ export interface Fn {
   missed?: string[];
   /** callees linked by method name only, in the same "module · function" form as `ch` */
   guessed?: string[];
+  /** plan only: the planned signature, such as "main(args)"; `name` alone when absent */
+  sig?: string;
+  /** plan against built: planned and found in the code ("yes"), planned and not found ("no") */
+  built?: Built;
+  /** plan against built: in the real change but not in the plan */
+  unplanned?: boolean;
 }
 
 export interface Mod {
@@ -35,6 +43,13 @@ export interface Mod {
   /** the whole file on each side; null when the file is absent there */
   file_before?: string | null;
   file_now?: string | null;
+  /** plan only: the plan makes a claim about this module */
+  planned?: boolean;
+  why?: string;
+  /** plan only: build order, 1 first */
+  step?: number;
+  built?: Built;
+  unplanned?: boolean;
 }
 
 export interface Link {
@@ -46,6 +61,10 @@ export interface Link {
   now: [string, string][];
   /** pairs, on either side, that were linked by method name only */
   guessed?: [string, string][];
+  /** plan only: "now" is a link to add, "before" one to remove, "both" one that exists today */
+  planned?: boolean;
+  built?: Built;
+  unplanned?: boolean;
 }
 
 export interface Reach {
@@ -55,6 +74,31 @@ export interface Reach {
 
 /** label, handler, module id, what it reaches on each side */
 export type Route = [string, string, string | null, { before: Reach; now: Reach }];
+
+export interface PlanEntry {
+  label: string;
+  /** "route", "job", "command", ... */
+  kind: string;
+  status: "added" | "removed" | "changed";
+  module_id: string | null;
+  step: number | null;
+  why: string;
+}
+
+export interface Plan {
+  title: string;
+  note: string;
+  base_sha: string;
+  steps: number[];
+  entries: PlanEntry[];
+}
+
+/** `changemap --watch`: what the server says about the build this data came from */
+export interface Watch {
+  version: number;
+  live: boolean;
+  fresh?: { mods: string[]; fns: [string, string][]; at: string; files: string[] };
+}
 
 export interface Data {
   title?: string;
@@ -70,6 +114,14 @@ export interface Data {
   counts: { new: number; gone: number; changed: number };
   flows?: Flow[];
   /** how many calls were linked for certain, by method name only, or not at all */
+  plan?: Plan;
+  /** plan against built: the data also carries the real change */
+  built?: boolean;
+  /** shown instead of an empty map */
+  notice?: string;
+  /** source files the script could not read: a count, or each file with the reason */
+  skipped?: number | { path: string; why: string }[];
+  watch?: Watch;
   reader?: { followed: number; guessed: number; missed: number };
 }
 
@@ -88,11 +140,14 @@ export interface Step {
 
 export interface Flow {
   label: string;
-  kind: "route" | "task" | "event";
+  /** "route", "task", "event", "command", "main", ... */
+  kind: string;
   state: "added" | "removed" | "moved" | "touched";
   before: Step[];
   now: Step[];
 }
+
+export type BuiltGroup = "built" | "missing" | "unplanned";
 
 export type View =
   | { kind: "overview" }
@@ -103,6 +158,10 @@ export type View =
   | { kind: "link"; id: string }
   | { kind: "flows" }
   | { kind: "flags" }
+  | { kind: "answers" }
+  | { kind: "step"; n: number }
+  | { kind: "entry"; label: string }
+  | { kind: "group"; of: BuiltGroup }
   | { kind: "flow"; index: number }
   | { kind: "part"; index: number }
   | { kind: "search"; q: string };

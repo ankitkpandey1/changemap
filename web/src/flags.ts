@@ -1,5 +1,8 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { decodeKey, encodeKey } from "./watch";
 import type { Data } from "./types";
+
+export type Verdict = "accept" | "reject" | "ask";
 
 /** A note the reader left on a box, an arrow or a flow. Kept in this browser only. */
 export interface Flag {
@@ -7,40 +10,74 @@ export interface Flag {
   title: string;
   where: string;
   note: string;
+  /** on a plan: the reader's answer to the item */
+  verdict?: Verdict;
 }
 
 export interface Flags {
   list: Flag[];
   get: (key: string) => Flag | undefined;
-  set: (flag: Flag) => void;
+  set: (...flags: Flag[]) => void;
   remove: (key: string) => void;
+  /** a renamed item keeps its answer */
+  rekey: (from: string, to: string) => void;
 }
 
-export function useFlags(data: Data): Flags {
-  const store = `changemap:flags:${data.bsha}:${data.hsha}`;
-  const [list, setList] = useState<Flag[]>(() => {
+/** Where what the reader keeps for this change lives. A plan is told apart by its title; a live page has no fixed head commit. */
+export function storeKey(data: Data) {
+  if (data.watch?.live) return `changemap:watch:${data.repo}:${data.bsha}`;
+  if (data.plan) return `changemap:plan:${data.bsha}:${data.plan.title}`;
+  return `changemap:${data.bsha}:${data.hsha}`;
+}
+
+/** A value kept in this browser under `store`; the page still works when the browser will not keep it. */
+export function useStored<T>(store: string, fallback: T): [T, (next: T) => void] {
+  const [value, setValue] = useState<T>(() => {
     try {
-      return JSON.parse(localStorage.getItem(store) ?? "[]");
+      return JSON.parse(localStorage.getItem(store) ?? "null") ?? fallback;
     } catch {
-      return [];
+      return fallback;
     }
   });
   const save = useCallback(
-    (next: Flag[]) => {
-      setList(next);
+    (next: T) => {
+      setValue(next);
       try {
         localStorage.setItem(store, JSON.stringify(next));
       } catch {
-        /* private window: the flags last for this visit only */
+        /* private window: it lasts for this visit only */
       }
     },
     [store],
   );
+  return [value, save];
+}
+
+export function useFlags(data: Data): Flags {
+  // A live page keeps flags under file names, because box ids change between builds.
+  const live = !!data.watch?.live;
+  const [raw, save] = useStored<Flag[]>(`${storeKey(data)}:flags`, []);
+  const enc = (key: string) => (live ? encodeKey(data, key) : key);
+  // flags on a box that this build no longer has are kept, but not shown
+  const list = useMemo(
+    () =>
+      live
+        ? raw.flatMap((f) => {
+            const key = decodeKey(data, f.key);
+            return key === null ? [] : [{ ...f, key }];
+          })
+        : raw,
+    [raw, data, live],
+  );
   return {
     list,
     get: (key) => list.find((f) => f.key === key),
-    set: (flag) => save([...list.filter((f) => f.key !== flag.key), flag]),
-    remove: (key) => save(list.filter((f) => f.key !== key)),
+    set: (...flags) => {
+      const keys = new Set(flags.map((f) => enc(f.key)));
+      save([...raw.filter((f) => !keys.has(f.key)), ...flags.map((f) => ({ ...f, key: enc(f.key) }))]);
+    },
+    remove: (key) => save(raw.filter((f) => f.key !== enc(key))),
+    rekey: (from, to) => save(raw.map((f) => (f.key === enc(from) ? { ...f, key: enc(to) } : f))),
   };
 }
 

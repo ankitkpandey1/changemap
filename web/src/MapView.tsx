@@ -1,24 +1,34 @@
 import { useEffect, useMemo, useRef } from "react";
-import {
-  Background,
-  BaseEdge,
-  Controls,
-  Handle,
-  MarkerType,
-  MiniMap,
-  Position,
-  ReactFlow,
-  useReactFlow,
-  useStoreApi,
-  type Edge,
-  type EdgeProps,
-  type Node,
-  type NodeProps,
-} from "@xyflow/react";
-import { ChevronDown, ChevronRight, Check, Flag } from "lucide-react";
+import { Background, BaseEdge, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, useReactFlow, useStoreApi, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
+import { ChevronDown, ChevronRight, Check, CircleCheck, CircleHelp, CircleX, Flag } from "lucide-react";
 import { absolute, arrowWords, type Placed, type Pt } from "./layout";
 import { arrows, classesOf, clsStatus, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, tree, type VNode } from "./model";
-import type { Data, Mode, Status } from "./types";
+import type { Verdict } from "./flags";
+import type { Mark } from "./watch";
+import type { Data, Mod, Mode, Status } from "./types";
+
+/** What a box or arrow says about the plan against what was built. */
+type Drawn = "yes" | "no" | "extra" | "mixed";
+
+const GLYPH: Record<Verdict, string> = { accept: "\u2713", reject: "\u2715", ask: "?" };
+
+/** How a module, or a function, reads against the built code. */
+const drawn = (x: { built?: "yes" | "no"; unplanned?: boolean }): Drawn | undefined => (x.unplanned ? "extra" : x.built);
+
+function drawnAll(mods: Mod[]): Drawn | undefined {
+  const kinds = new Set(mods.map(drawn));
+  return kinds.size === 1 ? [...kinds][0] : kinds.size > 1 ? "mixed" : undefined;
+}
+
+const builtLine = (mods: Mod[]) =>
+  [
+    [mods.filter((m) => drawn(m) === "yes").length, "built"],
+    [mods.filter((m) => drawn(m) === "no").length, "missing"],
+    [mods.filter((m) => drawn(m) === "extra").length, "not planned"],
+  ]
+    .filter(([k]) => k)
+    .map(([k, w]) => `${k} ${w}`)
+    .join(" · ");
 
 const MINI: Record<string, string> = { new: "#3fa565", gone: "#d6534a", changed: "#d9a300", other: "#b8c0cb" };
 
@@ -44,7 +54,35 @@ type BoxData = {
   seen: boolean;
   flagged: boolean;
   badge?: Badge;
+  /** drawn dashed: the plan makes a claim about it */
+  dashed: boolean;
+  verdict?: Verdict;
+  mark?: Mark;
+  built?: Drawn;
 };
+
+const SAY: Record<Verdict, [typeof CircleCheck, string]> = { accept: [CircleCheck, "accepted"], reject: [CircleX, "rejected"], ask: [CircleHelp, "you asked a question"] };
+const BUILT_SAY: Record<Drawn, string> = { yes: "built", no: "not found in the code", extra: "built, not in the plan", mixed: "" };
+
+/** The small marks on a box: your answer to the plan, "looked at", flagged, and just changed. */
+function Marks({ d }: { d: BoxData }) {
+  const [Icon, word] = d.verdict ? SAY[d.verdict] : [null, ""];
+  return (
+    <>
+      {Icon && <Icon size={14} className={`ans ans-${d.verdict}`} aria-label={word} />}
+      {d.seen && !d.verdict && <Check size={12} aria-label="looked at" className="seen" />}
+      {d.flagged && <Flag size={13} className="flagged" aria-label="flagged" />}
+      {d.mark && (
+        <i
+          className={`fresh-dot ${d.mark}`}
+          role="img"
+          aria-label={d.mark === "fresh" ? "just changed" : "changed earlier this session"}
+          title={d.mark === "fresh" ? "Just changed" : "Changed earlier this session"}
+        />
+      )}
+    </>
+  );
+}
 
 function Counts({ d }: { d: BoxData }) {
   if (!d.added && !d.removed && !d.changed) return null;
@@ -70,7 +108,7 @@ function Bar({ d }: { d: BoxData }) {
 }
 
 function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
-  const cls = `k-${d.kind} st-${d.status}${d.dim ? " dim" : ""}${d.picked ? " picked" : ""}`;
+  const cls = `k-${d.kind} st-${d.status}${d.dim ? " dim" : ""}${d.picked ? " picked" : ""}${d.dashed ? " dashed" : ""}${d.verdict === "reject" ? " rej" : ""}${d.built ? ` b-${d.built}` : ""}`;
   const handles = (
     <>
       <Handle type="target" position={Position.Left} isConnectable={false} />
@@ -86,20 +124,19 @@ function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
           <ChevronDown size={15} aria-hidden="true" />
           <span className="box-name">{d.label}</span>
           <Counts d={d} />
-          {d.flagged && <Flag size={13} className="flagged" aria-label="flagged" />}
+          <Marks d={{ ...d, seen: false }} />
           <span className="shell-line">{d.line}</span>
         </div>
         {badge}
       </div>
     );
   return (
-    <div className={`box ${cls}`} title={d.line || undefined}>
+    <div className={`box ${cls}`} title={[d.line, d.built && BUILT_SAY[d.built]].filter(Boolean).join(" · ") || undefined}>
       {handles}
       <span className="box-top">
         {d.canOpen && <ChevronRight size={14} aria-hidden="true" className="chev" />}
         <span className="box-name">{d.label}</span>
-        {d.seen && <Check size={12} aria-label="looked at" className="seen" />}
-        {d.flagged && <Flag size={13} className="flagged" aria-label="flagged" />}
+        <Marks d={d} />
         <Counts d={d} />
       </span>
       {(d.kind === "pkg" || d.kind === "cls") && <span className="box-line">{d.line}</span>}
@@ -184,6 +221,14 @@ interface Props {
   badges: Map<string, Badge>;
   seen: Set<string>;
   flagged: Set<string>;
+  /** the page shows a plan */
+  plan: boolean;
+  /** your answer to each planned box, by box id */
+  verdicts: Map<string, Verdict>;
+  /** your answer to each planned arrow, by arrow id; only when every link in it is answered */
+  arrowVerdicts: Map<string, Verdict>;
+  /** boxes just changed, or changed earlier in a live session */
+  fresh: Map<string, Mark>;
   /** changes when the map should bring the lit boxes into view */
   fitKey: number;
   /** false while the layout is older than the open boxes */
@@ -193,7 +238,29 @@ interface Props {
   onNothing: () => void;
 }
 
-export function MapView({ data, layout, open, mode, focus, picked, primary, trail, inside, badges, seen, flagged, fitKey, ready, onBox, onArrow, onNothing }: Props) {
+export function MapView({
+  data,
+  layout,
+  open,
+  mode,
+  focus,
+  picked,
+  primary,
+  trail,
+  inside,
+  badges,
+  seen,
+  flagged,
+  plan,
+  verdicts,
+  arrowVerdicts,
+  fresh,
+  fitKey,
+  ready,
+  onBox,
+  onArrow,
+  onNothing,
+}: Props) {
   const flow = useReactFlow();
   const store = useStoreApi();
   const first = useRef(true);
@@ -206,33 +273,68 @@ export function MapView({ data, layout, open, mode, focus, picked, primary, trai
     const add = (n: VNode, parent?: string): boolean => {
       const b = layout.boxes[n.id];
       if (!b) return false;
-      let d: Omit<BoxData, "dim" | "picked" | "seen" | "flagged" | "badge" | "kind" | "label" | "open">;
-      let gone = false;
+      let d: Omit<BoxData, "dim" | "picked" | "seen" | "flagged" | "badge" | "kind" | "label" | "open" | "verdict" | "mark">;
+      let gone: boolean;
       if (n.kind === "pkg") {
         const ids = Object.keys(data.mods).filter((k) => data.mods[k].group === n.label);
         const mods = ids.map((k) => data.mods[k]);
         const t = tally(mods);
         const all = (s: Status) => mods.every((m) => m.status === s);
-        d = { status: all("new") ? "new" : all("gone") ? "gone" : "other", mini: pkgStatus(mods), canOpen: true, line: pkgLine(data, ids), ...t };
+        const calm = plan && (mode === "before" || mode === "built");
+        const status: Status = calm ? "other" : all("new") ? "new" : all("gone") ? "gone" : "other";
+        d = {
+          status,
+          mini: calm ? "other" : pkgStatus(mods),
+          canOpen: true,
+          line: mode === "built" ? builtLine(mods) : plan && mode === "before" ? `${mods.length} module${mods.length === 1 ? "" : "s"}` : pkgLine(data, ids),
+          dashed: plan && status === "new" && mode !== "before",
+          built: mode === "built" ? drawnAll(mods) : undefined,
+          ...t,
+        };
         gone = mods.every((m) => modHidden(mode, m.status));
       } else if (n.kind === "cls") {
         const { mod, cls } = parseCls(n.id);
         const fns = classesOf(data, mod).get(cls)!;
         const all = (k: string) => fns.every((f) => f.kind === k);
-        d = { status: all("new") ? "new" : all("gone") ? "gone" : "other", mini: clsStatus(fns), canOpen: true, line: `${fns.length} methods`, ...fnTally(fns) };
+        d = { status: all("new") ? "new" : all("gone") ? "gone" : "other", mini: clsStatus(fns), canOpen: true, line: `${fns.length} methods`, dashed: false, ...fnTally(fns) };
         gone = fns.every((f) => fnHidden(mode, f.kind)) || modHidden(mode, data.mods[mod].status);
       } else if (n.kind === "mod") {
         const m = data.mods[n.id];
         const t = tally([m]);
         const fns = fnsOf(data, n.id).length;
-        const status: Status = quiet(m) ? "other" : m.status;
-        d = { status, mini: status, canOpen: fns > 0, line: m.status === "other" ? "not edited" : m.status === "new" ? "new module" : m.status === "gone" ? "deleted module" : quiet(m) ? "only comments changed" : "changed module", ...t };
+        // Today shows the code as it is: a plan colours nothing there
+        const status: Status = quiet(m) || (plan && (mode === "before" || mode === "built")) ? "other" : m.status;
+        const line =
+          m.planned && m.why
+            ? m.why
+            : m.status === "other"
+              ? "not edited"
+              : m.status === "new"
+                ? "new module"
+                : m.status === "gone"
+                  ? "deleted module"
+                  : quiet(m)
+                    ? "only comments changed"
+                    : "changed module";
+        d = { status, mini: status, canOpen: fns > 0, line, dashed: plan && !!m.planned && (mode === "now" || mode === "change"), built: mode === "built" ? drawn(m) : undefined, ...t };
         gone = modHidden(mode, m.status);
       } else {
         const { mod, fn } = parseFn(n.id);
         const f = fnsOf(data, mod).find((x) => x.name === fn)!;
-        const status: Status = f.kind === "same" || f.docs ? "other" : f.kind === "new" ? "new" : f.kind === "gone" ? "gone" : "changed";
-        d = { status, mini: status, canOpen: false, line: f.docs ? "only comments changed" : f.kind === "same" ? "not edited" : "", added: 0, removed: 0, changed: 0 };
+        const m = data.mods[mod];
+        const real = m.fns.find((x) => x.name === fn);
+        const status: Status = f.kind === "same" || f.docs || (plan && (mode === "before" || mode === "built")) ? "other" : f.kind === "new" ? "new" : f.kind === "gone" ? "gone" : "changed";
+        d = {
+          status,
+          mini: status,
+          canOpen: false,
+          line: f.docs ? "only comments changed" : f.kind === "same" ? "not edited" : "",
+          dashed: plan && !!m.planned && !real?.unplanned && (mode === "now" || mode === "change"),
+          built: mode === "built" && real ? drawn(real) : undefined,
+          added: 0,
+          removed: 0,
+          changed: 0,
+        };
         gone = fnHidden(mode, f.kind) || modHidden(mode, data.mods[mod].status);
       }
       const at = nodes.length;
@@ -246,7 +348,19 @@ export function MapView({ data, layout, open, mode, focus, picked, primary, trai
         hidden: gone,
         draggable: false,
         zIndex: { pkg: 0, mod: 1, cls: 2, fn: 3 }[n.kind],
-        data: { ...d, kind: n.kind, label: n.label, open: n.open, dim: false, picked: picked === n.id, seen: seen.has(n.id), flagged: flagged.has(n.id), badge: badges.get(n.id) },
+        data: {
+          ...d,
+          kind: n.kind,
+          label: n.label,
+          open: n.open,
+          dim: false,
+          picked: picked === n.id,
+          seen: seen.has(n.id),
+          flagged: flagged.has(n.id),
+          badge: badges.get(n.id),
+          verdict: verdicts.get(n.id),
+          mark: fresh.get(n.id),
+        },
       });
       // a box is lit when it, or anything inside it, is in focus
       let on = !focus || focus.has(n.id);
@@ -258,17 +372,33 @@ export function MapView({ data, layout, open, mode, focus, picked, primary, trai
     };
     tree(data, open).forEach((n) => add(n));
     return { nodes, lit, hidden };
-  }, [data, layout, open, mode, focus, picked, badges, seen, flagged]);
+  }, [data, layout, open, mode, focus, picked, badges, seen, flagged, plan, verdicts, fresh]);
 
   const edges = useMemo<Edge[]>(() => {
     return arrows(data, open, mode)
       .filter((a) => (a.inner ? inside.has(a.id) && boxes[a.s] && boxes[a.t] : layout.routes[a.id]))
       .map((a) => {
         const kind = a.added && a.gone ? "mixed" : a.added ? "now" : a.gone ? "before" : "both";
-        const color = { mixed: "var(--amber-line)", now: "var(--green)", before: "var(--red)", both: "var(--edge)" }[kind];
+        const built =
+          mode === "built"
+            ? a.extra && !a.yes && !a.no
+              ? "extra"
+              : a.no && !a.yes && !a.extra
+                ? "no"
+                : a.yes && !a.no && !a.extra
+                  ? "yes"
+                  : a.yes || a.no || a.extra
+                    ? "mixed"
+                    : undefined
+            : undefined;
+        const color = built
+          ? { extra: "var(--blue)", no: "var(--ink)", yes: "var(--green)", mixed: "var(--amber-line)" }[built]
+          : { mixed: "var(--amber-line)", now: "var(--green)", before: "var(--red)", both: "var(--edge)" }[kind];
+        const verdict = arrowVerdicts.get(a.id);
+        const dashed = built ? built === "no" : plan ? a.planned > 0 && mode !== "before" && kind !== "both" : kind === "before" && mode === "change";
         const on = !focus || (focus.has(a.s) && focus.has(a.t)) || (lit.has(a.s) && lit.has(a.t));
         const route = layout.routes[a.id];
-        const words = mode === "change" ? arrowWords(a) : "";
+        const words = plan ? (verdict ? GLYPH[verdict] : "") : mode === "change" ? arrowWords(a) : "";
         return {
           id: a.id,
           type: "route",
@@ -277,17 +407,17 @@ export function MapView({ data, layout, open, mode, focus, picked, primary, trai
           zIndex: 5,
           interactionWidth: 22,
           data: { path: a.inner ? bend(boxes[a.s], boxes[a.t]) : rounded(route.points), color, text: words || undefined, at: route?.label },
-          className: `arrow a-${kind}${on ? "" : " dim"}${picked === a.id ? " picked" : ""}`,
+          className: `arrow a-${kind}${on ? "" : " dim"}${picked === a.id ? " picked" : ""}${verdict === "reject" ? " rej" : ""}`,
           style: {
             stroke: color,
             strokeWidth: picked === a.id ? 4 : kind === "both" ? 1.3 : 2.2,
-            strokeDasharray: kind === "before" && mode === "change" ? "6 5" : a.guessed === a.calls.length ? "1.5 5" : undefined,
+            strokeDasharray: dashed ? "6 5" : a.guessed === a.calls.length ? "1.5 5" : undefined,
             strokeLinecap: a.guessed === a.calls.length ? "round" : undefined,
           },
           markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
         };
       });
-  }, [data, layout, boxes, open, mode, focus, picked, lit, inside]);
+  }, [data, layout, boxes, open, mode, focus, picked, lit, inside, plan, arrowVerdicts]);
 
   // Bring what is lit into view, but only when asked: a click on the map must not move it.
   // The picture is as large as the area allows. Lit boxes that cannot fit at a readable size

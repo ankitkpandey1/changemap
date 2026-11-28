@@ -1,11 +1,14 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, ChevronLeft, ChevronRight, ClipboardCopy, Download, ExternalLink, Flag as FlagIcon, Layers, Route as RouteIcon, Trash2, Zap } from "lucide-react";
 import { toMarkdown, type Flags } from "./flags";
 import { Code, Diff, startLine } from "./Diff";
+import { PlanBody } from "./PlanPanel";
+import type { PlanCtl } from "./plan";
+import type { Mark } from "./watch";
 import { allCalls, boxName, changedFns, classesOf, clsId, fnId, fnTally, packages, parts, pkgId, pkgLine, quiet, tally, type Arrow, type Call } from "./model";
 import { WORD, type Data, type Flow, type Fn, type Mod, type Mode, type Step, type View } from "./types";
 
-interface Props {
+export interface Props {
   data: Data;
   view: View;
   mode: Mode;
@@ -13,7 +16,19 @@ interface Props {
   /** the arrow that was clicked, when the view is a link */
   arrow: Arrow | null;
   flags: Flags;
+  /** answering and editing a plan; null on any other page */
+  plan: PlanCtl | null;
+  /** boxes just changed in a live session, by box id */
+  marks: Map<string, Mark>;
   go: (view: View) => void;
+}
+
+const MarksContext = createContext<Map<string, Mark>>(new Map());
+
+/** "just changed" next to a module or function in a list, on a live page. */
+export function Fresh({ id }: { id: string }) {
+  const m = useContext(MarksContext).get(id);
+  return m ? <span className={`tag t-${m}`}>{m === "fresh" ? "just changed" : "changed earlier"}</span> : null;
 }
 
 /** What a flag on the current view points at. */
@@ -32,7 +47,11 @@ function target(data: Data, view: View, arrow: Arrow | null): { key: string; tit
       const m = data.mods[view.id];
       const f = m.fns[view.index];
       const line = f.hline ?? f.bline;
-      return { key: fnId(view.id, f.name), title: `Function \`${f.name}\` in \`${m.name}\` (${f.docs_only ? "only comments changed" : WORD[f.kind]})`, where: m.file ? `${m.file}${line ? ":" + line : ""}` : "" };
+      return {
+        key: fnId(view.id, f.name),
+        title: `Function \`${f.name}\` in \`${m.name}\` (${f.docs_only ? "only comments changed" : WORD[f.kind]})`,
+        where: m.file ? `${m.file}${line ? ":" + line : ""}` : "",
+      };
     }
     case "link":
       return arrow ? { key: arrow.id, title: `Calls from \`${name(arrow.s)}\` to \`${name(arrow.t)}\``, where: arrow.calls.map((c) => `${c.fa} -> ${c.fb}`).join(", ") } : null;
@@ -101,7 +120,13 @@ function FlagsView({ data, flags, go }: Props) {
   };
   return (
     <>
-      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ["Flags", null]]} />
+      <Crumbs
+        go={go}
+        items={[
+          ["All packages", { kind: "overview" }],
+          ["Flags", null],
+        ]}
+      />
       <h2>Your flags</h2>
       {flags.list.length === 0 ? (
         <p className="mut">Nothing flagged yet. Open a package, module, function, arrow or flow and press “Flag this for the author”.</p>
@@ -111,7 +136,12 @@ function FlagsView({ data, flags, go }: Props) {
           <div className="flag-acts">
             <button
               className="btn primary"
-              onClick={() => navigator.clipboard.writeText(md).then(() => setCopied(true), () => setCopied(false))}
+              onClick={() =>
+                navigator.clipboard.writeText(md).then(
+                  () => setCopied(true),
+                  () => setCopied(false),
+                )
+              }
             >
               <ClipboardCopy size={14} aria-hidden="true" /> {copied ? "Copied" : "Copy as Markdown"}
             </button>
@@ -137,7 +167,7 @@ function FlagsView({ data, flags, go }: Props) {
   );
 }
 
-const n = (k: number, one: string, many = one + "s") => `${k} ${k === 1 ? one : many}`;
+export const n = (k: number, one: string, many = one + "s") => `${k} ${k === 1 ? one : many}`;
 
 function Counts({ mods }: { mods: Mod[] }) {
   const c = tally(mods);
@@ -150,7 +180,7 @@ function Counts({ mods }: { mods: Mod[] }) {
   );
 }
 
-function Row({ onClick, children, right }: { onClick: () => void; children: ReactNode; right?: ReactNode }) {
+export function Row({ onClick, children, right }: { onClick: () => void; children: ReactNode; right?: ReactNode }) {
   return (
     <button className="row" onClick={onClick}>
       <span className="row-main">{children}</span>
@@ -160,11 +190,11 @@ function Row({ onClick, children, right }: { onClick: () => void; children: Reac
   );
 }
 
-function Tag({ kind, children }: { kind: string; children: ReactNode }) {
+export function Tag({ kind, children }: { kind: string; children: ReactNode }) {
   return <span className={`tag t-${kind}`}>{children}</span>;
 }
 
-function ModRow({ data, id, go }: { data: Data; id: string; go: Props["go"] }) {
+export function ModRow({ data, id, go }: { data: Data; id: string; go: Props["go"] }) {
   const m = data.mods[id];
   return (
     <Row onClick={() => go({ kind: "mod", id })} right={<Counts mods={[m]} />}>
@@ -172,11 +202,12 @@ function ModRow({ data, id, go }: { data: Data; id: string; go: Props["go"] }) {
       <code>{m.name}</code>
       {m.status !== "changed" && m.status !== "other" && <span className="mut">{WORD[m.status]}</span>}
       {quiet(m) && <span className="mut">only comments</span>}
+      <Fresh id={id} />
     </Row>
   );
 }
 
-function Crumbs({ items, go }: { items: [string, View | null][]; go: Props["go"] }) {
+export function Crumbs({ items, go }: { items: [string, View | null][]; go: Props["go"] }) {
   return (
     <nav className="crumbs" aria-label="Where you are">
       {items.map(([label, view], i) => (
@@ -209,6 +240,9 @@ function moves(data: Data) {
   return out;
 }
 
+/** What a flow starts at, in words; kinds added later are shown as they are named. */
+export const KIND_WORD: Record<string, string> = { route: "API route", event: "Event listener", task: "Background task", command: "Command", main: "Entry point" };
+
 function flowWord(f: Flow) {
   return { added: "new", removed: "removed", moved: "moved to another module", touched: "runs changed code" }[f.state];
 }
@@ -217,9 +251,33 @@ function FlowRow({ data, index, go }: { data: Data; index: number; go: Props["go
   const f = data.flows![index];
   return (
     <Row onClick={() => go({ kind: "flow", index })} right={<span className={`when w-${f.state}`}>{flowWord(f)}</span>}>
-      {f.kind === "route" ? <RouteIcon size={14} aria-hidden="true" /> : <Zap size={14} aria-hidden="true" />}
+      {f.kind === "route" || f.kind === "command" ? <RouteIcon size={14} aria-hidden="true" /> : <Zap size={14} aria-hidden="true" />}
       <span className="route">{f.label}</span>
     </Row>
+  );
+}
+
+/** Source files the script could not read, so a reader does not assume they were looked at. */
+export function Skipped({ data }: { data: Data }) {
+  const s = data.skipped;
+  if (!s || (Array.isArray(s) && !s.length)) return null;
+  return (
+    <>
+      <h3>Files the script could not read</h3>
+      {Array.isArray(s) ? (
+        <ul className="missed">
+          {s.map((f) => (
+            <li key={f.path}>
+              <code>{f.path}</code> <span className="mut">{f.why}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="note small">
+          {n(s, "source file")} could not be read, so the map may leave out what is in {s === 1 ? "it" : "them"}.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -245,8 +303,7 @@ function Overview({ data, go }: Props) {
         </li>
         {moves(data).map((m) => (
           <li key={m.from + m.to}>
-            <code>{data.mods[m.from].name}</code> is deleted. {n(m.shared, "function")} with the same name now{" "}
-            {m.shared === 1 ? "lives" : "live"} in the new <code>{data.mods[m.to].name}</code>.
+            <code>{data.mods[m.from].name}</code> is deleted. {n(m.shared, "function")} with the same name now {m.shared === 1 ? "lives" : "live"} in the new <code>{data.mods[m.to].name}</code>.
           </li>
         ))}
         {newPkgs.map(([g, ids]) => (
@@ -256,7 +313,12 @@ function Overview({ data, go }: Props) {
         ))}
         {flows.length > 0 && (
           <li>
-            {[count("added") && `${n(count("added"), "entry point")} new`, count("moved") && `${count("moved")} moved`, count("removed") && `${count("removed")} removed`, count("touched") && `${count("touched")} run changed code`]
+            {[
+              count("added") && `${n(count("added"), "entry point")} new`,
+              count("moved") && `${count("moved")} moved`,
+              count("removed") && `${count("removed")} removed`,
+              count("touched") && `${count("touched")} run changed code`,
+            ]
               .filter(Boolean)
               .join(", ")}
             .
@@ -303,6 +365,7 @@ function Overview({ data, go }: Props) {
         </>
       )}
 
+      <Skipped data={data} />
       <h3>Biggest changes</h3>
       {big.map((id) => (
         <ModRow key={id} data={data} id={id} go={go} />
@@ -315,7 +378,13 @@ function PkgView({ data, view, go }: Props & { view: { kind: "pkg"; group: strin
   const ids = packages(data).get(view.group) ?? [];
   return (
     <>
-      <Crumbs go={go} items={[["All packages", { kind: "overview" }], [view.group, null]]} />
+      <Crumbs
+        go={go}
+        items={[
+          ["All packages", { kind: "overview" }],
+          [view.group, null],
+        ]}
+      />
       <h2>
         <code>{view.group}</code>
       </h2>
@@ -396,6 +465,7 @@ function FnRow({ data, id, index, go }: { data: Data; id: string; index: number;
     <Row onClick={() => go({ kind: "fn", id, index })} right={<Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments" : WORD[f.kind]}</Tag>}>
       <code>{f.name}</code>
       {f.route && <span className="route">{f.route}</span>}
+      <Fresh id={fnId(id, f.name)} />
     </Row>
   );
 }
@@ -411,10 +481,15 @@ function ClsView({ data, view, go }: Props & { view: { kind: "cls"; id: string; 
   const fns = classesOf(data, view.id).get(view.name) ?? [];
   const t = fnTally(fns);
   const real = fns.filter((f) => f.index >= 0 && !f.docs);
-  const words = [t.added && `${t.added} new`, t.removed && `${t.removed} deleted`, t.changed && `${t.changed} changed`, fns.length - real.length && `${fns.length - real.length} not edited`].filter(Boolean);
+  const words = [t.added && `${t.added} new`, t.removed && `${t.removed} deleted`, t.changed && `${t.changed} changed`, fns.length - real.length && `${fns.length - real.length} not edited`].filter(
+    Boolean,
+  );
   return (
     <>
-      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, { kind: "mod", id: view.id }], [view.name, null]]} />
+      <Crumbs
+        go={go}
+        items={[["All packages", { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, { kind: "mod", id: view.id }], [view.name, null]]}
+      />
       <h2>
         <code>{view.name}</code>
       </h2>
@@ -422,7 +497,10 @@ function ClsView({ data, view, go }: Props & { view: { kind: "cls"; id: string; 
         Class in {m.name}
         {m.file ? ` · ${m.file}` : ""}
       </p>
-      <p className="sum">{n(fns.length, "method")}{words.length ? `: ${words.join(", ")}` : ""}.</p>
+      <p className="sum">
+        {n(fns.length, "method")}
+        {words.length ? `: ${words.join(", ")}` : ""}.
+      </p>
       <InsideNote data={data} id={view.id} />
       {real.length > 0 && (
         <>
@@ -454,31 +532,40 @@ function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: string }
       </p>
       <p className="sum">{summary(data, view.id)}.</p>
       <InsideNote data={data} id={view.id} />
-      {hasFile && <Tabs items={[["list", "Functions and calls"], ["file", "Whole file"]]} value={tab} onChange={setTab} />}
+      {hasFile && (
+        <Tabs
+          items={[
+            ["list", "Functions and calls"],
+            ["file", "Whole file"],
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      )}
       {tab === "file" ? (
         <FileDiff m={m} />
       ) : (
         <>
-      {real.length > 0 && (
-        <>
-          <h3>Functions that changed · click one to see its code</h3>
-          {real.map(([, i]) => (
-            <FnRow key={i} data={data} id={view.id} index={i} go={go} />
-          ))}
-        </>
-      )}
-      {docs.length > 0 && (
-        <details>
-          <summary>{n(docs.length, "function")} with only comments changed</summary>
-          {docs.map(([, i]) => (
-            <FnRow key={i} data={data} id={view.id} index={i} go={go} />
-          ))}
-        </details>
-      )}
-      <h3>Is called by</h3>
-      <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.a !== view.id)} side="a" go={go} own />
-      <h3>Calls</h3>
-      <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.b !== view.id)} side="b" go={go} own />
+          {real.length > 0 && (
+            <>
+              <h3>Functions that changed · click one to see its code</h3>
+              {real.map(([, i]) => (
+                <FnRow key={i} data={data} id={view.id} index={i} go={go} />
+              ))}
+            </>
+          )}
+          {docs.length > 0 && (
+            <details>
+              <summary>{n(docs.length, "function")} with only comments changed</summary>
+              {docs.map(([, i]) => (
+                <FnRow key={i} data={data} id={view.id} index={i} go={go} />
+              ))}
+            </details>
+          )}
+          <h3>Is called by</h3>
+          <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.a !== view.id)} side="a" go={go} own />
+          <h3>Calls</h3>
+          <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.b !== view.id)} side="b" go={go} own />
         </>
       )}
     </>
@@ -495,7 +582,7 @@ function Source({ data, side, file, line }: { data: Data; side: "before" | "now"
   );
 }
 
-function Tabs<T extends string>({ items, value, onChange }: { items: [T, string][]; value: T; onChange: (v: T) => void }) {
+export function Tabs<T extends string>({ items, value, onChange }: { items: [T, string][]; value: T; onChange: (v: T) => void }) {
   return (
     <div className="tabs" role="tablist">
       {items.map(([k, label]) => (
@@ -508,22 +595,15 @@ function Tabs<T extends string>({ items, value, onChange }: { items: [T, string]
 }
 
 /** The whole file, before and now, with unchanged runs folded. A new or deleted file is shown once. */
-function FileDiff({ m, f }: { m: Mod; f?: Fn }) {
+export function FileDiff({ m, f }: { m: Mod; f?: Fn }) {
   const before = m.file_before ?? null;
   const now = m.file_now ?? null;
   if (before === null && now === null) return <p className="mut">The file is not in the page.</p>;
   if (before === null || now === null) return <Code text={(now ?? before)!} kind={now === null ? "del" : "add"} />;
-  return (
-    <Diff
-      before={before}
-      now={now}
-      scrollA={f?.src_before ? startLine(before, f.src_before, f.bline) : null}
-      scrollB={f?.src_now ? startLine(now, f.src_now, f.hline) : null}
-    />
-  );
+  return <Diff before={before} now={now} scrollA={f?.src_before ? startLine(before, f.src_before, f.bline) : null} scrollB={f?.src_now ? startLine(now, f.src_now, f.hline) : null} />;
 }
 
-function FnCode({ m, f }: { m: Mod; f: Fn }) {
+export function FnCode({ m, f }: { m: Mod; f: Fn }) {
   const both = f.src_before != null && f.src_now != null;
   const [tab, setTab] = useState<"diff" | "file" | "before" | "now">("diff");
   const hasFile = m.file_before != null || m.file_now != null;
@@ -604,8 +684,8 @@ function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; in
         <code>{f.name}</code>
       </h2>
       <p>
-        <Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments changed" : WORD[f.kind]}</Tag>{" "}
-        {f.route && <span className="route">{f.route}</span>} <span className="mut small">in {m.name}</span>
+        <Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments changed" : WORD[f.kind]}</Tag> {f.route && <span className="route">{f.route}</span>}{" "}
+        <span className="mut small">in {m.name}</span>
       </p>
       <FnCode key={view.id + view.index} m={m} f={f} />
       <p className="srcs">
@@ -648,13 +728,17 @@ function LinkView({ data, arrow, go }: Props) {
   const order = { now: 0, before: 1, both: 2 };
   return (
     <>
-      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ["arrow", null]]} />
+      <Crumbs
+        go={go}
+        items={[
+          ["All packages", { kind: "overview" }],
+          ["arrow", null],
+        ]}
+      />
       <h2>
         <code>{name(arrow.s)}</code> <ArrowRight size={16} aria-label="calls" /> <code>{name(arrow.t)}</code>
       </h2>
-      <p className="sum">
-        {[arrow.added && n(arrow.added, "new call"), arrow.gone && `${n(arrow.gone, "call")} removed`, arrow.kept && `${arrow.kept} as before`].filter(Boolean).join("; ")}.
-      </p>
+      <p className="sum">{[arrow.added && n(arrow.added, "new call"), arrow.gone && `${n(arrow.gone, "call")} removed`, arrow.kept && `${arrow.kept} as before`].filter(Boolean).join("; ")}.</p>
       <h3>The calls · click a name to see its code</h3>
       {[...arrow.calls]
         .sort((x, y) => order[x.when] - order[y.when])
@@ -698,7 +782,12 @@ function StepCard({ data, s, i, side, lone, go }: { data: Data; s: Step; i: numb
     </>
   );
   const style = { marginLeft: Math.min(s.d, 4) * 12 };
-  if (!s.m) return <div className={`step t-${kind}`} style={style}>{body}</div>;
+  if (!s.m)
+    return (
+      <div className={`step t-${kind}`} style={style}>
+        {body}
+      </div>
+    );
   return (
     <button className={`step t-${kind}`} style={style} onClick={() => go(index >= 0 ? { kind: "fn", id: s.m!, index } : { kind: "mod", id: s.m! })}>
       {body}
@@ -751,18 +840,29 @@ function FlowView({ data, view, go }: Props & { view: { kind: "flow"; index: num
     return (
       <div className="flow-col">
         <div className="flow-head">{side === "before" ? "Before" : "Now"}</div>
-        {steps.length ? <FlowCol key={view.index + side} data={data} side={side} steps={steps} other={f[side === "now" ? "before" : "now"]} go={go} /> : <div className="step empty">{side === "before" ? "Did not exist" : "Removed"}</div>}
+        {steps.length ? (
+          <FlowCol key={view.index + side} data={data} side={side} steps={steps} other={f[side === "now" ? "before" : "now"]} go={go} />
+        ) : (
+          <div className="step empty">{side === "before" ? "Did not exist" : "Removed"}</div>
+        )}
       </div>
     );
   };
   return (
     <>
-      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ["How it runs", { kind: "flows" }], [f.label, null]]} />
+      <Crumbs
+        go={go}
+        items={[
+          ["All packages", { kind: "overview" }],
+          ["How it runs", { kind: "flows" }],
+          [f.label, null],
+        ]}
+      />
       <h2>
         <span className="route big">{f.label}</span>
       </h2>
       <p className="sum">
-        {f.kind === "route" ? "API route" : f.kind === "event" ? "Event listener" : "Background task"}: {flowWord(f)}. {n(f.before.length, "step")} before, {f.now.length} now.
+        {KIND_WORD[f.kind] ?? f.kind}: {flowWord(f)}. {n(f.before.length, "step")} before, {f.now.length} now.
       </p>
       <p className="mut small">Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see its code.</p>
       {missedIn(data, f).length > 0 && (
@@ -788,7 +888,13 @@ function FlowView({ data, view, go }: Props & { view: { kind: "flow"; index: num
 function FlowsView({ data, go }: Props) {
   return (
     <>
-      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ["How it runs", null]]} />
+      <Crumbs
+        go={go}
+        items={[
+          ["All packages", { kind: "overview" }],
+          ["How it runs", null],
+        ]}
+      />
       <h2>How it runs · before and now</h2>
       {data.flows?.length ? (
         <>
@@ -799,9 +905,7 @@ function FlowsView({ data, go }: Props) {
         </>
       ) : (
         <>
-          <p>
-            Nothing to show here. The script found no web routes, background tasks or event listeners that this change touches, so there is no order of steps to draw.
-          </p>
+          <p>Nothing to show here. The script found no web routes, background tasks or event listeners that this change touches, so there is no order of steps to draw.</p>
           <p className="mut">To see what the change does, click a package on the map to open it, or pick one of the “Biggest changes” in the summary.</p>
           <button className="btn" onClick={() => go({ kind: "overview" })}>
             Back to the summary
@@ -816,7 +920,13 @@ function PartView({ data, view, go }: Props & { view: { kind: "part"; index: num
   const p = parts(data)[view.index];
   return (
     <>
-      <Crumbs go={go} items={[["All packages", { kind: "overview" }], [p.label, null]]} />
+      <Crumbs
+        go={go}
+        items={[
+          ["All packages", { kind: "overview" }],
+          [p.label, null],
+        ]}
+      />
       <h2>{p.label}</h2>
       <p className="sum">{n(p.mods.length, "module")}, lit on the map.</p>
       {p.mods.map((id) => (
@@ -857,14 +967,20 @@ function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: str
 export function Panel(p: Props) {
   const key = JSON.stringify(p.view);
   return (
-    <>
-      <Body {...p} />
-      <FlagBox key={key} {...p} />
-    </>
+    <MarksContext.Provider value={p.marks}>
+      {p.plan ? (
+        <PlanBody {...p} plan={p.plan} />
+      ) : (
+        <>
+          <Body {...p} />
+          <FlagBox key={key} {...p} />
+        </>
+      )}
+    </MarksContext.Provider>
   );
 }
 
-function Body(p: Props) {
+export function Body(p: Props) {
   const v = p.view;
   switch (v.kind) {
     case "flags":

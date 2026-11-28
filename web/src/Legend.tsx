@@ -1,0 +1,123 @@
+import { useState } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import type { Mode } from "./types";
+
+/** What the colours and lines mean, on one line that can be folded away. */
+export function Legend({ plan, mode, live }: { plan: boolean; mode: Mode; live: boolean }) {
+  const [shut, setShut] = useState(() => {
+    try {
+      return localStorage.getItem("changemap:legend") === "shut";
+    } catch {
+      return false;
+    }
+  });
+  const flip = () => {
+    setShut(!shut);
+    try {
+      localStorage.setItem("changemap:legend", shut ? "open" : "shut");
+    } catch {
+      /* the choice lasts for this visit only */
+    }
+  };
+  const Chev = shut ? ChevronUp : ChevronDown;
+  return (
+    <div className="legend">
+      <button className="linkish" onClick={flip} aria-expanded={!shut} title={shut ? "Show the key" : "Hide the key"}>
+        <Chev size={14} aria-hidden="true" /> Key
+      </button>
+      {!shut && mode === "built" && (
+        <>
+          <span>
+            <i className="d-built" />
+            built
+          </span>
+          <span>
+            <i className="d-missing" />
+            planned, not found
+          </span>
+          <span>
+            <i className="d-extra" />
+            built, never planned
+          </span>
+        </>
+      )}
+      {!shut && plan && mode !== "built" && (
+        <>
+          <span>
+            <i className="d-new dashed-key" />
+            to add
+          </span>
+          <span>
+            <i className="d-gone dashed-key" />
+            to delete
+          </span>
+          <span>
+            <i className="d-changed dashed-key" />
+            to change
+          </span>
+          <span>
+            <i className="d-solid" />
+            exists today
+          </span>
+          <span>
+            <i className="ln l-now dashed-key" />
+            link to add
+          </span>
+          <span>
+            <i className="ln l-before dashed-key" />
+            link to remove
+          </span>
+          <span className="mut">{"✓ accepted ✕ rejected ? question"}</span>
+        </>
+      )}
+      {!shut && !plan && (
+        <>
+          <span>
+            <i className="d-new" />
+            new
+          </span>
+          <span>
+            <i className="d-gone" />
+            deleted
+          </span>
+          <span>
+            <i className="d-changed" />
+            changed
+          </span>
+          <span>
+            <i className="d-other" />
+            not edited
+          </span>
+          <span>
+            <i className="ln l-now" />
+            new call
+          </span>
+          <span>
+            <i className="ln l-before" />
+            call removed
+          </span>
+          <span>
+            <i className="ln l-guess" />
+            matched by name only
+          </span>
+        </>
+      )}
+      {!shut && live && (
+        <>
+          <span>
+            <i className="fresh-dot fresh" />
+            just changed
+          </span>
+          <span>
+            <i className="fresh-dot earlier" />
+            changed earlier
+          </span>
+        </>
+      )}
+      {!shut && <span className="mut hint">Click a box to open it. An arrow means calls.</span>}
+      <a href="https://github.com/ankitkpandey1/changemap/issues/new?template=feedback.yml" target="_blank" rel="noreferrer">
+        Feedback
+      </a>
+    </div>
+  );
+}

@@ -1,4 +1,4 @@
-import type { Data, FnKind, Mod, Mode, Status } from "./types";
+import type { Built, Data, FnKind, Link, Mod, Mode, Status } from "./types";
 
 /**
  * Ids on the map: a package is "p:name", a module keeps its data id, a class is "c:module:Class"
@@ -29,7 +29,14 @@ export interface Call {
   when: "before" | "now" | "both";
   /** linked by method name only */
   guess: boolean;
+  /** a link the plan makes a claim about; `fa` and `fb` are "" because a plan names no calling function */
+  planned?: boolean;
+  built?: Built;
+  unplanned?: boolean;
 }
+
+/** The function of a call between modules, where the plan does not say which functions call each other. */
+export const WHOLE = "";
 
 const callCache = new WeakMap<Data, Call[]>();
 
@@ -38,23 +45,35 @@ export function allCalls(data: Data): Call[] {
   const hit = callCache.get(data);
   if (hit) return hit;
   const out: Call[] = [];
-  const add = (a: string, b: string, before: string[][], now: string[][], guessed: string[][] = []) => {
+  const add = (a: string, b: string, before: string[][], now: string[][], guessed: string[][] = [], from?: Link) => {
     const key = (p: string[]) => p.join("\u0000");
     const named = new Set(guessed.map(key));
     const was = new Set(before.map(key));
     const is = new Set(now.map(key));
     for (const k of new Set([...was, ...is])) {
       const [fa, fb] = k.split("\u0000");
-      out.push({ a, fa, b, fb, when: was.has(k) && is.has(k) ? "both" : is.has(k) ? "now" : "before", guess: named.has(k) });
+      out.push({ a, fa, b, fb, when: was.has(k) && is.has(k) ? "both" : is.has(k) ? "now" : "before", guess: named.has(k), built: from?.built, unplanned: from?.unplanned });
     }
   };
-  for (const e of Object.values(data.edges)) add(e.a, e.b, e.before, e.now, e.guessed);
+  for (const e of Object.values(data.edges)) {
+    if (e.planned && !e.before.length && !e.now.length) out.push({ a: e.a, fa: WHOLE, b: e.b, fb: WHOLE, when: e.when, guess: false, planned: true, built: e.built });
+    else add(e.a, e.b, e.before, e.now, e.guessed, e);
+  }
   // calls that stay inside one module are only recorded on the changed functions
   for (const [id, m] of Object.entries(data.mods)) {
     const inside = (list: string[], fn: string) =>
-      list.map((c) => c.split(" · ")).filter(([mod]) => mod === m.name).map(([, callee]) => [fn, callee]);
+      list
+        .map((c) => c.split(" · "))
+        .filter(([mod]) => mod === m.name)
+        .map(([, callee]) => [fn, callee]);
     const named = m.fns.flatMap((f) => inside(f.guessed ?? [], f.name));
-    add(id, id, m.fns.flatMap((f) => inside(f.cb, f.name)), m.fns.flatMap((f) => inside(f.ch, f.name)), named);
+    add(
+      id,
+      id,
+      m.fns.flatMap((f) => inside(f.cb, f.name)),
+      m.fns.flatMap((f) => inside(f.ch, f.name)),
+      named,
+    );
   }
   callCache.set(data, out);
   return out;
@@ -86,7 +105,7 @@ function collectFns(data: Data, id: string): FnBox[] {
   const out: FnBox[] = m.fns.map((f, index) => ({ name: f.name, kind: f.kind, docs: !!f.docs_only, index }));
   const have = new Set(out.map((f) => f.name));
   const add = (mod: string | null, fn: string) => {
-    if (mod !== id || have.has(fn)) return;
+    if (mod !== id || fn === WHOLE || have.has(fn)) return;
     have.add(fn);
     out.push({ name: fn, kind: "same", docs: false, index: -1 });
   };
@@ -236,7 +255,9 @@ export function tree(data: Data, open: Set<string>): VNode[] {
     else if (!seen.has(g)) {
       seen.add(g);
       const isOpen = open.has(pkgId(g));
-      const kids = Object.keys(data.mods).filter((k) => data.mods[k].group === g).sort();
+      const kids = Object.keys(data.mods)
+        .filter((k) => data.mods[k].group === g)
+        .sort();
       out.push({ id: pkgId(g), kind: "pkg", label: g, open: isOpen, children: isOpen ? kids.map(mod) : [] });
     }
   }
@@ -247,7 +268,7 @@ export function tree(data: Data, open: Set<string>): VNode[] {
 export function rep(data: Data, open: Set<string>, modId: string, fn: string) {
   const m = data.mods[modId];
   if (m.group && !open.has(pkgId(m.group))) return pkgId(m.group);
-  if (!open.has(modId) || fnsOf(data, modId).length === 0) return modId;
+  if (!open.has(modId) || fnsOf(data, modId).length === 0 || fn === WHOLE) return modId;
   const c = classOf(fn);
   if (c && classesOf(data, modId).has(c) && !open.has(clsId(modId, c))) return clsId(modId, c);
   return fnId(modId, fn);
@@ -269,6 +290,12 @@ export interface Arrow {
   guessed: number;
   /** both ends are functions or classes of one module */
   inner: boolean;
+  /** how many of the calls are links of the plan */
+  planned: number;
+  /** plan against built: calls found in the code, not found, and found but never planned */
+  yes: number;
+  no: number;
+  extra: number;
   calls: Call[];
 }
 
@@ -281,11 +308,15 @@ export function arrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
     const t = rep(data, open, c.b, c.fb);
     if (s === t) continue;
     const id = `${s}>${t}`;
-    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, inner: homeOf(s) !== null && homeOf(s) === homeOf(t), calls: [] };
+    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, planned: 0, yes: 0, no: 0, extra: 0, inner: homeOf(s) !== null && homeOf(s) === homeOf(t), calls: [] };
     if (c.when === "now") a.added++;
     else if (c.when === "before") a.gone++;
     else a.kept++;
     if (c.guess) a.guessed++;
+    if (c.planned) a.planned++;
+    if (c.unplanned) a.extra++;
+    else if (c.built === "yes") a.yes++;
+    else if (c.built === "no") a.no++;
     a.calls.push(c);
     out.set(id, a);
   }

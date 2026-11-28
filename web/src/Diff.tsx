@@ -47,7 +47,7 @@ export function diffLines(before: string, now: string, startA = 1, startB = 1): 
 
 /** A removed run followed by an added run: pair the lines in order and mark what sits between the shared start and end. */
 function markWords(lines: Line[]) {
-  for (let i = 0; i < lines.length; ) {
+  for (let i = 0; i < lines.length;) {
     if (lines[i].kind !== "del") {
       i++;
       continue;
@@ -188,7 +188,14 @@ export function Code({ text, kind, start = 1 }: { text: string; kind: Kind; star
 export function startLine(file: string | null | undefined, src: string | null | undefined, defLine: number | null): number {
   if (!src) return defLine ?? 1;
   const lines = src.split("\n");
-  const guess = defLine === null ? null : defLine - Math.max(lines.findIndex((l) => !l.trimStart().startsWith("@")), 0);
+  const guess =
+    defLine === null
+      ? null
+      : defLine -
+        Math.max(
+          lines.findIndex((l) => !l.trimStart().startsWith("@")),
+          0,
+        );
   if (!file) return guess ?? 1;
   const own = file.split("\n");
   if (guess !== null && own[guess - 1] === lines[0]) return guess;
