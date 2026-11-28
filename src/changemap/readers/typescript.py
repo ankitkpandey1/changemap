@@ -205,8 +205,7 @@ GLOBALS = frozenset(
 
 # Methods of strings, arrays, regular expressions, maps, promises, streams and loggers, which most objects
 # of a script have.
-BUILTINS = frozenset(
-    """
+_BUILTIN_NAMES = """
     map filter forEach reduce some every find findIndex includes indexOf slice splice push pop shift unshift concat
     join sort reverse flat flatMap then catch finally toString toJSON valueOf hasOwnProperty length call apply bind
     next emit on once off get set has delete keys values entries add clear
@@ -214,8 +213,8 @@ BUILTINS = frozenset(
     padStart padEnd repeat substring substr toLowerCase toUpperCase localeCompare normalize search at exec test fill
     lastIndexOf findLast findLastIndex copyWithin toFixed toPrecision toLocaleString
     log debug info warn error trace write end close pipe destroy pause resume
-    """.split()
-)
+"""
+BUILTINS = frozenset(_BUILTIN_NAMES.split())
 
 
 def _dotted(parts: list[str]) -> str:
