@@ -182,6 +182,7 @@ class _File:
         self.consts: dict[str, str] = {}
         self.funcs: list[Func] = []
         self.emits: list[tuple[str, str, int]] = []
+        self.routes: list[tuple[str, str, Call]] = []
         for child in root.named_children:
             if child.type == "package_declaration":
                 self.package = ts.text(child.named_children[0])
@@ -293,7 +294,7 @@ class _File:
             imports["*" + self.package] = f"{self.package}:*"
         members = {path: info.fields for path, info in self.classes.items() if info.fields}
         bases = {path: info.parents for path, info in self.classes.items() if info.parents}
-        return Record(imports, ts.merge(self.funcs), self.emits, self.consts, members, bases)
+        return Record(imports, ts.merge(self.funcs), self.emits, self.consts, members, bases, self.routes)
 
 
 def _params(node: Node) -> list[Node]:
@@ -469,6 +470,8 @@ class _Scan:
         if name in PLAIN or name_node is None:
             return
         line = ts.line(name_node)
+        if name in JAXRS and name.isupper():
+            self._functional_route(node, name)
         if target is None:
             kind = "name" if name in self.file.static else "attr"
             self.calls.append(Call(kind, name, None if kind == "name" else self._own(name), line))
@@ -484,6 +487,24 @@ class _Scan:
                 event = self.names.get(ts.text(first))
             if event:
                 self.file.emits.append((self.qual, event, line))
+
+    def _functional_route(self, node: Node, verb: str) -> None:
+        """`route().GET("/x", this::h)` and `route(GET("/x"), this::h)`: the route is named away from its handler."""
+        args = node.child_by_field_name("arguments")
+        items = args.named_children if args is not None else []
+        if not items or items[0].type != "string_literal":
+            return
+        path = _first(items[0], self.file.strings) or ""
+        handler = next((i for i in items[1:] if i.type == "method_reference"), None)
+        if handler is None and node.parent is not None and node.parent.type == "argument_list":
+            after = node.next_named_sibling
+            handler = after if after is not None and after.type == "method_reference" else None
+        if handler is None or len(handler.named_children) < 2:
+            return
+        call = Call(
+            "attr", ts.text(handler.named_children[-1]), self._receiver(handler.named_children[0]), ts.line(node)
+        )
+        self.file.routes.append(("route", f"{verb} {path}", call))
 
     def _reference(self, node: Node) -> None:
         parts, target = node.named_children, node.children
@@ -582,9 +603,17 @@ class _Scan:
                 found.append((2, ("task", f"{LISTENERS[key]} {topic or self.info.path + '.' + name}")))
             elif key in ("Scheduled", "Async"):
                 found.append((3, ("task", f"{key.lower()} {self.info.path}.{name}")))
+        if name in ("run", "call") and self._is_runner(name):
+            found.append((4, ("command", f"command {self.info.path}")))
         if not found and self._is_main(name):
             found.append((4, ("main", "main")))
         return min(found)[1] if found else None
+
+    def _is_runner(self, name: str) -> bool:
+        """`run` of a Spring CommandLineRunner or ApplicationRunner; `call` or `run` of a picocli @Command."""
+        if name == "run" and {"CommandLineRunner", "ApplicationRunner"} & set(self.info.parents):
+            return True
+        return "Command" in _annotations(self.info.node) and bool({"Callable", "Runnable"} & set(self.info.parents))
 
     def _is_main(self, name: str) -> bool:
         params = _params(self.node)

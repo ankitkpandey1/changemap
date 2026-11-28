@@ -225,3 +225,47 @@ def test_linker_follows_calls_across_files() -> None:
         "com.acme.users.Audit:Audit.log",  # new Audit().log()
     }
     assert not index.guessed
+
+
+def test_chains_take_the_declared_return_type_and_var_takes_the_call() -> None:
+    found = funcs(
+        """
+        class A {
+            B make() { return null; }
+            void f() { make().go(); var x = make(); x.go(); new B().go(); }
+        }
+        """
+    )
+    assert found["A.make"].returns == "B"
+    assert ("attr", "go", "=self.make") in calls(found["A.f"])
+    assert ("attr", "go", "x") in calls(found["A.f"]) and found["A.f"].types["x"] == "=self.make"
+
+
+def test_static_blocks_and_field_initialisers_are_a_function_of_their_own() -> None:
+    found = funcs(
+        """
+        class A {
+            static final Map<String, B> ALL = build();
+            static { register(); }
+            C c = new C();
+            void f() {}
+        }
+        """
+    )
+    assert set(found) == {"A.f", "A (static setup)", "A (field setup)"}
+    assert {c.name for c in found["A (static setup)"].calls} == {"build", "register"}
+
+
+def test_runners_and_functional_routes_are_entry_points() -> None:
+    record = read(
+        """
+        class App implements CommandLineRunner {
+            public void run(String... args) {}
+            RouterFunction<ServerResponse> routes(Handler h) {
+                return route().GET("/items", h::list).build();
+            }
+        }
+        """
+    )
+    assert {f.qual: f.entry for f in record.funcs}["App.run"] == ("command", "command App")
+    assert [(k, label, c.name) for k, label, c in record.routes] == [("route", "GET /items", "list")]
