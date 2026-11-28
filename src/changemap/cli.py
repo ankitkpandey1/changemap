@@ -14,33 +14,45 @@ from changemap.cache import Cache
 from changemap.errors import ChangemapError
 from changemap.git import Repo, run
 
-EPILOG = """\
-commands:
-  changemap                  this branch against where it left the default branch
-  changemap BASE HEAD        two commits or refs
-  changemap pr NUMBER        a GitHub pull request (needs gh)
-  changemap --plan FILE      a plan file drawn on the code at HEAD
-  changemap --plan FILE BASE HEAD
-                             the plan against what was built from BASE to HEAD
-  changemap URL              a GitHub pull request or compare link, or a GitLab merge request,
-                             read from the server with no clone
-  changemap --remote URL BASE HEAD
-                             two commits or refs on any git server, with no clone
-  changemap doctor           check git, Python and gh
-  changemap feedback         draft an issue about changemap itself
+DESCRIPTION = """\
+Make one offline HTML page: a clickable map of what a pull request changed.
 
-With no clone, changemap keeps a small throwaway repository in your cache folder and fetches into it
-only the two commits and the source files it reads, in one request. It contacts only the git server
-(with your own git login, so private repositories work) and, for a GitHub or GitLab link, that site's
-web API once or twice for the title and the base (through gh if installed). Nothing else leaves
-the machine.
+examples:
+  changemap                          this branch against where it left the default branch
+  changemap main topic               two commits, branches or tags
+  changemap pr 123                   pull request 123 of this repository (uses gh; without it, reads origin)
+  changemap https://github.com/OWNER/REPO/pull/123
+                                     a pull request or compare link, read from the server with no clone
+  changemap https://gitlab.com/GROUP/PROJECT/-/merge_requests/5
+                                     also Gitea, Forgejo, Codeberg, Azure DevOps and Bitbucket Cloud
+  changemap --remote URL BASE HEAD   two commits or refs on any git server, with no clone
+  changemap --plan plan.json         a plan file drawn on the code at HEAD
+  changemap --plan plan.json BASE HEAD
+                                     the plan against what was built from BASE to HEAD
+  changemap --plan plan.json URL     the same, for a pull request or compare link on a server
+  changemap --watch [BASE]           serve the working tree and redraw the page as files change
+  changemap doctor                   check git, Python, the language packages, gh and the cache folder
+  changemap feedback                 draft an issue about changemap itself
+"""
+
+EPILOG = """\
+exit codes:
+  0  the page was written
+  1  `changemap doctor` found a problem
+  2  a plain error (the message says what to do) or a command typed wrong; nothing was written
+
+Without a clone, changemap keeps a small throwaway repository in your cache folder (deleted after 30 days
+unused) and fetches into it only the two commits and the source files it reads, in one request. It contacts
+only the git server, with your own git login, so private repositories work and git never asks for a
+password; and, for a pull request link, that site's web API once or twice for the title and the base
+(through gh if installed). Nothing else leaves the machine.
 """
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="changemap",
-        description="Make one offline HTML page: a clickable map of what a pull request changed.",
+        description=DESCRIPTION,
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -93,8 +105,15 @@ def _doctor() -> int:
 
 def _compare(args: argparse.Namespace) -> int:
     target = remote.parse(args.refs, args.remote)
-    if target and (args.watch or args.plan):
-        raise ChangemapError("--watch and --plan need a local repository, not a web address or --remote.")
+    if target and args.watch:
+        raise ChangemapError("--watch needs a local repository, not a web address or --remote.")
+    gh_info = None
+    if not target and args.refs[:1] == ["pr"] and not args.plan and not args.watch:
+        number = _pr_number(args.refs)
+        local = Repo.open(args.repo)
+        gh_info = _gh_view(local, number)
+        if gh_info is None:  # no gh, or gh cannot say: read the server the clone came from, as a web address
+            target = remote.target_for_origin(local, number)
     repo = remote.bare_repo(target) if target else Repo.open(args.repo)
     if args.watch:
         if args.plan or len(args.refs) > 1:
@@ -104,16 +123,17 @@ def _compare(args: argparse.Namespace) -> int:
     cache = Cache(enabled=not args.no_cache)
     try:
         if args.plan:
-            if len(args.refs) not in (0, 2):
+            if not target and len(args.refs) not in (0, 2):
                 raise ChangemapError(
-                    "--plan takes no commits (it draws the plan on HEAD) or two: --plan FILE BASE HEAD."
+                    "--plan takes no commits (it draws the plan on HEAD), two, or a web address: "
+                    "--plan FILE [BASE HEAD | URL]."
                 )
-            data, said = _plan(repo, cache, args.plan, args.refs)
+            data, said = _plan(repo, cache, args.plan, args.refs, target)
         else:
             if target:
                 base, head, title, url, said = remote.fetch(repo, target, cache)
             else:
-                base, head, title, url, said = _commits(repo, args.refs)
+                base, head, title, url, said = _commits(repo, args.refs, gh_info)
             data = pipeline.build(repo, base, head, cache=cache, title=title, url=url)
     finally:
         cache.close()
@@ -135,8 +155,14 @@ def _compare(args: argparse.Namespace) -> int:
     return 0
 
 
-def _plan(repo: Repo, cache: Cache, path: Path, refs: list[str]) -> tuple[dict[str, object], str]:
+def _plan(
+    repo: Repo, cache: Cache, path: Path, refs: list[str], target: remote.Target | None
+) -> tuple[dict[str, object], str]:
     plan_file = plan.load(path)
+    if target:
+        base, head, _, url, said = remote.fetch(repo, target, cache)
+        data = pipeline.build_against_plan(repo, plan_file, base, head, cache=cache, url=url)
+        return data, f"{said} Judged the plan '{data['title']}' against it."
     if refs:
         data = pipeline.build_against_plan(repo, plan_file, refs[0], refs[1], cache=cache)
         return data, f"Judged the plan '{data['title']}' against what was built from {refs[0]} to {refs[1]}."
@@ -146,12 +172,18 @@ def _plan(repo: Repo, cache: Cache, path: Path, refs: list[str]) -> tuple[dict[s
     return data, f"Drew the plan '{data['title']}' on HEAD ({head[:7]})."
 
 
-def _commits(repo: Repo, refs: list[str]) -> tuple[str, str, str, str, str]:
+def _pr_number(refs: list[str]) -> int:
+    if len(refs) != 2 or not refs[1].isdigit():
+        raise ChangemapError("Give the pull request number: changemap pr 123")
+    return int(refs[1])
+
+
+def _commits(repo: Repo, refs: list[str], gh_info: dict[str, str] | None = None) -> tuple[str, str, str, str, str]:
     """Work out (base sha, head sha, title, repo url, one line saying what is compared)."""
     if refs[:1] == ["pr"]:
-        if len(refs) != 2 or not refs[1].isdigit():
+        if gh_info is None:
             raise ChangemapError("Give the pull request number: changemap pr 123")
-        return _pull_request(repo, int(refs[1]))
+        return _pull_request(repo, _pr_number(refs), gh_info)
     if len(refs) == 2:
         base, head = repo.commit(refs[0]), repo.commit(refs[1])
         return base, head, repo.subject(head), "", f"Compared {refs[0]} ({base[:7]}) with {refs[1]} ({head[:7]})."
@@ -174,22 +206,18 @@ def _commits(repo: Repo, refs: list[str]) -> tuple[str, str, str, str, str]:
     )
 
 
-def _pull_request(repo: Repo, number: int) -> tuple[str, str, str, str, str]:
-    done = (
-        run(["gh", "pr", "view", str(number), "--json", "baseRefOid,headRefOid,title,url"], cwd=repo.path)
-        if _has_gh()
-        else None
-    )
-    if done is None:
-        raise ChangemapError(
-            "`changemap pr` needs the GitHub command-line tool, gh. "
-            "Install it from https://cli.github.com, or use changemap BASE HEAD."
-        )
+def _gh_view(repo: Repo, number: int) -> dict[str, str] | None:
+    """What gh says about pull request `number`, or None when gh is missing or cannot say."""
+    if not _has_gh():
+        return None
+    done = run(["gh", "pr", "view", str(number), "--json", "baseRefOid,headRefOid,title,url"], cwd=repo.path)
     if done.returncode != 0:
-        raise ChangemapError(
-            f"gh could not read pull request {number}. Run `gh auth login`, and check the number and the folder."
-        )
-    info = json.loads(done.stdout)
+        return None
+    info: dict[str, str] = json.loads(done.stdout)
+    return info
+
+
+def _pull_request(repo: Repo, number: int, info: dict[str, str]) -> tuple[str, str, str, str, str]:
     base, head = info["baseRefOid"], info["headRefOid"]
     for sha, ref in ((head, f"refs/pull/{number}/head"), (base, base)):
         if not repo.has_commit(sha):
