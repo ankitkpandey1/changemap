@@ -294,7 +294,14 @@ class Index:
             return (holder[0], "") if owned is None and self._from_library(*holder) else owned
         if base in self._imports[mod] and base not in types:
             return self._variable(mod, base)
-        return self._member(mod, cls, base) if cls else None
+        if cls and (field := self._member(mod, cls, base)) is not None:
+            return field
+        if base[:1].isupper():  # a class named in the code: `Util.make()`, `System.out`
+            homes = self._homes(mod, base)
+            if homes is None and self._exact[mod]:
+                return mod, ""
+            return (mod, base) if homes else None
+        return None
 
     # ---- the links
 
@@ -376,12 +383,9 @@ class Index:
                 return self._on(held, name, methods)
         elif base is not None:
             typed = self._type_of(mod, cls, types, base, methods, depth)
-            if typed is None:  # a class named in the code: `Util.make()`
-                if self._exact[mod] and base[:1].isupper() and self._homes(mod, base) is None:
-                    return None  # a library class
-                target = self._method(mod, base, name)
-            else:
+            if typed is not None:
                 return self._on(typed, name, methods)
+            target = self._method(mod, base, name)
         if target:
             return target, False
         if target == "":

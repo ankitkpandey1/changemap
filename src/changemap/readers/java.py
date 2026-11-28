@@ -262,9 +262,20 @@ class _File:
 
     def _funcs(self, info: _Class) -> None:
         prefix = self._prefix(info)
+        setups: dict[str, list[Node]] = {"static setup": [], "field setup": []}
+        interface = info.node.type == "interface_declaration"
         for member in _members(info.node.child_by_field_name("body")):
             if member.type in ("method_declaration", "constructor_declaration", "compact_constructor_declaration"):
                 self.funcs.append(_Scan(self, info, member, prefix).func)
+            elif member.type in ("static_initializer", "enum_constant"):
+                setups["static setup"].append(member)
+            elif member.type == "block":
+                setups["field setup"].append(member)
+            elif member.type == "field_declaration" and any(c.child_by_field_name("value") for c in member.children):
+                setups["static setup" if interface or _has(member, "static") else "field setup"].append(member)
+        for setup, nodes in setups.items():
+            if nodes and (found := _Scan(self, info, nodes[0], None, setup).setup_func(nodes, setup)):
+                self.funcs.append(found)
 
     def _prefix(self, info: _Class) -> str | None:
         ann = _annotations(info.node)
@@ -305,24 +316,29 @@ def _param_type(param: Node) -> Node | None:
 class _Scan:
     """One method: its signature, entry point, calls and the classes of its names."""
 
-    def __init__(self, file: _File, info: _Class, node: Node, prefix: str | None):
+    def __init__(self, file: _File, info: _Class, node: Node, prefix: str | None, setup: str = ""):
+        """A method or constructor `node`; or, with `setup` ("static setup", "field setup"), the nodes of the
+        class (`node` is then the list's first) that run when the class or an object of it is made."""
         self.file, self.info = file, info
         self.node = node
         self.calls: list[Call] = []
         self.types: dict[str, str] = {}
         self.names = {k: v for c in reversed(file.chain(info)) for k, v in c.fields.items()}
-        for param in _params(node):
+        params = [] if setup else _params(node)
+        for param in params:
             self.names[_param_name(param)] = _type_name(_param_type(param)) or ""
         self.known: set[str] = set()  # names whose class goes into `types`: not the fields of this class
-        self.local = {_param_name(p) for p in _params(node)}
-        name = ts.text(node.child_by_field_name("name"))
-        self.ctor = node.type != "method_declaration"
-        self.qual = f"{info.path}.{name}"
+        self.local = {_param_name(p) for p in params}
+        name = "" if setup else ts.text(node.child_by_field_name("name"))
+        self.ctor = not setup and node.type != "method_declaration"
+        self.qual = f"{info.path} ({setup})" if setup else f"{info.path}.{name}"
         self.line = ts.line(node)
         body = node.child_by_field_name("body")
-        if body is not None:
+        if body is not None and not setup:
             self._walk(body)
         types = {k: self.file_type(self.names[k]) for k in self.known if self.names.get(k)}
+        if setup:
+            return
         self.func = Func(
             qual=self.qual,
             cls=info.path,
@@ -335,6 +351,27 @@ class _Scan:
             calls=self.calls,
             types={**self.types, **types},
             ctor=self.ctor,
+            returns="" if self.ctor else self.file_type(_type_name(node.child_by_field_name("type")) or ""),
+        )
+
+    def setup_func(self, nodes: list[Node], setup: str) -> Func | None:
+        """The function for what a class runs when it is loaded or an object is made: None if it calls nothing."""
+        for node in nodes:
+            self._walk(node)
+        if not self.calls:
+            return None
+        types = {k: self.file_type(self.names[k]) for k in self.known if self.names.get(k)}
+        return Func(
+            qual=self.qual,
+            cls=self.info.path,
+            line=ts.line(nodes[0]),
+            digest=ts.digest(*nodes),
+            sig="",
+            start=ts.line(nodes[0]),
+            end=max(int(n.end_point[0]) for n in nodes) + 1,
+            entry=None,
+            calls=self.calls,
+            types={**self.types, **types},
         )
 
     def file_type(self, simple: str) -> str:
@@ -355,8 +392,12 @@ class _Scan:
         stack = [body]
         while stack:
             node = stack.pop()
-            stack.extend(reversed(node.children))
             kind = node.type
+            if kind in ("class_body", "enum_body") and (
+                node.parent is None or node.parent.type != "object_creation_expression"
+            ):
+                continue  # a local class or the body of an enum constant has its own `this`; an anonymous class's calls are the method's
+            stack.extend(reversed(node.children))
             if kind == "method_invocation":
                 self._invocation(node)
             elif kind == "object_creation_expression":
@@ -389,13 +430,20 @@ class _Scan:
                 if d.type == "variable_declarator"
             ]
         for name, value in pairs:
-            made = (
-                _type_name(value.child_by_field_name("type"))
-                if value is not None and value.type == "object_creation_expression"
-                else None
-            )
-            self.names[ts.text(name)] = (made if kind == "var" else kind) or ""
+            self.names[ts.text(name)] = (self._inferred(value) if kind == "var" else kind) or ""
             self.local.add(ts.text(name))
+
+    def _inferred(self, value: Node | None) -> str | None:
+        """The class of what `var x = value` holds, when the value says: `new Foo()`, a cast, or a call."""
+        if value is None:
+            return None
+        if value.type == "object_creation_expression":
+            return _type_name(value.child_by_field_name("type"))
+        if value.type == "cast_expression":
+            return _type_name(value.child_by_field_name("type"))
+        if value.type == "method_invocation":
+            return self._receiver(value)
+        return None
 
     def _new(self, kind: str | None, node: Node) -> None:
         if kind:
@@ -458,6 +506,10 @@ class _Scan:
             return "super"
         if kind == "identifier":
             return self._name(ts.text(node))
+        if kind == "method_invocation":  # `a.f()` is "=a.f"; the call of a method of this class is "=self.f"
+            name, owner = ts.text(node.child_by_field_name("name")), node.child_by_field_name("object")
+            base = self._receiver(owner) if owner is not None else self._own(name)
+            return f"={base}.{name}" if base else None
         if kind == "field_access":
             owner, name = node.child_by_field_name("object"), ts.text(node.child_by_field_name("field"))
             if owner is not None and owner.type == "this":
@@ -465,7 +517,8 @@ class _Scan:
                 return name
             if name[:1].isupper() and name not in self.names:
                 return self._name(name)
-            return None
+            base = self._receiver(owner) if owner is not None else None
+            return f"{base}.{name}" if base and not base.startswith("=") else None
         if kind == "object_creation_expression":
             made = _type_name(node.child_by_field_name("type"))
             if made:
