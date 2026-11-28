@@ -315,17 +315,18 @@ class Index:
                     return True
         return False
 
-    def _member(self, mod: str, cls: str, member: str, depth: int = 0) -> str | None:
-        """The class of `cls`'s member, from any file that says, or from its parents: "" for a library object."""
+    def _member(self, mod: str, cls: str, member: str, depth: int = 0) -> tuple[str, str] | None:
+        """(module, class) of `cls`'s member as written in the file that says, or in one of its parents' files, so
+        that the class name is read where it was written: "" for a library object."""
         homes = self._homes(mod, cls) or []
         for m, c in homes:
             if (found := self._members[m].get(c, {}).get(member)) is not None:
-                return found
+                return m, found
         if depth < MAX_DEPTH:
             for m, c in homes:
                 for parent in self._bases.get(m, {}).get(c, ()):
-                    if (found := self._member(m, parent, member, depth + 1)) is not None:
-                        return found
+                    if (inherited := self._member(m, parent, member, depth + 1)) is not None:
+                        return inherited
         return None
 
     def _chain(
@@ -347,7 +348,7 @@ class Index:
                 member = self._member(*here, part + "->" if arrow else part) if here else None
                 if member is None and arrow and here:
                     member = self._member(*here, part)
-                here = self._typed(here[0], member) if member is not None and here else None
+                here = self._typed(*member) if member else None
             elif part.endswith("()"):  # a function, or a class made by its constructor
                 called = self._by_name(mod, part[:-2])
                 if called and called[0]:
@@ -357,19 +358,20 @@ class Index:
             elif part == "self":
                 here = (mod, cls) if cls else None
             else:
-                held = types.get(part + "->" if arrow else part)
+                held, where = types.get(part + "->" if arrow else part), mod
                 if held is None and arrow:
                     held = types.get(part)
-                if held is None and cls:
-                    held = self._member(mod, cls, part + "->" if arrow else part)
-                    if held is None and arrow:
-                        held = self._member(mod, cls, part)
+                if held is None and cls:  # a field: its type is written in the file of the class that has it
+                    field = self._member(mod, cls, part + "->" if arrow else part)
+                    if field is None and arrow:
+                        field = self._member(mod, cls, part)
+                    where, held = field if field else (mod, None)
                 if held and ("." in held or held.endswith(")")):  # `auto x = f().g()`: what that expression gives
-                    here = self._chain(mod, cls, types, held, depth + 1)
+                    here = self._chain(where, cls, types, held, depth + 1)
                 elif held is None and self._homes(mod, part):
                     here = (mod, part)  # `Class::f()`
                 else:
-                    here = self._typed(mod, held)
+                    here = self._typed(where, held)
         return here
 
     def _typed(self, mod: str, held: str | None) -> tuple[str, str] | None:
@@ -474,7 +476,7 @@ class Index:
             if typed == LIBRARY:
                 return None  # an object of a library class: its methods are not the project's
             target = self._method(*typed, name) if typed else self._method(mod, base, name)
-            if not target and typed and self._exact[mod]:  # a type the code states: where else can the method be?
+            if not target and typed and typed != (mod, base) and self._exact[mod]:  # a stated type, not `Class.name()`
                 if self._opaque(*typed):
                     return None  # it may be inherited from a library class
                 if (over := self._overridden(*typed, name)) is not None:
