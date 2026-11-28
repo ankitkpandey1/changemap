@@ -416,13 +416,26 @@ class Index:
         return (seen[0], False) if len(set(seen)) == 1 else (None, False)
 
     def _by_route(self, label: str) -> tuple[str | None, bool] | None:
-        """A request to a route: the function whose entry is that route, if there is exactly one."""
+        """A request to a route: the function whose entry is that route, if there is exactly one. A route written
+        without the prefix of its router (`/items/{}` for `/api/v1/items/{}`) is a guess."""
         method, _, path = label.partition(" ")
         key = _route_path(path)
         found = self._routes.get((method, key)) or self._routes.get((ANY_METHOD, key))
-        if not found:
-            return None
-        return (found[0], False) if len(found) == 1 else (None, False)
+        if found:
+            return (found[0], False) if len(found) == 1 else (None, False)
+        tails = {
+            qual
+            for (verb, tail), quals in self._routes.items()
+            if verb in (method, ANY_METHOD) and _is_tail(tail, key)
+            for qual in quals
+        }
+        return (next(iter(tails)), True) if len(tails) == 1 else None
+
+
+def _is_tail(tail: str, path: str) -> bool:
+    """Is `tail` the end of `path` on whole segments, with two or more segments and a name among them?"""
+    parts = tail.strip("/").split("/")
+    return len(parts) >= 2 and any(p != "{}" for p in parts) and path.endswith(tail) and path != tail
 
 
 def _letters(name: str) -> str:

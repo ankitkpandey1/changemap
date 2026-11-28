@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from collections.abc import Iterator
 from functools import cache
 from typing import TYPE_CHECKING
 
@@ -32,7 +33,8 @@ FUNCTION_DECLARATIONS = {"function_declaration", "generator_function_declaration
 FUNCTION_VALUES = {"arrow_function", "function_expression", "generator_function"}
 COMPONENT_WRAPPERS = {"memo", "forwardRef", "observer"}
 HTTP = {"get", "post", "put", "patch", "delete", "head", "options", "all"}
-NEST_HTTP = {"Get", "Post", "Put", "Patch", "Delete", "Head", "Options", "All"}
+NEST_HTTP = {"Get", "Post", "Put", "Patch", "Delete", "Head", "Options", "All", "Sse"}
+NEST_GRAPHQL = {"Query", "Mutation", "Subscription", "ResolveField"}
 NEST_TASKS = {"Cron", "Interval", "Timeout", "Process"}
 ROUTER = re.compile(r"(app|router|routes?|server|fastify|hono|koa)$", re.IGNORECASE)
 EMITTER = re.compile(r"(emitter|events?|bus|dispatcher|pubsub|hub)$", re.IGNORECASE)
@@ -42,7 +44,14 @@ TEST_DIRS = {
     "testdata", "benchmark", "benchmarks",
 }  # fmt: skip
 GENERATED_DIRS = {"dist", "build", "node_modules", "vendor"}
+MAX_MOUNTS = 4  # routers inside routers
 LAYOUT = frozenset({";", ",", '"', "'"})  # optional, or changed by a formatter
+CONTROL_STATEMENTS = {
+    "if_statement", "for_statement", "for_in_statement", "while_statement", "do_statement", "try_statement",
+    "switch_statement",
+}  # fmt: skip
+MAIN_GUARD = re.compile(r"require\.main\s*===?\s*module|module\.parent|import\.meta\.main|\bimport\.meta\.url\s*===")
+CLIENTS = {"fetch", "$fetch", "ofetch", "axios", "ky"}  # functions that make a request: `fetch("/x", { method })`
 ROUTE_VERBS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}  # the exports of a Next.js route file
 
 Entry = tuple[str, str]
@@ -349,12 +358,19 @@ class _File:
         self.members: dict[str, dict[str, str]] = {}
         self.bases: dict[str, list[str]] = {}
         self.routes: list[tuple[str, str, Call]] = []
+        self.main = False  # the file is a program: a script with a `#!` line, or a `require.main === module` guard
+        self.actions = False  # the file says "use server": its exported functions are server actions
+        self._mounts: list[tuple[str, str, str]] = []  # (router, path, router mounted there): `a.use("/x", b)`
+        self._prefixed: dict[int, str] = {}  # index of a route function -> the router it was registered on
+        self._prefixed_routes: dict[int, str] = {}  # the same for `routes`
         self._top_nodes: list[Node] = []  # the top-level statements that make calls
         self._top_calls: list[Call] = []
         # Routes and listeners whose handler is not written inline, settled once the whole file is read.
-        self._registered: list[tuple[Entry, Node, Node, str | None]] = []
+        self._registered: list[tuple[Entry, Node, Node, str | None, str]] = []
 
     def read(self, root: Node) -> None:
+        first = next((c for c in root.named_children if c.type != "comment"), None)
+        self.actions = first is not None and text(first).strip("; ").strip("\"'") == "use server"
         for node in root.named_children:
             self._top(node, node, [])
         for node in root.named_children:
@@ -362,6 +378,7 @@ class _File:
                 for local, value in _doc_imports(text(node)).items():
                     self.imports.setdefault(local, value)
         self._settle()
+        self._mount()
         if self._top_calls:
             first, last = self._top_nodes[0], self._top_nodes[-1]
             self.funcs.append(
@@ -373,7 +390,7 @@ class _File:
                     sig="",
                     start=line(first),
                     end=last.end_point[0] + 1,
-                    entry=None,
+                    entry=("main", "main") if self.main else None,
                     calls=self._top_calls,
                     types={},
                 )
@@ -406,6 +423,10 @@ class _File:
                 self._assignment(inner, extent)
             else:
                 self._top_scan(node)
+        elif kind in CONTROL_STATEMENTS:
+            if kind == "if_statement" and MAIN_GUARD.search(text(node.child_by_field_name("condition"))):
+                self.main = True
+            self._top_scan(node)
 
     def _export(self, node: Node) -> None:
         decorators = [c for c in node.children if c.type == "decorator"]
@@ -415,7 +436,11 @@ class _File:
         if source is not None:
             self._reexport(node, _module(_string(source) or ""))
         elif declaration is not None:
+            start = len(self.funcs)
             self._top(declaration, node, decorators)
+            for i in range(start, len(self.funcs)) if self.actions else ():
+                if self.funcs[i].cls is None and self.funcs[i].entry is None:  # a server action
+                    self.funcs[i] = self.funcs[i]._replace(entry=("route", f"ACTION {self.funcs[i].qual}"))
         elif value is not None:
             self._value("default", _bare(value), value, node, decorators)
 
@@ -518,6 +543,10 @@ class _File:
         chain = [part for part in chain if part != "prototype"]
         if chain and value.type in FUNCTION_VALUES:
             self._add(".".join(chain), ".".join(chain[:-1]) or None, value, node, extent, [])
+        elif chain and value.type == "class":
+            self._class(value, text(value.child_by_field_name("name")) or ".".join(chain), extent, [])
+        elif chain and value.type == "object":
+            self._object(".".join(chain), value)
         else:
             self._top_scan(node)
 
@@ -608,6 +637,14 @@ class _File:
         """Record a function. `head` gives its line, `extent` its first and last line (`export` included)."""
         doc = _doc(extent)
         calls, types = self._scan(fn, qual, cls, _doc_params(doc) if doc else None)
+        body = fn.child_by_field_name("body")
+        first = (
+            body.named_children[0]
+            if body is not None and body.type == "statement_block" and body.named_children
+            else None
+        )
+        if entry is None and first is not None and text(first).strip("; ").strip("\"'") == "use server":
+            entry = ("route", f"ACTION {qual}")  # an action written inside a component
         params, returns = _signature(fn)
         func = Func(
             qual=qual,
@@ -644,10 +681,14 @@ class _File:
             if kind == "call_expression":
                 if self._register(node, cls, stack):
                     continue
-                ref = _reference(node.child_by_field_name("function") or node, line)
+                target = node.child_by_field_name("function") or node
+                ref = _reference(target, line)
                 if ref and not (ref.kind == "name" and ref.name == "require"):
                     calls.append(ref)
                 self._emit(node, qual, line)
+                self._mounted(node, _arguments(node))
+                if request := self._request(node, target, _arguments(node), line):
+                    calls.append(request)
             elif kind == "new_expression":
                 if self._register_worker(node, cls, stack):
                     continue
@@ -657,6 +698,8 @@ class _File:
                     calls.append(ref)
             elif kind in ("jsx_opening_element", "jsx_self_closing_element"):
                 tag = node.child_by_field_name("name")
+                if tag is not None and text(tag) == "Route":
+                    self._route_element(node, cls)
                 ref = _reference(tag, line) if tag is not None else None
                 if ref and ref.name[:1].isupper():
                     calls.append(ref)
@@ -698,26 +741,98 @@ class _File:
                 self.emits.append((qual, event, line))
 
     def _register(self, call: Node, cls: str | None, stack: list[Node]) -> bool:
-        """Take `app.get("/path", handler)` and `emitter.on("name", handler)` as entry points."""
+        """Take `app.get("/path", handler)`, `router.route("/path").get(handler)` and `emitter.on("name", handler)`
+        as entry points."""
         fn = call.child_by_field_name("function")
         args = _arguments(call)
-        if fn is None or fn.type != "member_expression" or len(args) < 2:
+        if fn is not None and fn.type == "call_expression" and len(args) == 1:  # createFileRoute("/x")({ component })
+            return self._page(call, fn, args[0], cls, stack)
+        if fn is None or fn.type != "member_expression" or len(args) < 1:
             return False
         method = text(fn.child_by_field_name("property"))
-        receiver = text(fn.child_by_field_name("object"))
+        obj = fn.child_by_field_name("object")
+        receiver = text(obj)
         first = _string(args[0])
         entry: Entry
-        if method in HTTP and first and first.startswith("/") and ROUTER.search(receiver):
-            entry = ("route", f"{method.upper()} {first}")
+        on = ""  # the router the route is on
+        if method in HTTP and obj is not None and (chained := _route_chain(obj)) is not None:
+            entry, on, args = ("route", f"{method.upper()} {chained[1]}"), chained[0], [args[0], *args]
+        elif len(args) < 2:
+            return False
+        elif method in HTTP and first and first.startswith("/") and ROUTER.search(receiver):
+            entry, on = ("route", f"{method.upper()} {first}"), receiver
         elif method in ("on", "once", "addListener") and first is not None and EMITTER.search(receiver):
             entry = ("event", f"event {first}")
         elif method == "schedule" and receiver == "cron" and first is not None:
             entry = ("task", f"cron {first}")
         else:
             return False
-        self._handle(entry, call, args[-1], cls, stack)
-        stack.extend(reversed(args[:-1]))
+        self._handle(entry, call, args[-1], cls, stack, on, args[1:-1])
+        stack.extend(reversed(args[1:-1]))
+        if obj is not None:
+            stack.append(obj)  # the earlier verbs of `router.route("/x").get(a).post(b)`
         return True
+
+    def _page(self, call: Node, maker: Node, options: Node, cls: str | None, stack: list[Node]) -> bool:
+        """`createFileRoute("/login")({ component: Login })` is a page of the app: the route `GET /login`."""
+        name, args = text(maker.child_by_field_name("function")), _arguments(maker)
+        path = _string(args[0]) if args else None
+        if name not in ("createFileRoute", "createLazyFileRoute") or not path or options.type != "object":
+            return False
+        for pair in options.named_children:
+            value = pair.child_by_field_name("value") if pair.type == "pair" else None
+            if value is not None and text(pair.child_by_field_name("key")) == "component":
+                self._handle(("route", f"GET {path}"), call, value, cls, stack)
+            elif value is not None:
+                stack.append(value)
+        return True
+
+    def _route_element(self, node: Node, cls: str | None) -> None:
+        """`<Route path="/x" element={<X />} />` or `Component={X}` is a page of the app."""
+        attrs = {text(a.children[0]): a for a in node.children if a.type == "jsx_attribute" and a.children}
+        path = attrs.get("path")
+        shown = next((attrs[k] for k in ("element", "Component", "component") if k in attrs), None)
+        if path is None or shown is None or path.named_children[-1].type != "string":
+            return
+        target = next((n for n in _walk(shown) if n.type in ("jsx_self_closing_element", "jsx_opening_element")), None)
+        tag = target.child_by_field_name("name") if target is not None else None
+        handler = tag if tag is not None else next((n for n in _walk(shown) if n.type == "identifier"), None)
+        if handler is not None and handler.type == "identifier":
+            self._registered.append((("route", f"GET {_string(path.named_children[-1])}"), handler, node, cls, ""))
+
+    def _mounted(self, call: Node, args: list[Node]) -> None:
+        """Note `parent.use("/prefix", child)`: the routes of `child` start with the prefix."""
+        fn = call.child_by_field_name("function")
+        if fn is None or fn.type != "member_expression" or text(fn.child_by_field_name("property")) != "use":
+            return
+        parent, child = fn.child_by_field_name("object"), _bare(args[-1]) if args else None
+        if parent is not None and parent.type == "identifier" and child is not None and child.type == "identifier":
+            self._mounts.append((text(parent), (_string(args[0]) if len(args) > 1 else "") or "", text(child)))
+
+    def _request(self, call: Node, fn: Node, args: list[Node], line: int) -> Call | None:
+        """`fetch("/x")`, `axios.post("/x")`, `client.get({ url: "/x" })`: a request to a route of another program."""
+        if not args:
+            return None
+        if fn.type == "identifier" and text(fn) in CLIENTS:
+            verb = "GET"
+        elif fn.type == "member_expression" and (prop := text(fn.child_by_field_name("property"))) in HTTP:
+            if ROUTER.search(text(fn.child_by_field_name("object"))):
+                return None
+            verb = prop.upper()
+        else:
+            return None
+        options = (
+            args[0] if args[0].type == "object" else args[1] if len(args) > 1 and args[1].type == "object" else None
+        )
+        path = _url(args[0])
+        for pair in options.named_children if options is not None else ():
+            key = text(pair.child_by_field_name("key")) if pair.type == "pair" else ""
+            value = pair.child_by_field_name("value") if pair.type == "pair" else None
+            if key == "url" and path is None and value is not None:
+                path = _url(value)
+            elif key == "method" and value is not None and _string(value):
+                verb = (_string(value) or "").upper() if fn.type == "identifier" else verb
+        return Call("route", f"{verb} {path}", None, line) if path else None
 
     def _register_worker(self, node: Node, cls: str | None, stack: list[Node]) -> bool:
         """Take `new Worker("queue", handler)` as a task."""
@@ -727,25 +842,99 @@ class _File:
         self._handle(("task", f"worker {_string(args[0])}"), node, args[-1], cls, stack)
         return True
 
-    def _handle(self, entry: Entry, call: Node, handler: Node, cls: str | None, stack: list[Node]) -> None:
-        """An inline handler becomes a function named after its entry point; a named one is settled later."""
+    def _handle(
+        self,
+        entry: Entry,
+        call: Node,
+        handler: Node,
+        cls: str | None,
+        stack: list[Node],
+        router: str = "",
+        before: list[Node] | None = None,
+    ) -> None:
+        """An inline handler becomes a function named after its entry point; a named one is settled later.
+
+        The functions named before the handler (middleware) run first, so they are its first calls."""
         handler = _bare(handler)
         if handler.type in FUNCTION_VALUES:
-            self._add(entry[1], cls, handler, call, call, [], entry)
+            func = self._add(entry[1], cls, handler, call, call, [], entry)
+            func.calls[:0] = [ref for node in before or () if (ref := _reference(_bare(node), line(call)))]
+            if router:
+                self._prefixed[len(self.funcs) - 1] = router
         else:
-            self._registered.append((entry, handler, call, cls))
+            self._registered.append((entry, handler, call, cls, router))
 
     def _settle(self) -> None:
         """Mark each named handler as the entry point; one from another file is left to the linker."""
         where = {func.qual: i for i, func in enumerate(self.funcs)}
-        for entry, handler, call, cls in self._registered:
+        for entry, handler, call, cls, router in self._registered:
             chain = _chain(handler)
             local = ".".join(cls if part == "this" and cls else part for part in chain) if chain else ""
             ref = _reference(handler, line(call))
             if local in where:
                 self.funcs[where[local]] = self.funcs[where[local]]._replace(entry=entry)
+                if router:
+                    self._prefixed[where[local]] = router
             elif ref:
                 self.routes.append((entry[0], entry[1], ref))
+                if router:
+                    self._prefixed_routes[len(self.routes) - 1] = router
+
+    def _prefix(self, router: str, depth: int = 0) -> str:
+        """The path a router is mounted at in this file: `app.use("/api", api)` gives `api` the prefix "/api"."""
+        for parent, path, child in self._mounts:
+            if child == router and parent != router and depth < MAX_MOUNTS:
+                return _join_paths(self._prefix(parent, depth + 1), path).rstrip("/")
+        return ""
+
+    def _mount(self) -> None:
+        """Give the routes of a mounted router the whole path."""
+        for i, router in self._prefixed.items():
+            if prefix := self._prefix(router):
+                func = self.funcs[i]
+                verb, _, path = (func.entry or ("", ""))[1].partition(" ")
+                label = f"{verb} {_join_paths(prefix, path)}"
+                if func.qual == (func.entry or ("", ""))[1]:
+                    self.funcs[i] = func._replace(qual=label, shown=f"{label}({func.sig})", entry=("route", label))
+                else:
+                    self.funcs[i] = func._replace(entry=("route", label))
+        for i, router in self._prefixed_routes.items():
+            if prefix := self._prefix(router):
+                kind, label, ref = self.routes[i]
+                verb, _, path = label.partition(" ")
+                self.routes[i] = (kind, f"{verb} {_join_paths(prefix, path)}", ref)
+
+
+def _walk(node: Node) -> Iterator[Node]:
+    """The node and everything below it."""
+    stack = [node]
+    while stack:
+        found = stack.pop()
+        yield found
+        stack.extend(reversed(found.children))
+
+
+def _route_chain(node: Node) -> tuple[str, str] | None:
+    """(router, path) of `router.route("/x")`, also under earlier verbs: `router.route("/x").get(a).post(b)`."""
+    while node.type == "call_expression":
+        fn = node.child_by_field_name("function")
+        if fn is None or fn.type != "member_expression" or (obj := fn.child_by_field_name("object")) is None:
+            return None
+        if text(fn.child_by_field_name("property")) == "route":
+            args = _arguments(node)
+            path = _string(args[0]) if args else None
+            return (text(obj), path) if path is not None and path.startswith("/") else None
+        node = obj
+    return None
+
+
+def _url(node: Node) -> str | None:
+    """The path a request goes to, when the code writes it: "/a/b", or a template `${base}/a/${id}` as "/a/{}"."""
+    if node.type not in ("string", "template_string"):
+        return None
+    written = re.sub(r"\$\{[^}]*\}", "{}", text(node)[1:-1])
+    written = re.sub(r"^\{\}(?=/)", "", written)  # a base address in a variable
+    return written if written.startswith("/") and not written.startswith("//") else None
 
 
 def _wrapped(call: Node) -> Node | None:
@@ -775,6 +964,11 @@ def _decorator_entry(decorator: Node, base: str, qual: str) -> Entry | None:
         return ("route", f"{name.upper()} {_join_paths(base, _path_argument(args))}")
     if name == "OnEvent" and args and _string(args[0]) is not None:
         return ("event", f"event {_string(args[0])}")
+    if name in ("SubscribeMessage", "MessagePattern", "EventPattern") and args:
+        pattern = _string(args[0]) or text(args[0])
+        return ("event", f"{'ws' if name == 'SubscribeMessage' else 'message'} {pattern}")
+    if name in NEST_GRAPHQL:
+        return ("route", f"{name.upper()} {(_string(args[0]) if args else None) or qual.rsplit('.', 1)[-1]}")
     if name in NEST_TASKS:
         return ("task", f"{name.lower()} {(_string(args[0]) if args else None) or qual}")
     return None
@@ -802,6 +996,7 @@ def parse_source(source: bytes) -> Record | None:
     try:
         root = _root(source)
         file = _File()
+        file.main = source.startswith(b"#!")
         file.read(root)
     except (RecursionError, MemoryError):
         return None
@@ -886,6 +1081,13 @@ class TypeScriptReader:
                 module = "/" + _dotted(posixpath.normpath(posixpath.join(folder, module)).split("/"))
             imports[local] = f"{module}:{name}"
         funcs = record.funcs
+        stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        if "bin" in path.split("/")[:-1]:  # a script of the package: `bin/tool.js` is the command `tool`
+            funcs = [
+                f._replace(entry=("command", f"command {stem}")) if f.qual == MODULE and f.entry else f for f in funcs
+            ]
+        elif stem in ("main", "server"):  # the file that starts the program
+            funcs = [f._replace(entry=("main", "main")) if f.qual == MODULE and not f.entry else f for f in funcs]
         route = _route_of(path)
         if route:
             where, each = route
