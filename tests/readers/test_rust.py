@@ -230,3 +230,40 @@ def test_linker_follows_calls_across_files() -> None:
         "users.repo:Repo.open",  # Type::assoc()
     }
     assert not index.guessed
+
+
+def test_linker_follows_what_values_are_made_of() -> None:
+    files = {
+        "crates/app/src/lib.rs": "mod db;\nmod svc;\npub use db::Db;",
+        "crates/app/src/db.rs": """
+            pub struct Db { pool: Pool }
+            pub struct Conn;
+            impl Db { pub fn conn(&self) -> Option<Conn> { None } pub fn raw(&self) {} }
+            impl Conn { pub fn run(&self) {} }
+        """,
+        "crates/app/src/ext.rs": "use crate::Db;\nimpl Db { pub fn extra(&self) {} }",
+        "crates/app/src/svc.rs": """
+            use crate::Db;
+            mod raw;
+            struct Svc { db: Arc<Db>, jobs: Vec<Db> }
+            impl Svc {
+                fn go(&self) {
+                    if let Some(c) = self.db.conn() { c.run(); }
+                    self.db.extra();
+                    for d in &self.jobs { d.raw(); }
+                    let raw = self.db.clone();
+                    raw.raw();
+                    let t = std::time::Instant::now(); t.elapsed();
+                    tracing::Span::none();
+                }
+            }
+        """,
+    }
+    index = Index({path: READER.finish(path, read(src)) for path, src in files.items()})
+    assert index.calls["app.svc:Svc.go"] == {
+        "app.db:Db.conn",  # a field of `Arc<Db>`
+        "app.db:Conn.run",  # `Some(c)` of a returned `Option`
+        "app.ext:Db.extra",  # an `impl` in another file, a type re-exported by `lib.rs`
+        "app.db:Db.raw",  # a loop over a list of them, and a local that hides the module `raw`
+    }
+    assert not index.guessed

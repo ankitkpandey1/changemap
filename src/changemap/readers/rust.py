@@ -212,7 +212,18 @@ KNOWN_MACROS |= {
     "dbg",
 }
 KNOWN_MACROS |= {"todo", "unimplemented", "unreachable", "trace", "debug", "info", "warn", "error", "ready", "pin"}
-KNOWN_MACROS |= {"join", "try_join", "select", "select_biased", "bail", "ensure", "anyhow"}
+KNOWN_MACROS |= {"join", "try_join", "select", "select_biased", "bail", "ensure", "anyhow", "ensure_eq", "log"}
+KNOWN_MACROS |= {
+    "cfg_if",
+    "if_chain",
+    "try_ready",
+    "tracing",
+    "instrument",
+    "span",
+    "event",
+    "trace_span",
+    "debug_span",
+}
 
 
 class _File:
@@ -615,7 +626,7 @@ class _Scan:
             self.collect[name] = value
             return
         n = self.count[name] = self.count.get(name, 0) + 1
-        key = name if n == 1 and name not in self.plain else f"{name}#{n}"
+        key = name if n == 1 and name not in self.plain and name not in self.file.imports else f"{name}#{n}"
         self.scopes[-1][name] = key
         if value:
             self.types[key] = value
@@ -940,13 +951,13 @@ class _Scan:
         """Calls inside a macro's arguments: its tokens parsed as an expression."""
         name = ts.text(node.child_by_field_name("macro")).rsplit("::", 1)[-1]
         tokens = next((c for c in node.named_children if c.type == "token_tree"), None)
-        if tokens is None or name in NO_PARSE or b"(" not in (tokens.text or b""):
+        if tokens is None or name not in KNOWN_MACROS or b"(" not in (tokens.text or b""):
             return
         text = tokens.text or b""
         if name in SELECTS:
             text = text.replace(b"=>", b",")
         tree = _parser().parse(b"fn _(){" + text + b"}")
-        if tree.root_node.has_error and name not in KNOWN_MACROS:
+        if tree.root_node.has_error:
             return
         base = self.base
         inner = base + int(tokens.start_point[0])

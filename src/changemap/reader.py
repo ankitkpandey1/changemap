@@ -246,7 +246,8 @@ class Index:
         found = []
         for m in modules:
             if m in self._classes.get(name, ()) or depth >= MAX_DEPTH or not (again := self._imports[m].get(name)):
-                found.append((m, name))
+                if m in self._classes.get(name, ()) or not self._exact[m]:  # in an exact language, no class is no home
+                    found.append((m, name))
                 continue
             module, _, member = again.rpartition(":")  # `pub use a::Type;`
             found += self._reached(self._modules(module, m), member or name, depth + 1) or [(m, name)]
@@ -407,6 +408,8 @@ class Index:
             where = self._modules(self._join(module, member) if member else module, mod)
             if not where and not self._modules(module, mod):
                 return None, False  # a library
+            if not where and self._exact[mod] and not self._homes(mod, base):
+                return None, False  # the module is the project's, the type it names is not
             return self._exported(where, name, base) or self._method(mod, base, name), True
         elif base is not None:
             held = self._held(mod, cls, types, base)
