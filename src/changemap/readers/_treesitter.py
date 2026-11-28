@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import threading
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING
 
@@ -53,26 +54,61 @@ def leaves(node: Node) -> Iterator[Node]:
             yield item
 
 
+_memo = threading.local()  # the hashes of the subtrees of the tree last hashed: (its root, layout, id -> hash)
+
+
 def digest(*nodes: Node, layout: frozenset[str] = frozenset()) -> str:
-    """A hash of the syntax trees that ignores comments, whitespace and the `layout` tokens."""
+    """A hash of the syntax trees that ignores comments, whitespace and the `layout` tokens.
+
+    The hash of a subtree is made once, from the hashes of its children, and kept while nodes of the same tree
+    are hashed, so a function inside a function is not hashed again for each one that holds it."""
+    root = nodes[0]
+    while root.parent is not None:
+        root = root.parent
+    kept = getattr(_memo, "kept", None)
+    if kept is None or kept[0] != root or kept[1] != layout:  # holding the root keeps its tree, and so its ids, alive
+        kept = _memo.kept = (root, layout, {})
+    hashes: dict[int, bytes] = kept[2]
     hasher = hashlib.sha1()
     for node in nodes:
-        cursor = node.walk()
-        done = False
-        while not done:
-            current = cursor.node
-            skip = current is None or "comment" in current.type or (not current.is_named and current.type in layout)
-            if current is not None and not skip:
-                hasher.update(current.type.encode() + b"\0")
-                if current.child_count == 0:
-                    hasher.update((current.text or b"") + b"\0")
-            if not skip and cursor.goto_first_child():
-                continue
-            while not cursor.goto_next_sibling():
-                if not cursor.goto_parent():
-                    done = True
-                    break
+        hasher.update(_subtree(node, layout, hashes))
     return hasher.hexdigest()[:10]
+
+
+def _subtree(node: Node, layout: frozenset[str], hashes: dict[int, bytes]) -> bytes:
+    """What stands for one subtree: its tokens in order, or their hash once they are more than a hash is long.
+    Parts that were already made are found in `hashes`."""
+    if (found := hashes.get(node.id)) is not None:
+        return found
+    cursor = node.walk()
+    open_: list[
+        tuple[int, list[bytes]]
+    ] = []  # the nodes above the cursor: their ids and what stands for the parts so far
+    while True:
+        current = cursor.node
+        assert current is not None
+        done = hashes.get(current.id)
+        if done is None:
+            if "comment" in current.type or (not current.is_named and current.type in layout):
+                done = b""
+            elif current.child_count == 0:
+                done = current.type.encode() + b"\0" + (current.text or b"") + b"\0"
+            elif cursor.goto_first_child():
+                open_.append((current.id, [current.type.encode() + b"\0"]))
+                continue
+            else:
+                done = current.type.encode() + b"\0"
+        while True:  # `done` stands for the node the cursor is on: give it to the parent, move on
+            if not open_:
+                return done
+            open_[-1][1].append(done)
+            if cursor.goto_next_sibling():
+                break
+            cursor.goto_parent()
+            parent_id, parts = open_.pop()
+            done = b"".join(parts)
+            if len(done) > 40 or not open_:
+                done = hashes[parent_id] = hashlib.sha1(done).digest()
 
 
 def merge(funcs: Iterable[Func]) -> list[Func]:
