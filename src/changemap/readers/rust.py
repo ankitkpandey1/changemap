@@ -245,6 +245,8 @@ class _File:
         self.used: set[str] = set()  # names the code mentions that are neither declared nor imported
         self.funcs: list[Func] = []
         self.routes: list[tuple[str, str, Call]] = []  # from `.route(..)`: (kind, label, the handler)
+        self.owners: list[str] = []  # the free function each route is written in
+        self.mounts: dict[str, str] = {}  # a function that gives a router -> the path it is nested under
         self.commands: set[str] = set()  # enums that derive clap's `Subcommand`
         self.shift = 0  # rows to add to a line: items in a macro are parsed apart, from where its tokens start
         self._trees: list[Any] = []  # the trees of such items, kept while their nodes are read
@@ -553,7 +555,17 @@ class _File:
                 if name not in imports:  # a prelude or library type, or a module of this crate
                     imports[name] = f"{EXTERNAL}:{name}" if name[:1].isupper() else f"{name}:"
         members = {path: fields for path, fields in self.fields.items() if fields}
-        return Record(imports, ts.merge(self._funcs()), [], self.consts, members, self.bases, self.routes)
+        routes = [
+            (
+                kind,
+                label.replace(" /", f" {self.mounts[owner]}/", 1)
+                if owner in self.mounts and kind == "route"
+                else label,
+                call,
+            )
+            for (kind, label, call), owner in zip(self.routes, self.owners, strict=True)
+        ]
+        return Record(imports, ts.merge(self._funcs()), [], self.consts, members, self.bases, routes)
 
     def _funcs(self) -> list[Func]:
         return self.funcs
@@ -575,7 +587,7 @@ class _Scan:
         self.hints: dict[int, list[str | None]] = {}  # closure node -> the types of its parameters
         self.collect: dict[str, str | None] | None = None
         self.base = file.shift  # rows to add to a line: the tree of a macro starts where its tokens start
-        name = ts.text(node.child_by_field_name("name"))
+        name = self.fname = ts.text(node.child_by_field_name("name"))
         qual = f"{cls or scope}.{name}" if cls or scope else name
         for param in _params(node):
             self._pattern(param.child_by_field_name("pattern"), self._type(param.child_by_field_name("type")))
@@ -896,6 +908,7 @@ class _Scan:
             stack += [POP, arm.child_by_field_name("value"), guard, (self._pattern, pattern, found), PUSH]
             if (command := self._command(arm)) is not None:
                 self.file.routes.append(command)
+                self.file.owners.append("")
         stack.append(value)
 
     def _command(self, arm: Node) -> tuple[str, str, Call] | None:
@@ -925,7 +938,8 @@ class _Scan:
         func = call.child_by_field_name("function")
         made = self._call_of(func, ts.line(call) + self.base) if func is not None else None
         label = "command " + CAMEL.sub("-", segments[-1]).lower()
-        return ("command", label, made) if made is not None and made.kind == "name" else None
+        named = made is not None and (made.kind == "name" or "::" in (made.base or ""))  # not `shell.generate()`
+        return ("command", label, made) if made is not None and named else None
 
     def _call(self, node: Node) -> None:
         func = node.child_by_field_name("function")
@@ -939,6 +953,8 @@ class _Scan:
             method = ts.text(func.child_by_field_name("field"))
             if method == "route":
                 self._route(args, node)
+            elif method in ("nest", "nest_service"):
+                self._mount(args, node)
             elif method in ITEMS or method in PAIRS or method == "fold":
                 self._hints(func, method, args)
 
@@ -1034,6 +1050,14 @@ class _Scan:
             up = up.parent
         return prefix
 
+    def _mount(self, args: Node, node: Node) -> None:
+        """`.nest("/admin", admin_routes())`: the routes written in `admin_routes` are under `/admin`."""
+        strings = _strings(args)
+        router = next((c for c in args.named_children if c.type == "call_expression"), None)
+        func = router.child_by_field_name("function") if router is not None else None
+        if strings and func is not None and func.type == "identifier":
+            self.file.mounts.setdefault(ts.text(func), self._prefix(node) + strings[0])
+
     def _route(self, args: Node, call_node: Node) -> None:
         """`.route("/x", get(handler))` of axum, and `.route("/x", web::get().to(handler))` of actix."""
         strings = _strings(args)
@@ -1050,8 +1074,8 @@ class _Scan:
                 if func is not None and func.type == "field_expression":
                     func = func.child_by_field_name("field")
                 first = (node.child_by_field_name("arguments") or node).named_children
-                handler = first[0] if first and first[0].type in ("identifier", "scoped_identifier") else None
-                found.append((ts.text(func).rsplit("::", 1)[-1], handler, node))
+                handler = _handler(first[0]) if first else None
+                found.append((ts.text(func).rsplit("::", 1)[-1].removesuffix("_service"), handler, node))
         verb = next((name for name, _, _ in reversed(found) if name in VERBS), "")
         for name, handler, node in found:
             method = name if name in VERBS else verb if name == "to" else ""
@@ -1059,6 +1083,7 @@ class _Scan:
                 call = self._path_call(handler, ts.line(node) + self.base)
                 if call is not None:
                     self.file.routes.append(("route", f"{method.upper()} {prefix}{strings[0]}", call))
+                    self.file.owners.append(self.fname if not self.cls and not self.scope else "")
 
     def _entry(self, name: str, attrs: list[Node], node: Node) -> tuple[str, str] | None:
         for attr in attrs:
@@ -1076,6 +1101,15 @@ class _Scan:
         if name == "main" and not self.cls and not self.scope:
             return ("main", "main")
         return None
+
+
+def _handler(node: Node) -> Node | None:
+    """The function a route names, also where it is wrapped: `list.layer(..).with_state(..)` is `list`."""
+    while node.type in ("call_expression", "field_expression", "generic_function"):
+        node = node.child_by_field_name("function" if node.type != "field_expression" else "value") or node
+        if node.type == "generic_function":
+            node = node.child_by_field_name("function") or node
+    return node if node.type in ("identifier", "scoped_identifier") else None
 
 
 def _find(node: Node, kind: str) -> Iterator[Node]:
@@ -1155,7 +1189,7 @@ class RustReader:
     exact_types = True
 
     def is_test(self, path: str) -> bool:
-        return any(f"/{d}/" in "/" + path for d in ("tests", "benches", "examples"))
+        return any(f"/{d}/" in "/" + path for d in ("tests", "benches"))
 
     def module_name(self, path: str) -> str:
         """'crates/app/src/users/db.rs' is 'app.users.db'; `lib.rs` is the crate and `mod.rs` its folder."""

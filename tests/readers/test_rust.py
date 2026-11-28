@@ -193,7 +193,7 @@ def test_module_name(path: str, module: str) -> None:
 
 @pytest.mark.parametrize(
     ("path", "test"),
-    [("tests/api.rs", True), ("crates/a/benches/b.rs", True), ("examples/x.rs", True), ("src/tests.rs", False)],
+    [("tests/api.rs", True), ("crates/a/benches/b.rs", True), ("examples/x.rs", False), ("src/tests.rs", False)],
 )
 def test_is_test(path: str, test: bool) -> None:
     assert READER.is_test(path) is test
@@ -283,6 +283,8 @@ def test_routes_under_nest_and_scope_and_command_enums() -> None:
         fn app() -> Router {
             Router::new().nest("/api", Router::new().route("/users", get(list))).route("/", get(home))
         }
+        fn top() -> Router { Router::new().nest("/admin", admin()) }
+        fn admin() -> Router { Router::new().route("/keys", delete(wipe)) }
         fn act() { App::new().service(web::scope("/v1").route("/y", web::get().to(why))) }
         #[derive(Subcommand)]
         enum Command { Check(CheckArgs), RunAll { x: u8 } }
@@ -292,7 +294,7 @@ def test_routes_under_nest_and_scope_and_command_enums() -> None:
         """
     )
     assert {label for kind, label, _ in record.routes if kind == "route"} == {
-        "GET /api/users", "GET /", "GET /v1/y"
+        "GET /api/users", "GET /", "GET /v1/y", "DELETE /admin/keys"
     }  # fmt: skip
     assert {(label, call.name) for kind, label, call in record.routes if kind == "command"} == {
         ("command check", "check"), ("command run-all", "run_all")

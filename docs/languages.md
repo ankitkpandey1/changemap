@@ -67,7 +67,7 @@ Files: `.rs`.
 - Entry points: `main` and `#[tokio::main]`, `.route("/x", get(handler))` (axum, with `.nest()`
   prefixes) and `web::get().to(handler)` (actix), `#[get("/x")]`, `#[tauri::command]`, and each
   variant of a clap `Subcommand` enum that a `match` sends to a function (the entry "command").
-- Left out: `tests`, `benches` and `examples` folders, and items marked `#[test]`, `#[bench]` or
+- Left out: `tests` and `benches` folders, and items marked `#[test]`, `#[bench]` or
   `#[cfg(test)]`, `#[cfg(all(test, ..))]`.
 - Misses: methods of a trait used through a generic or a `dyn` whose type is not written, calls
   through function pointers and closures kept in a variable, items that macros generate, and a
