@@ -269,3 +269,8 @@ def test_runners_and_functional_routes_are_entry_points() -> None:
     )
     assert {f.qual: f.entry for f in record.funcs}["App.run"] == ("command", "command App")
     assert [(k, label, c.name) for k, label, c in record.routes] == [("route", "GET /items", "list")]
+
+
+def test_overloads_that_return_different_things_have_no_return_type() -> None:
+    found = funcs("class A { B tags() { return null; } A tags(int n) { return this; } C one() { return null; } }")
+    assert found["A.tags"].returns == "" and found["A.one"].returns == "C"

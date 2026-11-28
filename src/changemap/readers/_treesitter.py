@@ -91,6 +91,7 @@ def merge(funcs: Iterable[Func]) -> list[Func]:
             end=max(old.end, func.end),
             entry=old.entry or func.entry,
             ctor=old.ctor or func.ctor,
+            returns=old.returns if old.returns == func.returns else "",  # overloads that differ: unknown
             calls=old.calls + func.calls,
             types={**old.types, **func.types},
         )
