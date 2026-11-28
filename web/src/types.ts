@@ -18,6 +18,10 @@ export interface Fn {
   src_now?: string | null;
   /** only docstrings or comments differ */
   docs_only?: boolean;
+  /** calls in this function the script could not follow, as written in the code */
+  missed?: string[];
+  /** callees linked by method name only, in the same "module · function" form as `ch` */
+  guessed?: string[];
 }
 
 export interface Mod {
@@ -28,6 +32,9 @@ export interface Mod {
   status: Status;
   fns: Fn[];
   consts: [string, string][];
+  /** the whole file on each side; null when the file is absent there */
+  file_before?: string | null;
+  file_now?: string | null;
 }
 
 export interface Link {
@@ -60,6 +67,8 @@ export interface Data {
   hidden: number;
   counts: { new: number; gone: number; changed: number };
   flows?: Flow[];
+  /** how many calls were linked for certain, by method name only, or not at all */
+  reader?: { followed: number; guessed: number; missed: number };
 }
 
 export interface Step {

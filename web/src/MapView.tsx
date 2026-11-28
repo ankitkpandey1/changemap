@@ -14,7 +14,7 @@ import {
 } from "@xyflow/react";
 import { ChevronDown, ChevronRight, Check, Flag } from "lucide-react";
 import type { Layout } from "./layout";
-import { arrows, fnHidden, fnsOf, isFn, modHidden, parseFn, pkgLine, quiet, tally, tree, type VNode } from "./model";
+import { arrows, fnHidden, fnsOf, isFn, modHidden, parseFn, pkgLine, pkgStatus, quiet, tally, tree, type VNode } from "./model";
 import type { Data, Mode, Status } from "./types";
 
 const MINI: Record<string, string> = { new: "#3fa565", gone: "#d6534a", changed: "#d9a300", other: "#b8c0cb" };
@@ -28,6 +28,8 @@ type BoxData = {
   kind: "pkg" | "mod" | "fn";
   label: string;
   status: Status;
+  /** colour on the minimap; a closed package takes the status that dominates inside it */
+  mini: Status;
   open: boolean;
   canOpen: boolean;
   line: string;
@@ -140,19 +142,20 @@ export function MapView({ data, layout, open, mode, focus, picked, badges, seen,
         const mods = ids.map((k) => data.mods[k]);
         const t = tally(mods);
         const all = (s: Status) => mods.every((m) => m.status === s);
-        d = { status: all("new") ? "new" : all("gone") ? "gone" : "other", canOpen: true, line: pkgLine(data, ids), ...t };
+        d = { status: all("new") ? "new" : all("gone") ? "gone" : "other", mini: pkgStatus(mods), canOpen: true, line: pkgLine(data, ids), ...t };
         hidden = mods.every((m) => modHidden(mode, m.status));
       } else if (n.kind === "mod") {
         const m = data.mods[n.id];
         const t = tally([m]);
         const fns = fnsOf(data, n.id).length;
-        d = { status: quiet(m) ? "other" : m.status, canOpen: fns > 0, line: m.status === "other" ? "not edited" : m.status === "new" ? "new module" : m.status === "gone" ? "deleted module" : quiet(m) ? "only comments changed" : "changed module", ...t };
+        const status: Status = quiet(m) ? "other" : m.status;
+        d = { status, mini: status, canOpen: fns > 0, line: m.status === "other" ? "not edited" : m.status === "new" ? "new module" : m.status === "gone" ? "deleted module" : quiet(m) ? "only comments changed" : "changed module", ...t };
         hidden = modHidden(mode, m.status);
       } else {
         const { mod, fn } = parseFn(n.id);
         const f = fnsOf(data, mod).find((x) => x.name === fn)!;
         const status: Status = f.kind === "same" || f.docs ? "other" : f.kind === "new" ? "new" : f.kind === "gone" ? "gone" : "changed";
-        d = { status, canOpen: false, line: f.docs ? "only comments changed" : f.kind === "same" ? "not edited" : "", added: 0, removed: 0, changed: 0 };
+        d = { status, mini: status, canOpen: false, line: f.docs ? "only comments changed" : f.kind === "same" ? "not edited" : "", added: 0, removed: 0, changed: 0 };
         hidden = fnHidden(mode, f.kind) || modHidden(mode, data.mods[mod].status);
       }
       const at = nodes.length;
@@ -244,7 +247,7 @@ export function MapView({ data, layout, open, mode, focus, picked, badges, seen,
         position="bottom-right"
         nodeColor={(n) => {
           const d = n.data as BoxData;
-          return d.open ? "transparent" : MINI[d.status];
+          return d.open ? "transparent" : MINI[d.mini];
         }}
         nodeStrokeWidth={0}
         maskColor="var(--mask)"

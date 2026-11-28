@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from "react";
-import { ArrowRight, ChevronRight, ClipboardCopy, Download, ExternalLink, Flag as FlagIcon, Layers, Route as RouteIcon, Trash2, Zap } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ArrowRight, ChevronLeft, ChevronRight, ClipboardCopy, Download, ExternalLink, Flag as FlagIcon, Layers, Route as RouteIcon, Trash2, Zap } from "lucide-react";
 import { toMarkdown, type Flags } from "./flags";
-import { Code, Diff } from "./Diff";
-import { allCalls, fnId, packages, parts, pkgId, pkgLine, quiet, tally, type Arrow, type Call } from "./model";
+import { Code, Diff, startLine } from "./Diff";
+import { allCalls, changedFns, fnId, packages, parts, pkgId, pkgLine, quiet, tally, type Arrow, type Call } from "./model";
 import { WORD, type Data, type Flow, type Fn, type Mod, type Mode, type Step, type View } from "./types";
 
 interface Props {
@@ -261,6 +261,11 @@ function Overview({ data, go }: Props) {
           </li>
         )}
         {docs > 0 && <li>{n(docs, "function")} changed only in comments. They are drawn grey.</li>}
+        {data.reader && (
+          <li>
+            Calls followed: {data.reader.followed} certain, {data.reader.guessed} matched by method name, {data.reader.missed} not followed.
+          </li>
+        )}
       </ul>
 
       {ps.length > 1 && (
@@ -344,7 +349,7 @@ function summary(data: Data, id: string) {
   return out.join("; ") || "Not edited";
 }
 
-function CallList({ data, calls, side, go, own }: { data: Data; calls: Call[]; side: "a" | "b"; go: Props["go"]; own?: boolean }) {
+function CallList({ data, calls, side, go, own, guessed }: { data: Data; calls: Call[]; side: "a" | "b"; go: Props["go"]; own?: boolean; guessed?: Set<string> }) {
   if (!calls.length) return <p className="mut">None found. The script follows direct calls and emitted events; a call through an object it cannot type is not seen.</p>;
   const order = { now: 0, before: 1, both: 2 };
   return (
@@ -369,6 +374,7 @@ function CallList({ data, calls, side, go, own }: { data: Data; calls: Call[]; s
               )}
               <span className="mut">{data.mods[mod].name}</span>
               <code>{fn}</code>
+              {side === "b" && guessed?.has(`${data.mods[mod].name} · ${fn}`) && <span className="tag t-guess">matched by name</span>}
               {own && side === "a" && (
                 <>
                   <ArrowRight size={13} aria-label="calls" />
@@ -394,6 +400,8 @@ function FnRow({ data, id, index, go }: { data: Data; id: string; index: number;
 
 function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: string } }) {
   const m = data.mods[view.id];
+  const [tab, setTab] = useState<"list" | "file">("list");
+  const hasFile = m.file_before != null || m.file_now != null;
   const real = m.fns.map((f, i) => [f, i] as const).filter(([f]) => !f.docs_only);
   const docs = m.fns.map((f, i) => [f, i] as const).filter(([f]) => f.docs_only);
   const calls = allCalls(data);
@@ -407,6 +415,11 @@ function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: string }
         <Tag kind={m.status}>{WORD[m.status]}</Tag> {m.file && <span className="mut small">{m.file}</span>}
       </p>
       <p className="sum">{summary(data, view.id)}.</p>
+      {hasFile && <Tabs items={[["list", "Functions and calls"], ["file", "Whole file"]]} value={tab} onChange={setTab} />}
+      {tab === "file" ? (
+        <FileDiff m={m} />
+      ) : (
+        <>
       {real.length > 0 && (
         <>
           <h3>Functions that changed · click one to see its code</h3>
@@ -427,6 +440,8 @@ function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: string }
       <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.a !== view.id)} side="a" go={go} own />
       <h3>Calls</h3>
       <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.b !== view.id)} side="b" go={go} own />
+        </>
+      )}
     </>
   );
 }
@@ -453,18 +468,85 @@ function Tabs<T extends string>({ items, value, onChange }: { items: [T, string]
   );
 }
 
-function FnCode({ f }: { f: Fn }) {
+/** The whole file, before and now, with unchanged runs folded. A new or deleted file is shown once. */
+function FileDiff({ m, f }: { m: Mod; f?: Fn }) {
+  const before = m.file_before ?? null;
+  const now = m.file_now ?? null;
+  if (before === null && now === null) return <p className="mut">The file is not in the page.</p>;
+  if (before === null || now === null) return <Code text={(now ?? before)!} kind={now === null ? "del" : "add"} />;
+  return (
+    <Diff
+      before={before}
+      now={now}
+      scrollA={f?.src_before ? startLine(before, f.src_before, f.bline) : null}
+      scrollB={f?.src_now ? startLine(now, f.src_now, f.hline) : null}
+    />
+  );
+}
+
+function FnCode({ m, f }: { m: Mod; f: Fn }) {
   const both = f.src_before != null && f.src_now != null;
-  const [tab, setTab] = useState<"diff" | "before" | "now">("diff");
+  const [tab, setTab] = useState<"diff" | "file" | "before" | "now">("diff");
+  const hasFile = m.file_before != null || m.file_now != null;
+  const startBefore = startLine(m.file_before, f.src_before, f.bline);
+  const startNow = startLine(m.file_now, f.src_now, f.hline);
+  const items: ["diff" | "file" | "before" | "now", string][] = [["diff", "What changed"], ...(hasFile ? [["file", "Whole file"] as ["file", string]] : []), ["before", "Before"], ["now", "Now"]];
   if (!both) {
     const text = f.src_now ?? f.src_before;
-    return text ? <Code text={text} kind={f.kind === "new" ? "add" : "del"} /> : <p className="mut">The code of this function is not in the page.</p>;
+    if (!text) return <p className="mut">The code of this function is not in the page.</p>;
+    const isNew = f.src_before == null;
+    return (
+      <>
+        <Tabs items={items.filter(([k]) => k === "diff" || k === "file")} value={tab === "file" ? "file" : "diff"} onChange={setTab} />
+        {tab === "file" ? <FileDiff m={m} f={f} /> : <Code text={text} kind={isNew ? "add" : "del"} start={isNew ? startNow : startBefore} />}
+      </>
+    );
   }
   return (
     <>
-      <Tabs items={[["diff", "What changed"], ["before", "Before"], ["now", "Now"]]} value={tab} onChange={setTab} />
-      {tab === "diff" ? <Diff before={f.src_before!} now={f.src_now!} /> : <Code text={tab === "before" ? f.src_before! : f.src_now!} kind="same" />}
+      <Tabs items={items} value={tab} onChange={setTab} />
+      {tab === "diff" ? (
+        <Diff before={f.src_before!} now={f.src_now!} startBefore={startBefore} startNow={startNow} />
+      ) : tab === "file" ? (
+        <FileDiff m={m} f={f} />
+      ) : (
+        <Code text={tab === "before" ? f.src_before! : f.src_now!} kind="same" start={tab === "before" ? startBefore : startNow} />
+      )}
     </>
+  );
+}
+
+/** Previous and Next walk through the changed functions in map order; j and k do the same. */
+function Walk({ data, view, go }: { data: Data; view: { id: string; index: number }; go: Props["go"] }) {
+  const all = changedFns(data);
+  const at = all.findIndex((x) => x.id === view.id && x.index === view.index);
+  const step = (d: number) => {
+    const t = all[at + d];
+    if (t) go({ kind: "fn", id: t.id, index: t.index });
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const el = document.activeElement;
+      if (e.ctrlKey || e.metaKey || e.altKey || (el instanceof HTMLElement && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)))) return;
+      if (e.key === "j") step(1);
+      else if (e.key === "k") step(-1);
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  });
+  if (at < 0) return null;
+  return (
+    <div className="walk">
+      <button className="btn" disabled={at === 0} onClick={() => step(-1)} title="Previous changed function (k)">
+        <ChevronLeft size={14} aria-hidden="true" /> Previous
+      </button>
+      <span className="mut small">
+        {at + 1} of {all.length} changed functions
+      </span>
+      <button className="btn" disabled={at === all.length - 1} onClick={() => step(1)} title="Next changed function (j)">
+        Next <ChevronRight size={14} aria-hidden="true" />
+      </button>
+    </div>
   );
 }
 
@@ -478,6 +560,7 @@ function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; in
         go={go}
         items={[["All packages", { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, { kind: "mod", id: view.id }], [f.name, null]]}
       />
+      <Walk data={data} view={view} go={go} />
       <h2>
         <code>{f.name}</code>
       </h2>
@@ -485,7 +568,7 @@ function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; in
         <Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments changed" : WORD[f.kind]}</Tag>{" "}
         {f.route && <span className="route">{f.route}</span>} <span className="mut small">in {m.name}</span>
       </p>
-      <FnCode key={view.id + view.index} f={f} />
+      <FnCode key={view.id + view.index} m={m} f={f} />
       <p className="srcs">
         {f.kind !== "new" && <Source data={data} side="before" file={m.file} line={f.bline} />}
         {f.kind !== "gone" && <Source data={data} side="now" file={m.file} line={f.hline} />}
@@ -498,7 +581,20 @@ function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; in
       )}
       {(!f.route || calls.some((c) => c.b === view.id && c.fb === f.name)) && <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.fb === f.name)} side="a" go={go} />}
       <h3>Calls</h3>
-      <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.fa === f.name)} side="b" go={go} />
+      <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.fa === f.name)} side="b" go={go} guessed={new Set(f.guessed)} />
+      {!!f.missed?.length && (
+        <>
+          <h3>Calls the script could not follow</h3>
+          <p className="mut small">These may run project code that is not drawn.</p>
+          <ul className="missed">
+            {f.missed.map((c) => (
+              <li key={c}>
+                <code>{c}</code>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </>
   );
 }
@@ -562,6 +658,38 @@ function StepCard({ data, s, i, side, go }: { data: Data; s: Step; i: number; si
   );
 }
 
+/** Two or more unedited steps in a row fold into one row; the steps keep their true numbers. */
+function FlowCol({ data, side, steps, go }: { data: Data; side: "before" | "now"; steps: Step[]; go: Props["go"] }) {
+  const [opened, setOpened] = useState<Set<number>>(() => new Set());
+  const out: ReactNode[] = [];
+  for (let i = 0; i < steps.length; i++) {
+    let j = i;
+    while (j < steps.length && steps[j].st === "same") j++;
+    if (j - i >= 2 && !opened.has(i)) {
+      out.push(
+        <button key={i} className="step step-fold" onClick={() => setOpened(new Set(opened).add(i))}>
+          {j - i} steps not edited
+        </button>,
+      );
+      i = j - 1;
+    } else out.push(<StepCard key={i} data={data} s={steps[i]} i={i} side={side} go={go} />);
+  }
+  return <>{out}</>;
+}
+
+/** Calls the script could not follow inside the functions of this flow, by function. */
+function missedIn(data: Data, f: Flow) {
+  const seen = new Set<string>();
+  const out: { fn: string; calls: string[] }[] = [];
+  for (const s of [...f.now, ...f.before]) {
+    const fn = s.m ? data.mods[s.m].fns.find((x) => x.name === s.fn) : undefined;
+    if (!fn?.missed?.length || seen.has(s.m + s.fn)) continue;
+    seen.add(s.m + s.fn);
+    out.push({ fn: s.fn, calls: fn.missed });
+  }
+  return out;
+}
+
 function FlowView({ data, view, go }: Props & { view: { kind: "flow"; index: number } }) {
   const f = data.flows![view.index];
   const col = (side: "before" | "now") => {
@@ -569,7 +697,7 @@ function FlowView({ data, view, go }: Props & { view: { kind: "flow"; index: num
     return (
       <div className="flow-col">
         <div className="flow-head">{side === "before" ? "Before" : "Now"}</div>
-        {steps.length ? steps.map((s, i) => <StepCard key={i} data={data} s={s} i={i} side={side} go={go} />) : <div className="step empty">{side === "before" ? "Did not exist" : "Removed"}</div>}
+        {steps.length ? <FlowCol key={view.index + side} data={data} side={side} steps={steps} go={go} /> : <div className="step empty">{side === "before" ? "Did not exist" : "Removed"}</div>}
       </div>
     );
   };
@@ -583,7 +711,18 @@ function FlowView({ data, view, go }: Props & { view: { kind: "flow"; index: num
         {f.kind === "route" ? "API route" : f.kind === "event" ? "Event listener" : "Background task"}: {flowWord(f)}. {n(f.before.length, "step")} before, {f.now.length} now.
       </p>
       <p className="mut small">Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see its code.</p>
-      <p className="note small">Only calls the script could follow are listed. A call through an object whose type it cannot see, such as <code>mailer.send(…)</code>, is left out.</p>
+      {missedIn(data, f).length > 0 && (
+        <p className="note small">
+          The script could not follow some calls here, so the flow may run more than it shows:{" "}
+          {missedIn(data, f).map((x, i) => (
+            <span key={x.fn}>
+              {i > 0 && "; "}
+              in <code>{x.fn}</code>, <code>{x.calls.join(", ")}</code>
+            </span>
+          ))}
+          .
+        </p>
+      )}
       <div className="flow">
         {col("before")}
         {col("now")}
@@ -665,7 +804,7 @@ function Body(p: Props) {
     case "pkg":
       return <PkgView {...p} view={v} />;
     case "mod":
-      return <ModView {...p} view={v} />;
+      return <ModView key={v.id} {...p} view={v} />;
     case "fn":
       return <FnView {...p} view={v} />;
     case "link":

@@ -222,3 +222,21 @@ export function parts(data: Data): Part[] {
   if (rest.length) out.push({ label: "separate edits", mods: rest });
   return out.sort((a, b) => (a.label === "separate edits" ? 1 : b.label === "separate edits" ? -1 : b.mods.length - a.mods.length));
 }
+
+/** Every function worth reading, in the order Previous and Next walk through them. */
+export function changedFns(data: Data): { id: string; index: number }[] {
+  return Object.entries(data.mods).flatMap(([id, m]) => m.fns.flatMap((f, index) => (f.docs_only ? [] : [{ id, index }])));
+}
+
+/** What a closed package shows: the status that dominates inside it. */
+export function pkgStatus(mods: Mod[]): Status {
+  const all = (s: Status) => mods.every((m) => m.status === s);
+  if (all("new")) return "new";
+  if (all("gone")) return "gone";
+  const c = tally(mods);
+  const newer = c.added + mods.filter((m) => m.status === "new").length;
+  const older = c.removed + mods.filter((m) => m.status === "gone").length;
+  const edited = c.changed + mods.filter((m) => m.status === "changed" && !quiet(m)).length;
+  if (!newer && !older && !edited) return "other";
+  return newer > older && newer >= edited ? "new" : older > newer && older >= edited ? "gone" : "changed";
+}

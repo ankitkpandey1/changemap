@@ -18,6 +18,8 @@
   --dots: #d3d8df;
   --mask: rgba(246, 247, 249, 0.7);
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
+  --word-add: #a6e3b8;
+  --word-del: #f5b5b0;
   --green-solid: #1c7a3e;
   --red-solid: #b3261e;
   --mono: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
@@ -43,6 +45,8 @@
     --dots: #2a3038;
     --mask: rgba(20, 23, 28, 0.7);
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    --word-add: #2a6b40;
+    --word-del: #7a2e29;
   }
 }
 :root[data-theme="dark"] {
@@ -65,6 +69,8 @@
   --dots: #2a3038;
   --mask: rgba(20, 23, 28, 0.7);
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --word-add: #2a6b40;
+  --word-del: #7a2e29;
   }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -232,6 +238,7 @@ summary { padding: 10px 12px; cursor: pointer; font-weight: 500; background: var
 button.step { cursor: pointer; }
 button.step:hover { box-shadow: 0 4px 12px rgba(16, 24, 40, 0.14); }
 .step.empty { justify-content: center; border-style: dashed; color: var(--mut); }
+.step-fold { justify-content: center; border-style: dashed; color: var(--mut); cursor: pointer; font-size: 13px; }
 .step-main { display: flex; flex-direction: column; min-width: 0; }
 .step-main code { font-weight: 600; overflow-wrap: anywhere; }
 
@@ -246,6 +253,14 @@ aside.wide { width: min(780px, 54vw); max-width: 54vw; }
 .dl-del .ln-sign { color: var(--red); }
 .ln-text { padding-right: 12px; }
 button.dl-fold { width: 100%; min-width: 0; min-height: 32px; padding: 4px 12px; border: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--card); color: var(--blue); cursor: pointer; font: 13px Inter, system-ui, sans-serif; text-align: left; }
+.dl mark { background: var(--word-add); color: inherit; border-radius: 2px; }
+.dl-del mark { background: var(--word-del); }
+.walk { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; }
+.walk .btn { min-height: 32px; padding: 0 10px; }
+.walk .btn:disabled { opacity: 0.4; cursor: default; }
+.t-guess { background: var(--bg); color: var(--mut); font-size: 11.5px; padding: 0 7px; }
+.missed { margin: 6px 0; padding-left: 18px; }
+.legend a { pointer-events: auto; }
 .diff-count { font: 600 12.5px var(--mono); }
 
 /* back and forward, theme, flags */
