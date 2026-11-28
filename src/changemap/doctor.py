@@ -70,8 +70,8 @@ def _cache_problem() -> str:
     return ""
 
 
-def report() -> tuple[str, bool]:
-    """The text `doctor` prints, and whether everything needed is there."""
+def report(paths: bool = True) -> tuple[str, bool]:
+    """The text `doctor` prints, and whether everything needed is there. `paths=False` leaves folder names out."""
     git, gh, size = _version("git"), _version("gh"), _page_size()
     missing, unwritable = _missing_grammars(), _cache_problem()
     folder, count, used = remote.cache_summary()
@@ -90,7 +90,8 @@ def report() -> tuple[str, bool]:
             f"Reinstall changemap to get the {', '.join(missing)} reader: pip install --force-reinstall changemap"
         )
     if unwritable:
-        fixes.append(f"Make {unwritable} writable, or point CHANGEMAP_CACHE_DIR at a folder you can write.")
+        where = unwritable if paths else "the cache folder"
+        fixes.append(f"Make {where} writable, or point CHANGEMAP_CACHE_DIR at a folder you can write.")
     rows = [
         ("changemap", __version__),
         ("python", platform.python_version()),

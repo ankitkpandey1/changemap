@@ -43,7 +43,7 @@ Python
 
 def draft(kind: str, body: str | None) -> tuple[str, str]:
     """The issue text and the doctor output it carries."""
-    facts, _ = doctor.report()
+    facts, _ = doctor.report(paths=False)
     text = (
         f"{(body or TEMPLATE).rstrip()}\n\n### Kind\n\n{KINDS[kind]}\n\n"
         f"### Output of `changemap doctor`\n\n```text\n{facts}\n```\n"
