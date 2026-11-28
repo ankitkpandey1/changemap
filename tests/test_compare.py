@@ -234,7 +234,8 @@ def test_unreadable_files_are_skipped_and_counted(project: Project) -> None:
         }
     )
     data = compare(project, base, head)
-    assert data["skipped"] == 3
+    assert [s["path"] for s in data["skipped"]] == ["pkg/latin.py", "pkg/syntax.py", "pkg/zero_byte.py"]
+    assert {s["why"] for s in data["skipped"]} == {"could not be parsed"}
     assert module(data, A)["status"] == "changed"
     assert not any(m["file"] in ("pkg/syntax.py", "pkg/latin.py", "pkg/zero_byte.py") for m in data["mods"].values())
 

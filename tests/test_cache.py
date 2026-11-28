@@ -56,9 +56,10 @@ def test_a_new_blob_is_parsed_and_the_old_ones_are_not(project: Project, parsed:
 def test_unreadable_files_are_remembered_too(project: Project, parsed: list[bytes]) -> None:
     base = project.commit({"ok.py": "x = 1\n"})
     head = project.commit({"bad.py": "def (:\n"})
-    assert compare(project, base, head, cache=True)["skipped"] == 1
+    skipped = [{"path": "bad.py", "why": "could not be parsed"}]
+    assert compare(project, base, head, cache=True)["skipped"] == skipped
     parsed.clear()
-    assert compare(project, base, head, cache=True)["skipped"] == 1
+    assert compare(project, base, head, cache=True)["skipped"] == skipped
     assert parsed == []
 
 
@@ -99,3 +100,16 @@ def test_cache_folder_follows_each_system(
     monkeypatch.setattr("sys.platform", platform)
     monkeypatch.setattr(Path, "home", lambda: Path("/home/someone"))
     assert cache_module.cache_dir() == Path(expected.replace("~", "/home/someone"))
+
+
+def test_the_cache_is_trimmed_to_its_cap_and_keeps_what_was_used_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CHANGEMAP_CACHE_MAX_MB", "0.3")
+    cache = cache_module.Cache()
+    payload = b"x" * 2_000
+    rows = [(f"{i:040x}", "s", cache_module.Entry(None, payload, payload, "")) for i in range(400)]
+    cache.put(rows)
+    assert cache.size() > 600_000
+    cache.close()
+    cache = cache_module.Cache()
+    assert 0 < cache.count() < 400 and cache.size() <= 300_000
+    cache.close()
