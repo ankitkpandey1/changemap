@@ -44,6 +44,17 @@ LISTENER_KEYS = ("topics", "queues", "destination", "value")
 # Methods of the collections, strings, streams and builders of the Java library.
 BUILTINS = frozenset(
     {
+        "getMessage",
+        "getCause",
+        "getLocalizedMessage",
+        "printStackTrace",
+        "getStackTrace",
+        "addSuppressed",
+        "getSuppressed",
+        "initCause",
+        "name",
+        "ordinal",
+        "compareTo",
         "size",
         "get",
         "put",
