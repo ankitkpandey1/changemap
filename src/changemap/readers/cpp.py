@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 from changemap.readers import _treesitter as ts
 from changemap.readers._treesitter import digest, leaves
-from changemap.readers.base import Call, Func, Record
+from changemap.readers.base import ANY_METHOD, Call, Func, Record
 
 if TYPE_CHECKING:
     from tree_sitter import Node, Parser
@@ -33,8 +33,25 @@ HEADERS = {"h", "hpp", "hh", "hxx", "ipp", "inl"}
 SMART = {"unique_ptr", "shared_ptr", "weak_ptr", "scoped_ptr", "intrusive_ptr", "optional"}
 MAKE = {"make_unique", "make_shared", "allocate_shared", "MakeRefCounted", "MakeOrphanable", "MakeUnique", "MakeShared"}
 MAINS = {"main", "wmain", "WinMain", "wWinMain"}
-# function name -> (index of the callback argument, label)
-CALLBACKS = {"signal": (1, "signal"), "atexit": (0, "exit"), "pthread_create": (2, "thread"), "thread": (0, "thread")}
+# function name -> (index of the callback argument, label): the callback starts a task of its own
+CALLBACKS = {
+    "signal": (1, "signal"), "atexit": (0, "exit"), "pthread_create": (2, "thread"), "thread": (0, "thread"),
+    "jthread": (0, "thread"), "thrd_create": (1, "thread"), "kthread_run": (0, "thread"),
+    "kthread_create": (0, "thread"), "INIT_WORK": (1, "work"), "INIT_DELAYED_WORK": (1, "work"),
+    "timer_setup": (1, "timer"), "request_irq": (1, "irq"), "request_threaded_irq": (1, "irq"),
+    "tasklet_setup": (1, "tasklet"),
+}  # fmt: skip
+# `module_init(f);` at file level: (kind, label)
+INITS = {
+    "module_init": ("main", "module_init"), "module_exit": ("task", "module_exit"),
+    "early_initcall": ("task", "early_initcall"), "core_initcall": ("task", "core_initcall"),
+    "postcore_initcall": ("task", "postcore_initcall"), "arch_initcall": ("task", "arch_initcall"),
+    "subsys_initcall": ("task", "subsys_initcall"), "fs_initcall": ("task", "fs_initcall"),
+    "device_initcall": ("task", "device_initcall"), "late_initcall": ("task", "late_initcall"),
+}  # fmt: skip
+SYSCALL = re.compile(r"(COMPAT_)?SYSCALL_DEFINE\d")
+SERVICE = re.compile(r"(\w+)::(?:Async|Callback|WithAsync\w*|WithCallback\w*|Experimental\w*)?Service\b")
+NOT_A_FUNCTION = re.compile(r"[A-Z][A-Z0-9_]*|nullptr|true|false|this")
 VERBS = {"Get", "Post", "Put", "Delete", "Patch", "Options"}
 WRAPPERS = {"pointer_declarator", "reference_declarator", "parenthesized_declarator", "attributed_declarator"}
 CLASSES = {"class_specifier", "struct_specifier", "union_specifier"}
@@ -165,7 +182,11 @@ class _Scan:
         self.defs: list[tuple[Node, tuple[str, ...]]] = []
         self.consts: dict[str, str] = {}
         self.imports: dict[str, str] = {}
-        self.registered: dict[str, tuple[str, str]] = {}  # function qual -> entry
+        self.pending: list[tuple[str, str, str, Call]] = []  # (handler qual, entry kind, label, call naming it)
+        self.tables: list[Func] = []  # file-level tables of function pointers
+        self.services: dict[str, str] = {}  # class -> the gRPC service it implements
+        self.refs: list[Call] = []  # in the function being scanned: functions named but not called
+        self.declared: set[str] = set()  # in the function being scanned: every name it declares
         self.tparams: set[str] = set()  # the names of the template parameters in the file
         self.own: set[str] = set()  # the methods of the class of the function being scanned
         self._walk()
@@ -204,6 +225,8 @@ class _Scan:
                 self._include(node)
             elif kind == "preproc_def":
                 self._define(node)
+            elif kind == "expression_statement" and not path:
+                self._macro(node)
             elif kind == "alias_declaration":
                 self._alias(node.child_by_field_name("name"), node.child_by_field_name("type"))
             elif kind in CONTAINERS:
@@ -216,6 +239,7 @@ class _Scan:
                         self._alias(declarator, node.child_by_field_name("type"))
                 elif kind == "declaration" and not path:
                     self._const(node)
+                    self._table(node)
                 stack.extend((child, path) for child in reversed(node.children))
 
     def _class(self, node: Node, path: tuple[str, ...], stack: list[tuple[Node, tuple[str, ...]]]) -> None:
@@ -236,7 +260,66 @@ class _Scan:
             )
             if parents:
                 self.bases[".".join(path)] = parents
+            service = SERVICE.search(self.text(clause)) if clause else None
+            if service:
+                self.services[".".join(path)] = service.group(1)
         stack.append((body, path))
+
+    def _macro(self, node: Node) -> None:
+        """`module_init(f);` at file level: f is where a kernel module starts."""
+        call = node.children[0] if node.children else None
+        fn = call.child_by_field_name("function") if call is not None and call.type == "call_expression" else None
+        args = call.child_by_field_name("arguments") if call is not None else None
+        if fn is not None and args is not None and fn.type == "identifier" and self.text(fn) in INITS:
+            kind, label = INITS[self.text(fn)]
+            given = args.named_children
+            if given and (found := self._handler(given[0], node.start_point.row + 1)):
+                self.pending.append((found[0], kind, label, found[1]))
+
+    def _table(self, node: Node) -> None:
+        """`static const struct ops x = { .read = f, ... };`: a table that names functions, drawn as a function
+        that refers to each. A row that starts with a string and names a function is a command of that name."""
+        for declarator in node.children_by_field_name("declarator"):
+            value = declarator.child_by_field_name("value") if declarator.type == "init_declarator" else None
+            name = self.declarator_name(declarator.child_by_field_name("declarator")) if value else None
+            if value is None or name is None or value.type != "initializer_list":
+                continue
+            refs: list[Call] = []
+            stack = list(reversed(value.named_children))
+            while stack:
+                item = stack.pop()
+                if item.type == "initializer_pair":
+                    item = item.child_by_field_name("value") or item
+                if item.type in ("initializer_list", "call_expression"):
+                    kids = item.child_by_field_name("arguments") if item.type == "call_expression" else item
+                    stack.extend(reversed(kids.named_children if kids is not None else []))
+                elif found := self.name_ref(item):
+                    refs.append(Call("ref", found[0], found[1], item.start_point.row + 1))
+            if not refs:
+                continue
+            for row in value.named_children:
+                self._row(row)
+            head = self.src[node.start_byte : value.start_byte].decode("utf-8", "replace")
+            shown = " ".join(head.rstrip().removesuffix("=").split())
+            local = any(c.type == "storage_class_specifier" and self.text(c) == "static" for c in node.children)
+            self.tables.append(
+                Func(name, None, node.start_point.row + 1, digest(node), "table", node.start_point.row + 1,
+                     node.end_point.row + 1, None, list(dict.fromkeys(refs)), {}, shown, False, None, local)
+            )  # fmt: skip
+
+    def _row(self, row: Node) -> None:
+        """`{"get", getCommand, ...}` or `{MAKE_CMD("get", ..., getCommand, ...), .args = x}`: a command."""
+        if row.type == "initializer_list" and row.named_children:
+            row = row.named_children[0] if row.named_children[0].type == "call_expression" else row
+        items = (row.child_by_field_name("arguments") or row).named_children if row.type != "string_literal" else []
+        if not items or items[0].type != "string_literal":
+            return
+        label = self.text(items[0]).strip('"')[:40]
+        for item in items[1:]:
+            found = self.name_ref(item)
+            if found and found[0][:1].islower():
+                self.pending.append((found[0], "command", f"command {label}", Call("ref", found[0], found[1], 0)))
+                return
 
     def _template(self, node: Node) -> None:
         """The names of the type parameters: `T` is not a class anyone could find."""
@@ -336,6 +419,12 @@ class _Scan:
         if node is not None and node.type in ("identifier", "field_identifier"):
             return self.text(node)
         return None
+
+    def declared_name(self, node: Node | None) -> str:
+        """The name a declarator introduces, also for a function pointer `void (*cb)(int)`."""
+        while node is not None and node.type in WRAPPERS | {"array_declarator", "function_declarator"}:
+            node = node.child_by_field_name("declarator") or next(iter(node.named_children), None)
+        return self.text(node) if node is not None else ""
 
     def type_info(self, node: Node | None) -> tuple[str | None, bool, bool]:
         """(class named by a type, whether it is the standard library's, whether the type names it directly).
@@ -488,16 +577,25 @@ class _Scan:
         cls = ".".join(scopes or path) or None
         typed = node.child_by_field_name("type") is not None
         ctor = cls is not None and not typed and name == cls.split(".")[-1]
-        if not typed and not cls and re.fullmatch(r"[A-Z][A-Z0-9_]+", name):
+        entry = ("main", "main") if name in MAINS and not cls else None
+        if not typed and not cls and SYSCALL.fullmatch(name):
+            params = decl.child_by_field_name("parameters")  # SYSCALL_DEFINE3(read, int, fd, ...) { ... }
+            first = params.named_children[0] if params is not None and params.named_children else None
+            call = self.text(first).strip() if first is not None else ""
+            if re.fullmatch(r"\w+", call):
+                name = ("compat_sys_" if name.startswith("COMPAT") else "sys_") + call
+                entry = ("command", f"syscall {call}")
+        elif not typed and not cls and re.fullmatch(r"[A-Z][A-Z0-9_]+", name):
             params = decl.child_by_field_name("parameters")  # TEST(Suite, Name) { ... }
             name += "_" + "_".join(re.findall(r"\w+", self.text(params))) if params else ""
         qual = f"{cls}.{name}" if cls else name
+        if cls and self.is_handler(decl):  # a method of a gRPC service: Status Say(ServerContext*, ...)
+            entry = ("route", f"RPC /{self.services.get(cls, cls.split('.')[-1])}/{name}")
         calls, types = self.scan(node, decl, cls)
         sig, shown = self.sig(node, decl, pointers, qual.replace(".", "::"))
         start = node
         while start.parent is not None and start.parent.type == "template_declaration":
             start = start.parent
-        entry = ("main", "main") if name in MAINS and not cls else None
         written = node.child_by_field_name("type") or self.trailing(decl)
         returned = self.type_info(written)
         wrapped = self.pointee(written)
@@ -519,6 +617,13 @@ class _Scan:
             else (f"{returned[0]}<{wrapped}>" if wrapped else returned[0]) or ("" if returned[1] else None),
             local=not cls and self.is_local(node),
         )
+
+    def is_handler(self, decl: Node) -> bool:
+        """True when the first parameter is the context of a gRPC call."""
+        params = decl.child_by_field_name("parameters")
+        first = params.named_children[0] if params is not None and params.named_children else None
+        found = self.type_info(first.child_by_field_name("type")) if first is not None else (None,)
+        return found[0] in ("ServerContext", "CallbackServerContext")
 
     @staticmethod
     def trailing(decl: Node) -> Node | None:
@@ -560,6 +665,7 @@ class _Scan:
         types: dict[str, str] = {}
         own = self.own = self.methods.get(owner, set())
         calls: list[Call] = []
+        self.refs, self.declared = [], set()
         parts = [func.child_by_field_name("body"), decl.child_by_field_name("parameters")]
         init = next((c for c in func.children if c.type == "field_initializer_list"), None)
         stack = [n for n in reversed([*parts, init]) if n is not None]
@@ -575,13 +681,32 @@ class _Scan:
                     calls.append(Call("name", held[0], None, line))
             elif kind in ("declaration", "parameter_declaration"):
                 self._declare(node, types, calls)
+            elif kind == "assignment_expression":
+                self._assign(node)
+            elif kind == "return_statement":
+                self._add_ref(node.named_children[0] if node.named_children else None)
+            elif kind == "initializer_list":
+                for item in node.named_children:
+                    self._add_ref(item.child_by_field_name("value") if item.type == "initializer_pair" else item)
             elif kind == "field_initializer":
                 member = self.text(node.children[0])
                 made = self.members.get(cls or "", {}).get(member) or (member if member[:1].isupper() else None)
                 if made:
                     calls.append(Call("name", made, None, line))
             stack.extend(reversed(node.children))
+        calls.extend(dict.fromkeys(r for r in self.refs if r.name not in self.declared))
         return calls, types
+
+    def _assign(self, node: Node) -> None:
+        """`ops->read = f;` names f. `act.sa_handler = f;` also makes f the handler of a signal."""
+        right = node.child_by_field_name("right")
+        self._add_ref(right)
+        left = node.child_by_field_name("left")
+        found = self._handler(right, node.start_point.row + 1) if right is not None else None
+        if found and left is not None and left.type == "field_expression":
+            field = left.child_by_field_name("field")
+            if field is not None and self.text(field) in ("sa_handler", "sa_sigaction"):
+                self.pending.append((found[0], "task", f"signal {found[0]}", found[1]))
 
     def _declare(self, node: Node, types: dict[str, str], calls: list[Call]) -> None:
         kind_node = node.child_by_field_name("type")
@@ -592,6 +717,8 @@ class _Scan:
             if declarator.type == "init_declarator":
                 value = declarator.child_by_field_name("value")
                 declarator = declarator.child_by_field_name("declarator") or declarator
+            self.declared.add(self.declared_name(declarator))
+            self._add_ref(value)
             name = self.declarator_name(declarator)
             if name is None:
                 continue
@@ -601,7 +728,7 @@ class _Scan:
                 if held and (wrapped := self.pointee(kind_node)) and not self.is_pointer(declarator):
                     types[name + "->"] = wrapped
             if value is not None and value.type == "argument_list" and self.parts(kind_node)[-1] in CALLBACKS:
-                self._callback(self.parts(kind_node)[-1], value, calls, line)  # std::thread t(worker);
+                self._callback(self.parts(kind_node)[-1], value, line)  # std::thread t(worker);
             if node.type != "declaration" or not direct or not held:
                 continue
             args = value is not None and value.type in ("argument_list", "initializer_list")
@@ -643,51 +770,74 @@ class _Scan:
         if args is None:
             return
         if name in CALLBACKS:
-            self._callback(name, args, calls, line)
+            self._callback(name, args, line)
         elif name in VERBS and kind == "field_expression":
-            self._route(name.upper(), args, calls, line)  # cpp-httplib: svr.Get("/x", handler)
+            self._route(name.upper(), args, line)  # cpp-httplib: svr.Get("/x", handler)
+        elif name == "registerHandler" and kind == "field_expression":
+            self._route(self.verb(args), args, line)  # Drogon: app().registerHandler("/x", handler, {Get})
         elif kind == "call_expression":
-            self._crow(fn, args, calls, line)
+            self._crow(fn, args, line)
         for arg in args.named_children:
-            if arg.type == "pointer_expression":  # `&Class::method` passed along
-                target = arg.child_by_field_name("argument")
-                if target is not None and target.type == "qualified_identifier":
-                    calls.append(self._ref(target, line))
+            self._add_ref(arg)  # a function handed to the call, to run later
 
-    def _ref(self, node: Node, line: int) -> Call:
-        names = self.parts(node)
+    def verb(self, args: Node) -> str:
+        """The HTTP method written among a Drogon handler's arguments, else any."""
+        found = re.search(
+            r"\b(Get|Post|Put|Delete|Patch|Options|Head)\b", " ".join(self.text(a) for a in args.named_children[2:])
+        )
+        return found.group(1).upper() if found else ANY_METHOD
+
+    def name_ref(self, node: Node) -> tuple[str, str | None] | None:
+        """(function name, its class if written) for `f`, `&f`, `&Class::f`, `(cb)f`; None for anything else."""
+        kind = node.type
+        if kind == "pointer_expression":
+            op = node.child_by_field_name("operator")
+            inner = node.child_by_field_name("argument")
+            return self.name_ref(inner) if inner is not None and op is not None and self.text(op) == "&" else None
+        if kind in ("cast_expression", "parenthesized_expression"):
+            inner = node.child_by_field_name("value") or next(iter(node.named_children), None)
+            return self.name_ref(inner) if inner is not None else None
+        if kind == "identifier":
+            names = [self.text(node)]
+        elif kind == "qualified_identifier":
+            names = self.parts(node)
+        else:
+            return None
+        if NOT_A_FUNCTION.fullmatch(names[-1]) or names[0] == "std":
+            return None
         scope = names[-2] if len(names) > 1 and self.class_like(names[-2]) else None
-        return Call("attr", names[-1], scope, line) if scope else Call("name", names[-1], None, line)
+        return names[-1], scope
+
+    def _add_ref(self, node: Node | None) -> None:
+        found = self.name_ref(node) if node is not None else None
+        if found and node is not None:
+            self.refs.append(Call("ref", found[0], found[1], node.start_point.row + 1))
 
     def _handler(self, node: Node, line: int) -> tuple[str, Call] | None:
-        """The qual and a call for a function named as an argument: `f`, `&f`, `&Class::f`."""
-        if node.type == "pointer_expression":
-            node = node.child_by_field_name("argument") or node
-        if node.type not in ("identifier", "qualified_identifier"):
+        """The qual and a reference for a function named as an argument: `f`, `&f`, `&Class::f`."""
+        found = self.name_ref(node)
+        if found is None:
             return None
-        call = self._ref(node, line)
-        return (f"{call.base}.{call.name}" if call.base else call.name), call
+        name, scope = found
+        return (f"{scope}.{name}" if scope else name), Call("ref", name, scope, line)
 
-    def _callback(self, name: str, args: Node, calls: list[Call], line: int) -> None:
+    def _callback(self, name: str, args: Node, line: int) -> None:
         index, label = CALLBACKS[name]
         given = args.named_children
         if index < len(given) and (found := self._handler(given[index], line)):
-            qual, call = found
-            calls.append(call)
-            what = self.text(given[0]) if name == "signal" else qual
-            self.registered.setdefault(qual, ("task", f"{label} {what}"))
+            what = self.text(given[0]) if name == "signal" else found[0]
+            self.pending.append((found[0], "task", f"{label} {what}", found[1]))
 
-    def _route(self, verb: str, args: Node, calls: list[Call], line: int, path: str | None = None) -> None:
+    def _route(self, verb: str, args: Node, line: int, path: str | None = None) -> None:
         given = args.named_children
         if path is None:
             first = given[0] if given else None
             path = self.text(first).strip('"') if first is not None and first.type == "string_literal" else None
             given = given[1:]
         if path and path.startswith("/") and given and (found := self._handler(given[0], line)):
-            calls.append(found[1])
-            self.registered.setdefault(found[0], ("route", f"{verb} {path}"))
+            self.pending.append((found[0], "route", f"{verb} {path}", found[1]))
 
-    def _crow(self, fn: Node, args: Node, calls: list[Call], line: int) -> None:
+    def _crow(self, fn: Node, args: Node, line: int) -> None:
         """`CROW_ROUTE(app, "/x")(handler)`, possibly with `.methods("POST"_method)` between."""
         verb, node = "GET", fn
         while node.type in ("call_expression", "field_expression"):
@@ -696,7 +846,7 @@ class _Scan:
                 if head is not None and head.type == "identifier" and self.text(head) == "CROW_ROUTE":
                     given = (node.child_by_field_name("arguments") or node).named_children
                     if len(given) > 1 and given[1].type == "string_literal":
-                        self._route(verb, args, calls, line, self.text(given[1]).strip('"'))
+                        self._route(verb, args, line, self.text(given[1]).strip('"'))
                     return
                 node = head or node
                 continue
@@ -717,9 +867,18 @@ def parse_source(source: bytes) -> Record | None:
     if root is None:
         return None
     scan = _Scan(source, root)
-    funcs = [f for node, path in scan.defs if (f := scan.func(node, path))]
-    funcs = [f._replace(entry=f.entry or scan.registered.get(f.qual)) for f in ts.merge(funcs)]
-    return Record(scan.imports, funcs, [], scan.consts, scan.members, scan.bases)
+    funcs = ts.merge([f for node, path in scan.defs if (f := scan.func(node, path))])
+    funcs += [t for t in scan.tables if t.qual not in {f.qual for f in funcs}]
+    entries: dict[str, tuple[str, str]] = {}
+    routes: list[tuple[str, str, Call]] = []
+    here = {f.qual for f in funcs}
+    for qual, kind, label, call in scan.pending:
+        if qual in here:
+            entries.setdefault(qual, (kind, label))
+        else:
+            routes.append((kind, label, call))
+    funcs = [f._replace(entry=f.entry or entries.get(f.qual)) for f in funcs]
+    return Record(scan.imports, funcs, [], scan.consts, scan.members, scan.bases, routes)
 
 
 def same_but_docs(a: str, b: str) -> bool:
@@ -737,7 +896,7 @@ class CppReader:
     """Reads C and C++ files. A header is its own module, named with its extension: `x.h` is `x_h`."""
 
     language = "C/C++"
-    extensions: tuple[str, ...] = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".ipp", ".inl")
+    extensions: tuple[str, ...] = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".ipp", ".inl", ".def")
     builtins = BUILTINS
     exact_types = True
 
@@ -755,6 +914,10 @@ class CppReader:
         return parse_source(source)
 
     def finish(self, path: str, record: Record) -> Record:
+        """A `.def` file is text that another file includes (Redis's command table): it sees what its folder has."""
+        folder = ".".join(p.replace(".", "_") for p in path.split("/")[:-1] if p not in ("", ".", ".."))
+        if path.endswith(".def") and folder:
+            return record._replace(imports={**record.imports, "*.": folder + ":*"})
         return record
 
     def same_but_docs(self, a: str, b: str) -> bool:

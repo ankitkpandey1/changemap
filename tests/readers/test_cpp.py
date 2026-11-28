@@ -134,7 +134,7 @@ int main() { signal(SIGINT, onsig); std::thread t(worker, 1); svr.Get("/hi", hel
     assert found["onsig"].entry == ("task", "signal SIGINT")
     assert found["worker"].entry == ("task", "thread worker")
     assert found["hello"].entry == ("route", "GET /hi")
-    assert ("name", "onsig", None) in calls("void f() { signal(SIGINT, onsig); }", "f")
+    assert ("ref", "onsig", None) in calls("void f() { signal(SIGINT, onsig); }", "f")
 
 
 def test_consts() -> None:
@@ -270,7 +270,7 @@ def test_nasty_sources_do_not_raise(source: list[str]) -> None:
 def project():  # type: ignore[no-untyped-def]
     def build(files: dict[str, str]) -> Index:
         records = {p: parse_source(s.encode()) for p, s in files.items()}
-        return Index({p: r for p, r in records.items() if r})
+        return Index({p: READER.finish(p, r) for p, r in records.items() if r})
 
     return build
 
@@ -328,3 +328,60 @@ def test_linker_follows_chains_and_return_types(project) -> None:  # type: ignor
     assert index.calls["a:run"] >= {"a:Cfg.set", "a:Cfg.build", "a:Node.size", "a:Ptr.get"}
     assert index.calls["a:viaAlias"] == {"a:Cfg.build"}
     assert index.tally["a:fromBase"].total == 0  # `D` is a template parameter, not a library class
+
+
+def test_functions_named_but_not_called_are_references() -> None:
+    got = calls(
+        "void f(int cb, Ops* o) { run(1, handler, &Box::step, cb, LIMIT); o->read = reader; x = (void*)other; }", "f"
+    )
+    assert [c for c in got if c[0] == "ref"] == [
+        ("ref", "handler", None),
+        ("ref", "step", "Box"),
+        ("ref", "reader", None),
+        ("ref", "other", None),
+    ]  # fmt: skip  (`cb` is a parameter, LIMIT is a constant)
+
+
+def test_a_table_of_functions_is_a_function_that_refers_to_each() -> None:
+    record = parse_source(
+        b"static const struct ops fops = { .read = rd, .write = &wr, .flags = F_X };\n"
+        b'struct cmd table[] = { {"get", getCommand, 2}, {MAKE("set", 1, setCommand), .args = A} };\n'
+        b"int ints[] = { 1, 2 };\n"
+    )
+    assert record is not None
+    found = {f.qual: f for f in record.funcs}
+    assert set(found) == {"fops", "table"}
+    assert [c.name for c in found["fops"].calls] == ["rd", "wr"]
+    assert found["fops"].shown == "static const struct ops fops"
+    assert {(kind, label, call.name) for kind, label, call in record.routes} == {
+        ("command", "command get", "getCommand"), ("command", "command set", "setCommand"),
+    }  # fmt: skip
+
+
+def test_entry_macros_syscalls_and_grpc_methods() -> None:
+    record = parse_source(
+        b"static int ext4_init(void) { return 0; }\nmodule_init(ext4_init);\nmodule_exit(ext4_exit);\n"
+        b"SYSCALL_DEFINE3(read, unsigned int, fd, char *, buf, size_t, n) { return 0; }\n"
+        b"class Impl final : public Greeter::Service {\n"
+        b"  Status Say(ServerContext* c, const R* r, S* s) override { return {}; }\n};\n"
+    )
+    assert record is not None
+    found = {f.qual: f for f in record.funcs}
+    assert found["ext4_init"].entry == ("main", "module_init")
+    assert found["sys_read"].entry == ("command", "syscall read")
+    assert found["Impl.Say"].entry == ("route", "RPC /Greeter/Say")
+    assert [(k, label, c.name) for k, label, c in record.routes] == [("task", "module_exit", "ext4_exit")]
+
+
+def test_linker_follows_a_reference_and_registers_the_entry_in_another_file(project) -> None:  # type: ignore[no-untyped-def]
+    index = project(
+        {
+            "src/server.h": "void getCommand(int c);\n",
+            "src/t_string.c": '#include "server.h"\nvoid getCommand(int c) {}\n',
+            "src/commands.def": 'struct cmd t[] = { {"get", getCommand, 2} };\n',
+            "src/server.c": '#include "server.h"\nvoid run(void (*cb)(int)) { cb(1); }\n'
+            "void start(void) { run(getCommand); }\n",
+        }
+    )
+    assert index.entries["src.t_string:getCommand"] == ("command", "command get")
+    assert index.calls["src.server:start"] >= {"src.t_string:getCommand"}

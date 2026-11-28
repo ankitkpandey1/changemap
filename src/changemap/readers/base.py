@@ -21,6 +21,9 @@ class Call(NamedTuple):
     kind "name" is `f()` and `new F()`. kind "attr" is `x.f()`, `X::f()` and `X.f()`; the base is the
     receiver when it is a plain name (a variable, a class, "self" for `this`) or a chain of fields and calls
     written with dots: "self.field", "a.b.c", "make().f()" (what the call gives), "Class.make()".
+    kind "ref" is a function named without being called: a callback or an entry of a table. The name is the
+    function, the base its class if written; it links only when a function of that name is found, and is never
+    counted as missed, since most names given to a call are values.
     kind "route" is a request to another program: name "POST /x", run by whatever has that route.
     kind "module" is a file loaded as a whole (`<script src>`): the name is the module's dotted name.
     """

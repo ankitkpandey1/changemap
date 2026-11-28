@@ -383,6 +383,13 @@ class Index:
             return (found[0], False) if len(found) == 1 else None
         if call.kind == "name":
             return self._by_name(mod, call.name)
+        if call.kind == "ref":  # a function named but not called; most names given to a call are values
+            if call.base:
+                func = self._method(mod, call.base, call.name)
+            else:
+                named = self._by_name(mod, call.name)
+                func = named[0] if named else None
+            return (func, False) if func and not self.defs[func].ctor else None
         if call.kind != "attr":
             return None
         name, base = call.name, call.base
