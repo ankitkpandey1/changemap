@@ -171,6 +171,11 @@ maintainable.
 - `web/` holds a first working version of this page. It reads the prototype's data shape, not
   yet the delta file of section 4. Build with `npm run build` in `web/`.
 
+- Lay out the union of before and after once, so boxes never move between views.
+- Layout must be deterministic for a given delta.
+- Budget: the built page under 2 MB (it is 1.8 MB now, most of it ELK); a 10,000-line pull
+  request opens in under 2 seconds.
+
 If ELK cannot keep nested groups readable on the acceptance examples, say so with screenshots
 before choosing something else.
 
