@@ -416,8 +416,7 @@ class Index:
             return False
         if there == mod or there in self._reach(mod):
             return True
-        owner, receiver = _letters(owner.rsplit(".", 1)[-1]), _letters((base or "").rsplit(".", 1)[-1])
-        return len(receiver) >= 3 and len(owner) >= 3 and (receiver in owner or owner in receiver)
+        return _alike(owner, base)
 
     def _reach(self, mod: str) -> frozenset[str]:
         """The modules `mod` imports, and what its star imports make visible."""
@@ -472,9 +471,14 @@ def _is_tail(tail: str, path: str) -> bool:
 
 
 def _alike(owner: str, base: str | None) -> bool:
-    """Is the receiver named like the class (`app` for `app`)?"""
+    """Is the receiver named like the class: the same word, or the class name starting or ending with it (`app`,
+    `client` for `GrpcClient`)?"""
     receiver, name = _letters((base or "").rsplit(".", 1)[-1]), _letters(owner.rsplit(".", 1)[-1])
-    return len(receiver) >= 3 and len(name) >= 3 and (receiver in name or name in receiver)
+    return (
+        len(receiver) >= 3
+        and len(name) >= 3
+        and (name.startswith(receiver) or name.endswith(receiver) or receiver.endswith(name))
+    )
 
 
 def _letters(name: str) -> str:
