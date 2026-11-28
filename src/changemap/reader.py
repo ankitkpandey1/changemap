@@ -263,16 +263,7 @@ class Index:
         if depth > MAX_DEPTH:
             return None
         if base.startswith("="):
-            owner, _, name = base[1:].rpartition(".")
-            call = Call("attr", name, owner, 0) if owner else Call("name", name, None, 0)
-            found = self._target(mod, cls, types, call, methods, depth + 1)
-            if found is None:
-                return mod, ""  # not project code, so what it gives back is not either
-            if found[0] is None or found[1]:
-                return None
-            func, home = self.defs[found[0]], found[0].split(":")[0]
-            kind = func.cls if func.ctor else func.returns
-            return (home, kind) if kind else None
+            return self._result(mod, cls, types, base, methods, depth)
         if base in types:
             held = types[base]
             return self._type_of(mod, cls, types, held, methods, depth + 1) if held.startswith("=") else (mod, held)
@@ -302,6 +293,38 @@ class Index:
                 return mod, ""
             return (mod, base) if homes else None
         return None
+
+    def _result(
+        self, mod: str, cls: str | None, types: dict[str, str], base: str, methods: Methods, depth: int
+    ) -> tuple[str, str] | None:
+        """(module, class) of what a chain of calls gives back: "=a.f" is `a.f()`, "==a.f.g" is `a.f().g()`. The
+        first call is linked like any call; each next one is a method of the class the one before gave back,
+        so a chain of any length costs a step each."""
+        count = len(base) - len(base.lstrip("="))
+        parts = base[count:].split(".")
+        if len(parts) < count:
+            return None
+        names, root = parts[-count:], ".".join(parts[:-count])
+        typed: tuple[str, str] | None = None
+        for step, name in enumerate(names):
+            if step == 0:
+                call = Call("attr", name, root, 0) if root else Call("name", name, None, 0)
+                found = self._target(mod, cls, types, call, methods, depth + 1)
+            else:
+                found = self._on(typed, name, methods) if typed else None
+                if typed is None:
+                    return None
+            if found is None:
+                typed = (mod, "")  # not project code, so what it gives back is not either
+                continue
+            if found[0] is None or found[1]:
+                return None
+            func, home = self.defs[found[0]], found[0].split(":")[0]
+            kind = func.cls if func.ctor else func.returns
+            if not kind:
+                return None
+            typed = (home, kind)
+        return typed
 
     # ---- the links
 

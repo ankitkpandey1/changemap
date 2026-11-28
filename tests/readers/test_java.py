@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from changemap.reader import Index
+from changemap.readers import finish
 from changemap.readers.base import Func, Record
 from changemap.readers.java import JavaReader
 
@@ -274,3 +275,16 @@ def test_runners_and_functional_routes_are_entry_points() -> None:
 def test_overloads_that_return_different_things_have_no_return_type() -> None:
     found = funcs("class A { B tags() { return null; } A tags(int n) { return this; } C one() { return null; } }")
     assert found["A.tags"].returns == "" and found["A.one"].returns == "C"
+
+
+def test_a_long_builder_chain_is_followed_to_its_end() -> None:
+    steps = ".set()" * 30
+    path = "a/src/main/java/m/B.java"
+    use = "a/src/main/java/m/U.java"
+    index = Index(
+        {
+            path: finish(path, read("package m; class B { B set() { return this; } }")),
+            use: finish(use, read(f"package m; class U {{ void f() {{ new B(){steps}; }} }}")),
+        }
+    )
+    assert index.tally["m.U:U.f"].followed == 30 and index.tally["m.U:U.f"].guessed == 0
