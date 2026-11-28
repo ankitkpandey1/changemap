@@ -170,6 +170,16 @@ def test_route_entry_point_and_its_ordered_flow(project: Project) -> None:
     assert [r[0] for r in data["touched_routes"]] == ["GET /items"]
 
 
+def test_two_handlers_of_one_route_are_two_flows(project: Project) -> None:
+    def server(body: str) -> str:
+        return f'from litestar import get\n\n@get("/items")\ndef items():\n    {body}\n'
+
+    base = project.commit({A: server("pass"), B: server("pass")})
+    head = project.commit({A: server("return 1")})
+    data = compare(project, base, head)
+    assert [(f["label"], f["state"]) for f in data["flows"]] == [("GET /items · pkg.a", "touched")]
+
+
 def test_added_route_is_a_flow_and_a_new_route(project: Project) -> None:
     base = project.commit({A: "def f():\n    pass\n"})
     head = project.commit({B: 'from litestar import post\n\n@post("/make")\ndef make():\n    pass\n'})

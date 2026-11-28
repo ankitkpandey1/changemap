@@ -322,14 +322,12 @@ class Delta:
         return out
 
     def _flow_keys(self, index: Index) -> dict[str, str]:
-        """The entry points of a commit by label. A route's label says which route it is; the label of
-        another kind (`main` of two programs) is shared, so it gets the module: "main · app.cli"."""
-        count = Counter(label for kind, label in index.entries.values() if kind != "route")
+        """The entry points of a commit by label. Two entry points that share a label (`main` of two programs,
+        a route that two servers each handle) get the module: "main · app.cli"."""
+        count = Counter(label for _, label in index.entries.values())
         return {
-            label
-            if kind == "route" or count[label] == 1
-            else f"{label} · {naming.short(self._display(module_of(q)))}": q
-            for q, (kind, label) in index.entries.items()
+            label if count[label] == 1 else f"{label} · {naming.short(self._display(module_of(q)))}": q
+            for q, (_, label) in index.entries.items()
         }
 
     def flows(self) -> list[Data]:
