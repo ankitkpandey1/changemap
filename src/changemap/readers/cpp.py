@@ -318,7 +318,7 @@ class _Scan:
         for item in items[1:]:
             found = self.name_ref(item)
             if found and found[0][:1].islower():
-                self.pending.append((found[0], "command", f"command {label}", Call("ref", found[0], found[1], 0)))
+                self.pending.append((found[0], "command", label, Call("ref", found[0], found[1], 0)))
                 return
 
     def _template(self, node: Node) -> None:

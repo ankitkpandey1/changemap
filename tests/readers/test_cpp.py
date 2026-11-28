@@ -354,7 +354,7 @@ def test_a_table_of_functions_is_a_function_that_refers_to_each() -> None:
     assert [c.name for c in found["fops"].calls] == ["rd", "wr"]
     assert found["fops"].shown == "static const struct ops fops"
     assert {(kind, label, call.name) for kind, label, call in record.routes} == {
-        ("command", "command get", "getCommand"), ("command", "command set", "setCommand"),
+        ("command", "get", "getCommand"), ("command", "set", "setCommand"),
     }  # fmt: skip
 
 
@@ -383,5 +383,5 @@ def test_linker_follows_a_reference_and_registers_the_entry_in_another_file(proj
             "void start(void) { run(getCommand); }\n",
         }
     )
-    assert index.entries["src.t_string:getCommand"] == ("command", "command get")
+    assert index.entries["src.t_string:getCommand"] == ("command", "get")
     assert index.calls["src.server:start"] >= {"src.t_string:getCommand"}
