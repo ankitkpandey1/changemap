@@ -9,7 +9,7 @@ import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
 
-from changemap import __version__, doctor, feedback, page, pipeline, plan, snapshot
+from changemap import __version__, doctor, feedback, page, pipeline, plan, snapshot, watch
 from changemap.cache import Cache
 from changemap.errors import ChangemapError
 from changemap.git import Repo, run
@@ -47,6 +47,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--plan", type=Path, metavar="FILE", help="draw a plan file on the code at HEAD")
     parser.add_argument("--no-cache", action="store_true", help="do not keep or reuse parsed files between runs")
+    parser.add_argument(
+        "--watch", action="store_true", help="serve the working tree against BASE and redraw as files change"
+    )
+    parser.add_argument(
+        "--port", type=int, default=0, metavar="N", help="with --watch, the port to serve on (default: a free one)"
+    )
     parser.add_argument("--version", action="version", version=f"changemap {__version__}")
     return parser
 
@@ -74,6 +80,11 @@ def _doctor() -> int:
 
 def _compare(args: argparse.Namespace) -> int:
     repo = Repo.open(args.repo)
+    if args.watch:
+        if args.plan or len(args.refs) > 1:
+            raise ChangemapError("--watch takes at most one commit: changemap --watch [BASE].")
+        base = repo.commit(args.refs[0]) if args.refs else repo.merge_base(repo.default_branch(), "HEAD")
+        return watch.run(repo, base, port=args.port, open_browser=args.open, use_cache=not args.no_cache)
     cache = Cache(enabled=not args.no_cache)
     try:
         if args.plan:
