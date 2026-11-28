@@ -125,14 +125,23 @@ def _arguments(call: Node) -> list[Node]:
 
 
 def _type_name(annotation: Node | None) -> str | None:
-    """The class or interface a type annotation names: `Repo<T>` and `ns.Repo` are `Repo`."""
+    """The class a type annotation names: `Repo<T>`, `ns.Repo`, `typeof Repo` and `Repo | null` are `Repo`."""
     for node in annotation.named_children if annotation else ():
-        if node.type == "generic_type":
-            node = node.child_by_field_name("name") or node
-        if node.type == "nested_type_identifier":
-            node = node.child_by_field_name("name") or node
-        return text(node) if node.type in ("type_identifier", "identifier") else None
+        return _named_type(node)
     return None
+
+
+def _named_type(node: Node) -> str | None:
+    if node.type == "union_type":
+        found = {_named_type(c) for c in node.named_children if text(c) not in ("null", "undefined", "void")}
+        return found.pop() if len(found) == 1 else None
+    if node.type in ("type_query", "parenthesized_type") and node.named_children:
+        return _named_type(node.named_children[0])
+    if node.type == "generic_type":
+        node = node.child_by_field_name("name") or node
+    if node.type == "nested_type_identifier":
+        node = node.child_by_field_name("name") or node
+    return text(node) if node.type in ("type_identifier", "identifier") else None
 
 
 def _new_type(value: Node | None) -> str | None:
@@ -250,6 +259,83 @@ def _required(value: Node) -> tuple[str, str | None] | None:
     return (module, member) if module else None
 
 
+JSDOC_TAG = re.compile(r"@(param|type|returns?|typedef|import)\b")
+NOT_CLASSES = {"undefined", "null", "void", "never", "unknown", "any"}
+
+
+def _doc(node: Node) -> str:
+    """The `/** ... */` comment right before a statement or member; its decorators sit between."""
+    prev = node.prev_sibling
+    while prev is not None and prev.type == "decorator":
+        prev = prev.prev_sibling
+    return text(prev) if prev is not None and prev.type == "comment" and text(prev).startswith("/**") else ""
+
+
+def _braced(doc: str, start: int) -> tuple[str, int] | None:
+    """The text inside the braces that open at `start`, and the offset after the closing one."""
+    depth = 0
+    for i in range(start, len(doc)):
+        if doc[i] == "{":
+            depth += 1
+        elif doc[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return doc[start + 1 : i].strip(), i + 1
+    return None
+
+
+def _doc_tags(doc: str) -> list[tuple[str, str, str]]:
+    """(tag, type, the word after the type) of each tag that has a type in braces."""
+    found = []
+    for m in JSDOC_TAG.finditer(doc):
+        at = doc.find("{", m.end())
+        if at < 0 or doc[m.end() : at].strip():
+            continue
+        braced = _braced(doc, at)
+        if braced:
+            word = re.match(r"\s*\[?([\w$.]+)", doc[braced[1] :])
+            found.append((m.group(1), braced[0], word.group(1) if word else ""))
+    return found
+
+
+def _doc_class(written: str) -> str | None:
+    """The class a JSDoc type names: `Chunk`, `?Chunk`, `Chunk | null`, `import("./a").Chunk`; None for the rest."""
+    parts = [p.strip() for p in re.split(r"\|(?![^<({]*[>)}])", written.lstrip("?!").rstrip("="))]
+    parts = [p for p in parts if p not in NOT_CLASSES]
+    if len(parts) != 1:
+        return None
+    named = re.fullmatch(r"(?:typeof\s+)?(?:import\([^)]*\)\.)?(?:[\w$]+\.)*([A-Za-z_$][\w$]*)(?:<.*>)?", parts[0])
+    return named.group(1) if named else ("Array" if parts[0].endswith("[]") else None)
+
+
+def _doc_imports(doc: str) -> dict[str, str]:
+    """The names a comment brings in for types: `@import Chunk from "./a"` and `@typedef {import("./a")} Chunk`."""
+    found: dict[str, str] = {}
+    for m in re.finditer(r"@import\s+(?:\{([^}]*)\}|([\w$]+))\s+from\s+[\"']([^\"']+)[\"']", doc):
+        module = _module(m.group(3))
+        for spec in (m.group(1) or "").split(","):
+            name, _, alias = spec.strip().partition(" as ")
+            if name.strip():
+                found[(alias or name).strip()] = f"{module}:{name.strip()}"
+        if m.group(2):
+            found[m.group(2)] = f"{module}:default"
+    for tag, written, name in _doc_tags(doc):
+        named = re.fullmatch(r"import\([\"']([^\"']+)[\"']\)(?:\.([\w$]+))?", written)
+        if tag == "typedef" and named and name:
+            found[name] = f"{_module(named.group(1))}:{named.group(2) or ''}"
+    return found
+
+
+def _doc_params(doc: str) -> dict[str, str]:
+    """Parameter name -> class, from `@param {Chunk} chunk`."""
+    return {name: kind for tag, written, name in _doc_tags(doc) if tag == "param" and (kind := _doc_class(written))}
+
+
+def _doc_kind(doc: str, tag: str) -> str | None:
+    """The class of the first `@type {T}` (or `@returns {T}`) in a comment."""
+    return next((k for t, written, _ in _doc_tags(doc) if t == tag and (k := _doc_class(written))), None)
+
+
 class _File:
     """What one file says, collected in one pass over its top level."""
 
@@ -269,6 +355,10 @@ class _File:
     def read(self, root: Node) -> None:
         for node in root.named_children:
             self._top(node, node, [])
+        for node in root.named_children:
+            if node.type == "comment":  # `@import` and `@typedef {import("./a")} A` name what types mean
+                for local, value in _doc_imports(text(node)).items():
+                    self.imports.setdefault(local, value)
         self._settle()
         if self._top_calls:
             first, last = self._top_nodes[0], self._top_nodes[-1]
@@ -300,6 +390,8 @@ class _File:
             self._export(node)
         elif kind in FUNCTION_DECLARATIONS:
             self._add(text(node.child_by_field_name("name")), None, node, node, extent, decorators)
+        elif kind == "interface_declaration":
+            self.bases[text(node.child_by_field_name("name"))] = _interface_parents(node)
         elif kind in ("class_declaration", "abstract_class_declaration"):
             self._class(node, text(node.child_by_field_name("name")), extent, decorators)
         elif kind in ("lexical_declaration", "variable_declaration"):
@@ -475,7 +567,9 @@ class _File:
             elif child.type == "public_field_definition":
                 value = child.child_by_field_name("value")
                 fn = _bare(value) if value is not None and _bare(value).type in FUNCTION_VALUES else None
-                kind = _type_name(child.child_by_field_name("type")) or _new_type(value)
+                kind = (
+                    _type_name(child.child_by_field_name("type")) or _new_type(value) or _doc_kind(_doc(child), "type")
+                )
                 if kind and not fn:
                     fields[text(child.child_by_field_name("name"))] = kind
             if fn is not None:
@@ -492,8 +586,9 @@ class _File:
             for decorator in own:
                 entry = _decorator_entry(decorator, base, qual) or entry
             func = self._add(qual, name, fn, member, member, own, entry, key == "constructor")
-            if key == "constructor":
-                fields.update({k[5:]: v for k, v in func.types.items() if k.startswith("self.")})
+            for k, v in func.types.items():  # `this.x = new X()` in any method says what `x` holds
+                if k.startswith("self.") and k.count(".") == 1:
+                    fields.setdefault(k[5:], v)
         if fields:
             self.members[name] = fields
 
@@ -509,7 +604,8 @@ class _File:
         ctor: bool = False,
     ) -> Func:
         """Record a function. `head` gives its line, `extent` its first and last line (`export` included)."""
-        calls, types = self._scan(fn, qual, cls)
+        doc = _doc(extent)
+        calls, types = self._scan(fn, qual, cls, _doc_params(doc) if doc else None)
         params, returns = _signature(fn)
         func = Func(
             qual=qual,
@@ -528,14 +624,16 @@ class _File:
         self.funcs.append(func)
         return func
 
-    def _scan(self, root: Node, qual: str, cls: str | None) -> tuple[list[Call], dict[str, str]]:
+    def _scan(
+        self, root: Node, qual: str, cls: str | None, seed: dict[str, str] | None = None
+    ) -> tuple[list[Call], dict[str, str]]:
         """The calls written in `root`, in order, and the names whose class the code states.
 
         Nested functions are part of their enclosing function. A route or listener registered with
         an inline handler is the exception: it becomes a function of its own.
         """
         calls: list[Call] = []
-        types: dict[str, str] = {}
+        types: dict[str, str] = dict(seed or {})
         stack = [root]
         while stack:
             node = stack.pop()
@@ -568,10 +666,15 @@ class _File:
             elif kind == "variable_declarator":
                 name = node.child_by_field_name("name")
                 kind_name = _type_name(node.child_by_field_name("type")) or _new_type(node.child_by_field_name("value"))
+                if kind_name is None and node.parent is not None:
+                    kind_name = _doc_kind(_doc(node.parent), "type")
                 if name is not None and name.type == "identifier" and kind_name:
                     types[text(name)] = kind_name
             elif kind == "assignment_expression":
-                kind_name = _new_type(node.child_by_field_name("right"))
+                right = node.child_by_field_name("right")
+                kind_name = _new_type(right)
+                if kind_name is None and right is not None and node.parent is not None:  # `this.a = a`, `@type {T}`
+                    kind_name = types.get(text(_bare(right))) or _doc_kind(_doc(node.parent), "type")
                 left = node.child_by_field_name("left")
                 chain = _chain(left) if left is not None else None
                 if kind_name and chain and (chain[0] == "this") == (len(chain) == 2):
@@ -676,17 +779,20 @@ def _decorator_entry(decorator: Node, base: str, qual: str) -> Entry | None:
 
 
 def _parents(node: Node) -> list[str]:
-    """The classes after `extends`: `class A extends B<T>` has the parent `B`."""
+    """The classes after `extends` and the interfaces after `implements`: `class A extends B<T>` has the parent `B`."""
     found = []
     for heritage in (c for c in node.children if c.type == "class_heritage"):
         for clause in heritage.named_children:
-            values = clause.children_by_field_name("value") if clause.type == "extends_clause" else [clause]
-            for value in values:
-                if clause.type != "implements_clause":
-                    ref = _reference(_bare(value), 0)
-                    if ref:
-                        found.append(ref.name)
-    return found
+            for value in clause.children_by_field_name("value") if clause.type == "extends_clause" else [clause]:
+                ref = _reference(_bare(value), 0) if clause.type == "extends_clause" else None
+                found.append(ref.name if ref else _named_type(value) or "")
+    return [name for name in found if name]
+
+
+def _interface_parents(node: Node) -> list[str]:
+    """The interfaces after `extends` in `interface A extends B, C`."""
+    clause = next((c for c in node.named_children if c.type == "extends_type_clause"), None)
+    return [name for c in clause.named_children if (name := _named_type(c))] if clause else []
 
 
 def parse_source(source: bytes) -> Record | None:
