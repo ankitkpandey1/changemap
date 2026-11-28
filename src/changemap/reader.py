@@ -61,6 +61,8 @@ class Index:
         self.tally: dict[str, Tally] = {}  # per function: how its calls were linked
         self._imports: dict[str, dict[str, str]] = {}
         self._lang: dict[str, str] = {}  # module -> language
+        self._home_of: dict[tuple[str, str], list[tuple[str, str]] | None] = {}
+        self._method_of: dict[tuple[str, str, str], str | None] = {}
         self._exact: dict[str, bool] = {}  # module -> are the types its language writes exact
         self._builtins: dict[str, frozenset[str]] = {}  # module -> the method names its language's objects all have
         self._emits: list[tuple[str, str, int]] = []
@@ -224,6 +226,12 @@ class Index:
         """(module, class there) for each place the class `cls` is meant in `mod`; None for a library class.
 
         A class is also in the modules that give it methods and import it (Rust's `impl Type` in another file)."""
+        key = (mod, cls)
+        if key not in self._home_of:
+            self._home_of[key] = self._find_homes(mod, cls)
+        return self._home_of[key]
+
+    def _find_homes(self, mod: str, cls: str) -> list[tuple[str, str]] | None:
         found: list[tuple[str, str]] = []
         if mod in self._classes.get(cls, ()):  # and the files it is declared or defined in beside this one
             found = [(mod, cls), *((m, cls) for m in self._classes[cls] if m != mod and m in self._sight(mod))]
@@ -255,6 +263,15 @@ class Index:
 
     def _method(self, mod: str, cls: str, name: str, depth: int = 0) -> str | None:
         """The method `cls.name` as `mod` sees the class: where the class is, then its parents."""
+        key = (mod, cls, name)
+        if depth == 0 and key in self._method_of:
+            return self._method_of[key]
+        found = self._find_method(mod, cls, name, depth)
+        if depth == 0:
+            self._method_of[key] = found
+        return found
+
+    def _find_method(self, mod: str, cls: str, name: str, depth: int) -> str | None:
         homes = self._homes(mod, cls) or []
         found = {q for m, c in homes if (q := self._named.get(f"{m}:{c}.{name}")) is not None}
         if len(found) == 1:
