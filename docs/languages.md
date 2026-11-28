@@ -27,15 +27,35 @@ Files: `.py`.
 Files: `.ts .tsx .mts .cts .js .jsx .mjs .cjs`.
 
 - Reads functions, arrow functions and function expressions, classes and constructors, React
-  components (also inside `memo`, `forwardRef`, `observer`), ES and CommonJS imports (relative
-  and bare), `this` calls through fields.
+  components (also inside `memo`, `forwardRef`, `observer`), ES and CommonJS imports (relative,
+  bare, and `@scope/pkg` or `#alias` ones, found by the folder they end in), `this` calls
+  through fields, and `export *` barrels.
+- Types it uses: annotations, `new X()`, `typeof X`, `A | null`, generics, `implements`
+  and interfaces, and in JavaScript the JSDoc ones: `@param {T} x`, `@type {T}`, `@typedef`
+  and `@import`. A call on a value of a class declared in the project is followed to the
+  method, to the one subclass or implementation that has it, or not counted when the class
+  may inherit it from a library.
+- Library and language objects (`Object`, `Math`, `JSON`, `Promise`, `console`, `process`,
+  string, array and stream methods) are not counted as calls.
 - Entry points: `app.get("/x", handler)` style routes on `app`, `router`, `server`, `fastify`,
-  `hono`, `koa`; NestJS `@Get`, `@Post` and friends with the controller prefix, `@OnEvent`,
-  `@Cron`, `@Interval`, `@Timeout`, `@Process`; Next.js `app/**/route.ts`; `emitter.on("name")`
-  handlers; queue workers.
-- Left out: test and spec files and folders, `.d.ts`, `.min.` files, generated folders.
-  Files over 2 MB, or with a line over 2,000 characters, are skipped.
-- Misses: dynamic `require`, calls through values whose type is not written.
+  `hono`, `koa`, with middleware before the handler as its first calls; `router.route("/x")
+  .get(a).post(b)`; a router mounted with `app.use("/api", router)` in the same file takes the
+  prefix; NestJS `@Get`, `@Post` and friends with the controller prefix, `@SubscribeMessage`,
+  `@MessagePattern`, `@EventPattern`, GraphQL `@Query`, `@Mutation`, `@ResolveField`,
+  `@OnEvent`, `@Cron`, `@Interval`, `@Timeout`, `@Process`; Next.js `app/**/route.ts`,
+  `pages/api/**` and `"use server"` actions; React Router `<Route path element>` and TanStack
+  `createFileRoute("/x")`; `emitter.on("name")` handlers; queue workers; a file with a `#!`
+  line under `bin/` is a command; a script with a `require.main === module` guard, and files
+  named `main` or `server`, are "Program start".
+- Requests: `fetch("/x")`, `axios.post("/x")`, and generated clients such as
+  `client.post({ url: "/api/v1/items" })` link to the handler that carries that route, in any
+  language. `${...}` in a template path is read as a path parameter.
+- Left out: test, spec, story and fixture files and folders, `.d.ts`, `.min.` files, generated
+  folders. Files over 2 MB, or with a line over 2,000 characters, are skipped.
+- Misses: dynamic `require` and `import()`, routers mounted from another file (the prefix is
+  not added), `tsconfig` `paths` and `package.json` `imports` (a `@scope/pkg` is matched by
+  folder name only), values typed only by inference (`const x = a.b`, return types), objects
+  built by mixins (`Object.assign(app, proto)`), and functions passed by name to another call.
 
 ## Java
 
@@ -86,6 +106,8 @@ HTML has no functions, so the map shows what a reviewer of a pull request needs:
 - links between them: `{% extends %}`, `{% include %}`, `{% import %}`, `<script src>`;
 - links that leave to a route: `<form action>`, `hx-get`/`hx-post` and the like, `<a href="/x">`,
   `fetch("/x")`. They link to the handler that carries that route label, in any language.
+- `<script src="/src/main.tsx">` links to the top level of that script, whatever its extension
+  (`.js .mjs .cjs .jsx .ts .mts .cts .tsx`).
 - Left out: `test`, `fixtures`, `snapshots`, `node_modules`, `vendor`, `build`, `dist` folders,
   `.min.` files, `test_*` files.
 - Misses: template tags that build a URL (`url_for`, `{% url %}`), `.hbs`, `.vue` and `.j2`
