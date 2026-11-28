@@ -464,3 +464,19 @@ def test_a_head_ref_the_server_does_not_keep_is_asked_for_by_its_id(
     target = remote.Target(url=server.url, kind="gitlab", number=3, host="h", path="g/p", site="gitlab")
     got = remote.fetch(remote.bare_repo(target), target, Cache(enabled=False))
     assert got[:3] == (server.base, server.head, "T")
+
+
+def test_a_branch_that_left_its_base_long_ago_gets_the_whole_history_as_a_last_resort(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = server.project
+    project.git("checkout", "-q", "topic")
+    for number in range(4):
+        project.commit({f"extra{number}.py": f"x = {number}\n"})
+    project.git("push", "-q", str(server.bare), "topic:refs/heads/long")
+    project.git("checkout", "-q", "main")
+    monkeypatch.setattr(remote, "DEEPEN", (1,))
+    monkeypatch.setattr(remote, "_api_fork_point", lambda target, base, head: "")
+    target = remote.Target(url=server.url, kind="range", base="main", head="long", since_fork=True)
+    got = remote.fetch(remote.bare_repo(target), target, Cache(enabled=False))
+    assert got[0] == server.base

@@ -486,9 +486,12 @@ def _fork_point(repo: Repo, target: Target, base: str, head: str, wants: Sequenc
     """The commit where HEAD left BASE: asked of the web API, else found by deepening both a little at a time."""
     found = _api_fork_point(target, base, head) or _local_fork_point(repo, base, head)
     if not found and _is_shallow(repo):
-        for depth in DEEPEN:
+        for depth in (*DEEPEN, 0):  # then, as a last resort, the whole history (still without file contents)
+            if depth == 0:
+                _say("The branch left its base long ago. Fetching the whole history; this can take a while.")
+            more = [f"--deepen={depth}"] if depth else ["--unshallow"]
             try:
-                _get(repo, target, wants, steps=[["--filter=blob:none", f"--deepen={depth}"]])
+                _get(repo, target, wants, steps=[["--filter=blob:none", *more]])
             except ChangemapError:
                 break  # a server that cannot deepen: say so below
             found = _local_fork_point(repo, base, head)
