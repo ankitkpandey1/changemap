@@ -12,3 +12,9 @@ Made with:
 Open the file in a browser. No server and no network are needed.
 
 When the real tool exists, regenerate this file with it. It is the acceptance example in SPEC.md.
+
+## `litestar-fullstack-react.html`
+
+The same change and the same data, drawn by the React page in `web/`. This is the direction for
+the real tool. To make it again: `npm run build` in `web/`, then put `web/sample/data.json` in
+place of `__CHANGEMAP_DATA__` in `web/dist/index.html`.

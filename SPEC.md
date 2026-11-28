@@ -162,12 +162,14 @@ Words on the page follow CLAUDE.md rule 4. Test the wording on someone new to th
 Use a front-end framework; the prototype's hand-written script strings will not stay
 maintainable.
 
-- TypeScript + Preact, built with Vite into a single HTML file (`vite-plugin-singlefile`).
-- Layout by ELK (`elkjs`, layered algorithm with nested groups), computed in the browser, drawn
-  as plain SVG by the page's own components. This removes the Graphviz dependency.
-- Lay out the union of before and after once, so boxes never move between views.
-- Layout must be deterministic for a given delta.
-- Budget: the built template under 600 KB; a 10,000-line pull request opens in under 2 seconds.
+- TypeScript + React, built with Vite into a single HTML file (`vite-plugin-singlefile`).
+- The map is drawn with React Flow (`@xyflow/react`): zoom, drag, minimap and click handling
+  come from the library, not from our own code.
+- Layout by ELK (`elkjs`, layered, left to right, nested groups), computed in the browser.
+  Parts with no call between them are laid out one by one and packed into rows; otherwise the
+  layered layout stacks them into one tall column.
+- `web/` holds a first working version of this page. It reads the prototype's data shape, not
+  yet the delta file of section 4. Build with `npm run build` in `web/`.
 
 If ELK cannot keep nested groups readable on the acceptance examples, say so with screenshots
 before choosing something else.
