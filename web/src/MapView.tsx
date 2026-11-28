@@ -209,7 +209,7 @@ export function MapView({ data, layout, open, mode, focus, picked, badges, seen,
   useEffect(() => {
     const ids = focus ? [...focus].filter((id) => layout[id]) : [];
     const t = setTimeout(() => {
-      flow.fitView({ nodes: ids.length ? ids.map((id) => ({ id })) : undefined, duration: 350, padding: ids.length ? 0.3 : 0.12, maxZoom: 1.15 });
+      flow.fitView({ nodes: ids.length ? ids.map((id) => ({ id })) : undefined, duration: 350, padding: ids.length ? 0.3 : 0.12, maxZoom: 1.15, minZoom: ids.length ? 0.6 : 0.1 });
     }, 60);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -457,6 +457,7 @@ function FlowView({ data, view, go }: Props & { view: { kind: "flow"; index: num
         {f.kind === "route" ? "API route" : f.kind === "event" ? "Event listener" : "Background task"}: {flowWord(f)}. {n(f.before.length, "step")} before, {f.now.length} now.
       </p>
       <p className="mut small">Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see its code.</p>
+      <p className="note small">Only calls the script could follow are listed. A call through an object whose type it cannot see, such as <code>mailer.send(…)</code>, is left out.</p>
       <div className="flow">
         {col("before")}
         {col("now")}

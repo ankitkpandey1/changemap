@@ -1,5 +1,5 @@
 import ELK from "elkjs/lib/elk.bundled.js";
-import { arrows, tree, type VNode } from "./model";
+import { arrows, packages, pkgLine, tree, type VNode } from "./model";
 import type { Data } from "./types";
 
 export interface Box {
@@ -15,15 +15,15 @@ export type Layout = Record<string, Box>;
 /** Height of the title row of an open box. */
 export const HEAD = 38;
 
-function size(n: VNode): { width: number; height: number } {
-  if (n.kind === "pkg") return { width: Math.max(210, n.label.length * 9.5 + 110), height: 84 };
+function size(n: VNode, line = ""): { width: number; height: number } {
+  if (n.kind === "pkg") return { width: Math.max(210, n.label.length * 9.5 + 110, line.length * 6.9 + 30), height: 84 };
   if (n.kind === "mod") return { width: Math.max(120, n.label.length * 8.6 + 64), height: 54 };
   return { width: Math.max(120, n.label.length * 7.6 + 46), height: 34 };
 }
 
-function elkNode(n: VNode): any {
-  if (!n.open) return { id: n.id, ...size(n) };
-  const kids = n.children.map(elkNode);
+function elkNode(n: VNode, data: Data): any {
+  if (!n.open) return { id: n.id, ...size(n, n.kind === "pkg" ? pkgLine(data, packages(data).get(n.label) ?? []) : "") };
+  const kids = n.children.map((c) => elkNode(c, data));
   // functions of one module get one width, so they read as a list
   const widest = Math.max(...n.children.filter((c) => c.kind === "fn").map((c) => size(c).width), 0);
   for (const k of kids) if (k.id.startsWith("f:")) k.width = widest;
@@ -75,7 +75,7 @@ export async function layout(data: Data, open: Set<string>): Promise<Layout> {
           "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
           "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
         },
-        children: top.filter((n) => find(n.id) === r).map(elkNode),
+        children: top.filter((n) => find(n.id) === r).map((n) => elkNode(n, data)),
         edges: links.filter((l) => find(home.get(l.s)!) === r).map((l) => ({ id: l.id, sources: [l.s], targets: [l.t] })),
       }) as Promise<any>,
     ),

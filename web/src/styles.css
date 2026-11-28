@@ -144,6 +144,8 @@ aside { width: 420px; max-width: 45vw; overflow: auto; background: var(--card); 
 .legend i.ln { height: 0; border: 0; border-top: 2.5px solid; border-radius: 0; }
 .legend i.l-before { border-top-style: dashed; }
 .l-now { border-color: var(--green) !important; }
+.l-mixed { border-color: var(--amber-line) !important; }
+.note { padding: 8px 10px; border-radius: 8px; background: var(--amber-bg); }
 .l-before { border-color: var(--red) !important; }
 .d-new { background: var(--green-bg) !important; border-color: var(--green) !important; }
 .d-gone { background: var(--red-bg) !important; border-color: var(--red) !important; }

@@ -75,6 +75,9 @@ function needs(data: Data, view: View): string[] {
     }
     case "part":
       return parts(data)[view.index].mods.flatMap((id) => reveal(data, id, false));
+    case "link":
+      // keep both ends of the arrow on the map
+      return view.id.split(">").flatMap((id) => (isPkg(id) ? [] : isFn(id) ? reveal(data, parseFn(id).mod, true) : data.mods[id] ? reveal(data, id, false) : []));
     default:
       return [];
   }
@@ -165,7 +168,11 @@ function useSeen(key: string) {
 
 export function App({ data }: { data: Data }) {
   const [loc, setLoc] = useState<Loc>(() => fromHash(location.hash, data));
-  const [open, setOpen] = useState<Set<string>>(() => new Set(needs(data, loc.view)));
+  // Boxes the reader opened by hand stay open. Boxes a view needs close again when the view is left,
+  // so the map does not fill up while moving between flows and functions.
+  const [pinned, setPinned] = useState<Set<string>>(() => new Set());
+  const openKey = [...new Set([...pinned, ...needs(data, loc.view)])].sort().join(" ");
+  const open = useMemo(() => new Set(openKey ? openKey.split(" ") : []), [openKey]);
   const [lay, setLay] = useState<Layout | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [seen, markSeen] = useSeen(`changemap:${data.bsha}:${data.hsha}`);
@@ -182,11 +189,9 @@ export function App({ data }: { data: Data }) {
   const show = useCallback(
     (next: Loc) => {
       setLoc(next);
-      const add = needs(data, next.view);
-      setOpen((old) => (add.every((id) => old.has(id)) ? old : new Set([...old, ...add])));
       setFitKey((k) => k + 1);
     },
-    [data],
+    [],
   );
 
   useEffect(() => {
@@ -216,7 +221,7 @@ export function App({ data }: { data: Data }) {
   }, [loc, data, markSeen]);
 
   const whole = useCallback(() => {
-    setOpen(new Set());
+    setPinned(new Set());
     go({ mode: loc.mode, view: { kind: "overview" } });
   }, [go, loc.mode]);
 
@@ -236,13 +241,17 @@ export function App({ data }: { data: Data }) {
   }, [go, loc.mode]);
 
   const onBox = (id: string) => {
-    const close = (drop: (x: string) => boolean) => setOpen((old) => new Set([...old].filter((x) => !drop(x))));
+    const close = (drop: (x: string) => boolean) => setPinned((old) => new Set([...old].filter((x) => !drop(x))));
+    const pin = (...ids: string[]) => setPinned((old) => new Set([...old, ...ids]));
     if (isPkg(id)) {
       const group = id.slice(2);
       if (open.has(id)) {
         close((x) => x === id || data.mods[x]?.group === group);
         go({ mode: loc.mode, view: { kind: "overview" } });
-      } else go({ mode: loc.mode, view: { kind: "pkg", group } });
+      } else {
+        pin(id);
+        go({ mode: loc.mode, view: { kind: "pkg", group } });
+      }
     } else if (isFn(id)) {
       const { mod, fn } = parseFn(id);
       const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
@@ -251,7 +260,10 @@ export function App({ data }: { data: Data }) {
       close((x) => x === id);
       const g = data.mods[id].group;
       go({ mode: loc.mode, view: g ? { kind: "pkg", group: g } : { kind: "overview" } });
-    } else go({ mode: loc.mode, view: { kind: "mod", id } });
+    } else {
+      pin(...reveal(data, id, false), id);
+      go({ mode: loc.mode, view: { kind: "mod", id } });
+    }
   };
 
   const focus = useMemo(() => focusOf(data, open, loc), [data, open, loc]);
@@ -334,7 +346,7 @@ export function App({ data }: { data: Data }) {
             <p className="mut wait">Drawing the map…</p>
           )}
           <div className="map-top">
-            {(open.size > 0 || v.kind !== "overview") && (
+            {(pinned.size > 0 || v.kind !== "overview") && (
               <button className="pill" onClick={whole}>
                 <Maximize2 size={14} aria-hidden="true" /> Whole picture
               </button>
@@ -347,6 +359,7 @@ export function App({ data }: { data: Data }) {
             <span><i className="d-other" />not edited</span>
             <span><i className="ln l-now" />new call</span>
             <span><i className="ln l-before" />call removed</span>
+            <span><i className="ln l-mixed" />calls added and removed</span>
             <span className="mut">+3 −1 ~2 = functions added, removed, changed</span>
             <span className="mut">Click a box to open it, its title to close it. An arrow means “calls”.</span>
           </div>

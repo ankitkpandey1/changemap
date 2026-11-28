@@ -16,5 +16,7 @@ When the real tool exists, regenerate this file with it. It is the acceptance ex
 ## `litestar-fullstack-react.html`
 
 The same change and the same data, drawn by the React page in `web/`. This is the direction for
-the real tool. To make it again: `npm run build` in `web/`, then put `web/sample/data.json` in
+the real tool. The map starts at packages; click one to open it into modules, a module into
+functions, a function to see its diff. "How it runs" lists routes and event listeners with their
+steps before and now. To make it again: `npm run build` in `web/`, then put `web/sample/data.json` in
 place of `__CHANGEMAP_DATA__` in `web/dist/index.html`.
