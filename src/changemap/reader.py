@@ -6,11 +6,25 @@ project code that could not be linked. Calls into libraries are not counted at a
 
 The rules know no language. What a language does is said by its reader, in the record: a constructor
 is a flagged function; a class has members, parents and a module; an import is a module and a name,
-or a star (`"module:*"`) that makes every name of the module visible. Names are looked up in this
-order: the module itself; what it imports; what its star imports make visible, followed from module
-to module and including the modules that include or implement them (a header's source). A name that
-more than one module offers is never followed. Calls are linked within one language, except where a
-reader names another on purpose: a star import, a `route` call, a `module` call.
+or a star (`"module:*"`) that makes every name of the module visible. A reader also says whether the
+types its language writes are exact (`exact_types`) and which method names every object has (`builtins`).
+
+`_target` links one call. A plain call `f()` is looked up in this order: the module itself; what it
+imports (through the modules that re-export it); what its star imports make visible, from module to
+module and including the modules that include or implement them (a header's source). A name that
+more than one module offers is never followed. A method call `x.f()` goes:
+
+1. a route request, a module call and a function named but not called (`ref`) have their own ways;
+2. `x` is an import: a function of that module, or a method of the class imported;
+3. what `x` is, from the caller's own class, its typed names and fields (also those of its parents), or
+   from a chain (`a.b.c`, `make().f()`): a class of the project, or an object of a library class, whose
+   methods are not the project's;
+4. the method of that class, or of its parents; where the language is exact and the class has none: the one
+   subclass or implementation that has it, nothing when the class extends a library class;
+5. when nothing is known of `x`: a guess by method name, if one class that the caller could hold has it.
+
+Calls are linked within one language, except where a reader names another on purpose: a star import,
+a `route` call, a `module` call.
 """
 
 from __future__ import annotations
