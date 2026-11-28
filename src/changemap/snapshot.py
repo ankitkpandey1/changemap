@@ -30,6 +30,8 @@ class Snapshot:
         wanted = [p for p in paths if p in self.files and p not in self._text]
         by_blob = dict(self.repo.blobs(sorted({self.files[p] for p in wanted})))
         for path in paths:
+            if path in self._text:
+                continue
             data = by_blob.get(self.files.get(path, ""))
             self._text[path] = None if data is None else _decode(data)
 

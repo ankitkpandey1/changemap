@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from changemap import readers
-from changemap.reader import Index
+from changemap.reader import Index, Tally
 from changemap.readers.base import Call, Func, Record
 from conftest import Project, compare
 
@@ -17,8 +17,9 @@ def func(
     entry: tuple[str, str] | None = None,
     types: dict[str, str] | None = None,
     ctor: bool = False,
+    returns: str = "",
 ) -> Func:
-    return Func(qual, cls, 1, qual, "", 1, 2, entry, list(calls), types or {}, ctor=ctor)
+    return Func(qual, cls, 1, qual, "", 1, 2, entry, list(calls), types or {}, ctor=ctor, returns=returns)
 
 
 def record(
@@ -185,3 +186,33 @@ def test_generated_files_are_not_read(project: Project) -> None:
 def test_the_display_is_the_declaration_as_the_language_writes_it() -> None:
     f = func("A.f")._replace(sig="a", shown="f(a: A): R")
     assert f.display() == "f(a: A): R" and func("A.f")._replace(sig="a").display() == "A.f(a)"
+
+
+def test_what_a_call_gives_back_is_the_class_it_declares() -> None:
+    """`make().run()` and `y = make(); y.run()` reach Thing.run; a library's result is never guessed."""
+    index = Index(
+        {
+            "thing.java": record(
+                func("Thing.run", cls="Thing"), func("Other.run", cls="Other"), members={"Thing": {}, "Other": {}}
+            ),
+            "use.java": record(
+                func("make", returns="Thing"),
+                func("Use.go", (attr("run", "=make"), attr("run", "x"), attr("run", "=lib.open")), cls="Use"),
+                func("Use.keep", (attr("run", "y"),), types={"y": "=make"}, cls="Use"),
+                imports={"Thing": "thing:Thing"},
+            ),
+        }
+    )
+    assert index.calls["use:Use.go"] == {"thing:Thing.run"}  # only the call on what make() gives back
+    assert index.tally["use:Use.go"] == Tally(followed=1, guessed=0, missed=1)  # `x` has no class: two candidates
+    assert index.calls["use:Use.keep"] == {"thing:Thing.run"} and not index.guessed
+
+
+def test_a_capitalised_receiver_that_no_file_declares_is_a_library() -> None:
+    index = Index(
+        {
+            "a.java": record(func("A.max", cls="A"), members={"A": {}}),
+            "b.java": record(func("B.go", (attr("max", "Math"),), cls="B")),
+        }
+    )
+    assert index.tally["b:B.go"] == Tally()  # not guessed to be A.max

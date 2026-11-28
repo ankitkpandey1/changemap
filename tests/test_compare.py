@@ -6,6 +6,12 @@ from typing import Any
 
 from conftest import Project, compare, function, links, module
 
+
+def reader(data: dict[str, Any]) -> dict[str, Any]:
+    """The reader totals without the sentence that says what they count."""
+    return {k: v for k, v in data["reader"].items() if k != "scope"}
+
+
 A = "pkg/a.py"
 B = "pkg/b.py"
 
@@ -97,7 +103,7 @@ def test_call_guessed_by_a_unique_method_name(project: Project) -> None:
     fn = function(data, A, "run")
     assert fn["ch"] == ["pkg.b · Svc.unique_name"]
     assert fn["guessed"] == ["pkg.b · Svc.unique_name"]
-    assert data["reader"] == {"followed": 0, "guessed": 1, "missed": 0, "languages": ["Python"]}
+    assert reader(data) == {"followed": 0, "guessed": 1, "missed": 0, "languages": ["Python"]}
     assert next(iter(data["edges"].values()))["guessed"] == [["run", "Svc.unique_name"]]
 
 
@@ -109,13 +115,13 @@ def test_call_that_cannot_be_followed_is_counted_as_missed(project: Project) -> 
     fn = function(data, A, "run")
     assert fn["missed"] == ["s.work()"]
     assert fn["ch"] == []
-    assert data["reader"] == {"followed": 0, "guessed": 0, "missed": 1, "languages": ["Python"]}
+    assert reader(data) == {"followed": 0, "guessed": 0, "missed": 1, "languages": ["Python"]}
 
 
 def test_calls_into_libraries_and_builtins_are_not_counted(project: Project) -> None:
     base = project.commit({A: "def run():\n    pass\n"})
     head = project.commit({A: "import os\n\ndef run(x):\n    os.getcwd()\n    len(x)\n    x.get('k')\n"})
-    assert compare(project, base, head)["reader"] == {"followed": 0, "guessed": 0, "missed": 0, "languages": ["Python"]}
+    assert reader(compare(project, base, head)) == {"followed": 0, "guessed": 0, "missed": 0, "languages": ["Python"]}
 
 
 def test_emitting_an_event_runs_its_listener(project: Project) -> None:
@@ -175,7 +181,14 @@ def test_reader_totals_count_only_drawn_functions(project: Project) -> None:
     head = project.commit({A: "from pkg.quiet import one\n\ndef run():\n    one()\n    one()\n    one()\n"})
     data = compare(project, base, head)
     # The 20 calls inside the untouched module are not drawn, so they are not counted.
-    assert data["reader"] == {"followed": 3, "guessed": 0, "missed": 0, "languages": ["Python"]}
+    assert reader(data) == {"followed": 3, "guessed": 0, "missed": 0, "languages": ["Python"]}
+
+
+def test_reader_totals_say_what_they_count(project: Project) -> None:
+    base = project.commit({A: "def f():\n    pass\n"})
+    head = project.commit({A: "def f():\n    g()\n\ndef g():\n    pass\n"})
+    scope = compare(project, base, head)["reader"]["scope"]
+    assert "functions this map draws" in scope
 
 
 def test_reader_totals_add_up_and_use_before_side_for_deleted_functions(project: Project) -> None:
@@ -187,7 +200,7 @@ def test_reader_totals_add_up_and_use_before_side_for_deleted_functions(project:
     )
     head = project.commit({}, remove=(A,))
     data = compare(project, base, head)
-    assert data["reader"] == {"followed": 2, "guessed": 0, "missed": 0, "languages": ["Python"]}
+    assert reader(data) == {"followed": 2, "guessed": 0, "missed": 0, "languages": ["Python"]}
 
 
 def test_flow_steps_count_towards_the_totals(project: Project) -> None:
@@ -199,7 +212,7 @@ def test_flow_steps_count_towards_the_totals(project: Project) -> None:
     )
     data = compare(project, base, head)
     assert [s["fn"] for s in data["flows"][0]["now"]] == ["x", "mid", "leaf"]
-    assert data["reader"] == {"followed": 3, "guessed": 0, "missed": 0, "languages": ["Python"]}
+    assert reader(data) == {"followed": 3, "guessed": 0, "missed": 0, "languages": ["Python"]}
 
 
 def test_test_files_are_left_out(project: Project) -> None:

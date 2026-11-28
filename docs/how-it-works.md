@@ -35,8 +35,12 @@ Every call ends in one of three groups, and the page shows the totals:
 | Matched by name | Only the method name pointed to one class. | A dotted arrow, marked "matched by name". |
 | Not followed | It may be project code, and it could not be linked. | Counted, and listed under the function. |
 
-Calls into libraries are not counted at all. The same three numbers are in the data file as
-`reader: {followed, guessed, missed}`.
+Calls into libraries are not counted at all. The three numbers count the calls made inside the
+functions the map draws: the functions it lists (new, changed or deleted) and the steps of its
+flows, each function as it is now, or as it was before if it is deleted. Unchanged functions in a
+changed file that no flow reaches are not counted, so followed + guessed + missed is exactly the
+number of counted calls in the drawn functions. The data file has them as `reader: {scope, followed, guessed, missed}`; `scope` is
+that sentence in plain words, for the page.
 
 ## What "how it runs" means
 

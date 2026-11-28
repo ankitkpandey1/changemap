@@ -20,6 +20,8 @@ class Call(NamedTuple):
 
     kind "name" is `f()` and `new F()`. kind "attr" is `x.f()`, `X::f()` and `X.f()`; the base is the
     receiver when it is one plain name: a variable, a class, "self" for `this`, or "self.field".
+    A receiver that starts with "=" is the result of a call: "=f" is `f()`, "=a.f" is `a.f()`, and "==a.f.g" is
+    `a.f().g()`, so `a.f().g().h()` has the receiver "==a.f.g". The linker gives it the class that call returns.
     kind "route" is a request to another program: name "POST /x", run by whatever has that route.
     kind "module" is a file loaded as a whole (`<script src>`): the name is the module's dotted name.
     """
@@ -43,6 +45,7 @@ class Func(NamedTuple):
     types: dict[str, str]  # local name -> class name, where the code says so
     shown: str = ""  # the declaration as its language writes it, "f(a: A): R"; "" means "qual(sig)"
     ctor: bool = False  # the constructor of `cls`, whatever its language calls it
+    returns: str = ""  # the class a call of it gives back, as the code says or plainly shows; "" when it does not
 
     def display(self) -> str:
         return self.shown or f"{self.qual}({self.sig})"
@@ -139,4 +142,5 @@ def _func(row: list[Any]) -> Func:
         row[9],
         row[10],
         row[11],
+        row[12],
     )
