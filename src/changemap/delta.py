@@ -1,0 +1,383 @@
+"""Compare two indexed commits and produce the data the page draws.
+
+The shape of the result is the page's own data shape; see web/src/types.ts.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any
+
+from changemap import naming, readers
+from changemap.reader import Index, Tally
+from changemap.readers import module_name
+from changemap.readers.base import Func
+from changemap.snapshot import Snapshot
+
+MAX_STEPS = 16  # a flow lists at most this many steps ...
+MAX_DEPTH = 4  # ... and goes at most this deep into the calls
+FLOW_ORDER = ["moved", "added", "removed", "touched"]
+
+Data = dict[str, Any]
+
+
+def module_of(qual: str) -> str:
+    return qual.split(":")[0]
+
+
+def func_of(qual: str) -> str:
+    return qual.split(":")[1]
+
+
+def changed_modules(base: Snapshot, head: Snapshot) -> dict[str, str]:
+    """Modules whose file differs between the commits, as {module: new | gone | changed}."""
+    paths = set(base.source_paths()) | set(head.source_paths())
+    status = {}
+    for path in sorted(paths):
+        if base.files.get(path) == head.files.get(path):
+            continue
+        mod = module_name(path)
+        before, now = mod in base.index.paths, mod in head.index.paths
+        if before or now:
+            status[mod] = "changed" if before and now else "new" if now else "gone"
+    return status
+
+
+class Delta:
+    """What changed between two commits, drawn as boxes (modules) and arrows (calls)."""
+
+    def __init__(self, base: Snapshot, head: Snapshot):
+        self.base, self.head = base, head
+        self.b, self.h = base.index, head.index
+        self.status = changed_modules(base, head)
+        self.labels = naming.group_labels(self._display(m) for m in self.status)
+        files = [p for m in self.status for p in self._paths(m)]
+        for snap in (base, head):
+            snap.load_text(files)
+        (self.edges_before, self.guessed_before) = self._function_edges(self.b)
+        (self.edges_now, self.guessed_now) = self._function_edges(self.h)
+        every = set(self.edges_before) | set(self.edges_now)
+        self.keys = sorted(
+            (
+                k
+                for k in every
+                if (k in self.edges_before) != (k in self.edges_now) or (k[0] in self.status and k[1] in self.status)
+            ),
+            key=lambda k: (self._order(k[0]), self._order(k[1])),
+        )
+        self.hidden = len(every) - len(self.keys)
+        self.nodes = sorted({n for k in self.keys for n in k} | set(self.status), key=self._order)
+        self.nid = {n: f"n{i}" for i, n in enumerate(self.nodes)}
+        self.edge_id = {k: f"e{i}" for i, k in enumerate(self.keys)}
+        self.flow_functions: set[str] = set()  # functions that appear as steps of a flow
+
+    def _paths(self, mod: str) -> list[str]:
+        return [i.paths[mod] for i in (self.b, self.h) if mod in i.paths]
+
+    def _order(self, node: str) -> str:
+        """Boxes are numbered in the order of the names they show."""
+        return self._display(node) if node in self.status else node
+
+    def _display(self, mod: str) -> str:
+        """The module's name on its box: a package's `__init__.py` shows as `pkg.__init__`."""
+        return mod + ".__init__" if readers.is_package(self._paths(mod)[-1]) else mod
+
+    def _package(self, mod: str) -> str:
+        """The package a module sits in. A package's own `__init__.py` sits in that package."""
+        return self._display(mod).rsplit(".", 1)[0]
+
+    def node(self, mod: str) -> str:
+        """The box a module is drawn in: itself if it changed, else its top-level package."""
+        return mod if mod in self.status else "pkg:" + naming.top(mod)
+
+    def _function_edges(
+        self, index: Index
+    ) -> tuple[dict[tuple[str, str], list[tuple[str, str]]], dict[tuple[str, str], set[tuple[str, str]]]]:
+        """Calls between boxes, with the (caller, callee) function pairs behind each arrow."""
+        edges: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+        by_name: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+        for caller, callees in index.calls.items():
+            ma = module_of(caller)
+            for callee in callees:
+                mb = module_of(callee)
+                if ma == mb or (ma not in self.status and mb not in self.status):
+                    continue
+                na, nb = self.node(ma), self.node(mb)
+                if na != nb:
+                    pair = (func_of(caller), func_of(callee))
+                    edges[(na, nb)].append(pair)
+                    if (caller, callee) in index.guessed:
+                        by_name[(na, nb)].add(pair)
+        return edges, by_name
+
+    def _label(self, qual: str) -> str:
+        return f"{naming.short(self._display(module_of(qual)))} · {func_of(qual)}"
+
+    def _calls_of(self, index: Index, qual: str) -> list[str]:
+        return sorted(self._label(c) for c in index.calls.get(qual, ()))
+
+    def _source(self, snap: Snapshot, func: Func, path: str) -> str | None:
+        text = snap.text(path)
+        if text is None:
+            return None
+        return "\n".join(text.split("\n")[func.start - 1 : func.end])
+
+    def _module(self, mod: str, status: str, called_from_outside: set[str]) -> Data:
+        b_paths, h_paths = self.b.paths.get(mod), self.h.paths.get(mod)
+        before = {func_of(q): q for q in self.b.by_module.get(mod, ())}
+        now = {func_of(q): q for q in self.h.by_module.get(mod, ())}
+        fns = []
+        for name in sorted(set(before) | set(now)):
+            bq, hq = before.get(name), now.get(name)
+            bf, hf = self.b.defs.get(bq or ""), self.h.defs.get(hq or "")
+            if bf and hf and bf.digest == hf.digest:
+                continue
+            kind = "new" if not bf else "gone" if not hf else "sig" if bf.sig != hf.sig else "body"
+            route = (self.h.entries.get(hq or "") or self.b.entries.get(bq or "") or (None, None))[1]
+            side, qual = (self.h, hq) if hq else (self.b, bq or "")
+            src_before = self._source(self.base, bf, b_paths or "") if bf else None
+            src_now = self._source(self.head, hf, h_paths or "") if hf else None
+            fns.append(
+                {
+                    "name": name,
+                    "kind": kind,
+                    "route": route,
+                    "main": bool(route)
+                    or bq in called_from_outside
+                    or hq in called_from_outside
+                    or not name.split(".")[-1].startswith("_"),
+                    "before": f"{name}({bf.sig})" if bf else None,
+                    "now": f"{name}({hf.sig})" if hf else None,
+                    "bline": bf.line if bf else None,
+                    "hline": hf.line if hf else None,
+                    "cb": self._calls_of(self.b, bq) if bq else [],
+                    "ch": self._calls_of(self.h, hq) if hq else [],
+                    "missed": sorted(set(side.missed.get(qual, []))),
+                    "guessed": sorted(self._label(t) for t in side.calls.get(qual, ()) if (qual, t) in side.guessed),
+                    "src_before": src_before,
+                    "src_now": src_now,
+                    "docs_only": readers.same_but_docs(h_paths or b_paths or "", src_before, src_now),
+                }
+            )
+        consts_before, consts_now = self.b.consts.get(mod, {}), self.h.consts.get(mod, {})
+        return {
+            "name": naming.short(self._display(mod)),
+            "leaf": naming.leaf(self._display(mod)),
+            "group": self.labels[self._display(mod)],
+            "file": h_paths or b_paths,
+            "status": status,
+            "fns": fns,
+            "file_before": self.base.text(b_paths) if b_paths else None,
+            "file_now": self.head.text(h_paths) if h_paths else None,
+            "consts": [[k, consts_now[k]] for k in sorted(set(consts_now) - set(consts_before))]
+            if consts_before
+            else [],
+        }
+
+    def modules(self) -> Data:
+        called_from_outside = {
+            callee
+            for index in (self.b, self.h)
+            for caller, callees in index.calls.items()
+            for callee in callees
+            if module_of(caller) != module_of(callee)
+        }
+        mods: Data = {}
+        for node in self.nodes:
+            if node.startswith("pkg:"):
+                name = node[4:]
+                mods[self.nid[node]] = {
+                    "name": name,
+                    "leaf": name,
+                    "group": None,
+                    "file": None,
+                    "status": "other",
+                    "fns": [],
+                    "consts": [],
+                }
+            else:
+                mods[self.nid[node]] = self._module(node, self.status[node], called_from_outside)
+        return mods
+
+    def links(self) -> Data:
+        first = self._first_time_pairs()
+        edges: Data = {}
+        for key in self.keys:
+            before, now = key in self.edges_before, key in self.edges_now
+            edges[self.edge_id[key]] = {
+                "a": self.nid[key[0]],
+                "b": self.nid[key[1]],
+                "when": "both" if before and now else "before" if before else "now",
+                "first": key in first,
+                "before": sorted(set(self.edges_before.get(key, []))),
+                "now": sorted(set(self.edges_now.get(key, []))),
+                "guessed": sorted(self.guessed_before.get(key, set()) | self.guessed_now.get(key, set())),
+            }
+        return edges
+
+    def _first_time_pairs(self) -> set[tuple[str, str]]:
+        """Arrows between packages that had no call between them before the change."""
+
+        before = {
+            (self._package(module_of(a)), self._package(module_of(b))) for a, bs in self.b.calls.items() for b in bs
+        }
+        return {
+            (self.node(module_of(a)), self.node(module_of(b)))
+            for a, bs in self.h.calls.items()
+            for b in bs
+            if module_of(a) in self.status
+            and self._package(module_of(a)) != self._package(module_of(b))
+            and (self._package(module_of(a)), self._package(module_of(b))) not in before
+        }
+
+    def _reach(self, index: Index, start: str) -> Data:
+        """Boxes and arrows on the map that an entry point reaches, through the changed modules."""
+        if start not in index.defs:
+            return {"nodes": [], "edges": []}
+        seen, stack = {start}, [start]
+        nodes: set[str] = set()
+        edges: set[str] = set()
+        while stack:
+            caller = stack.pop()
+            na = self.node(module_of(caller))
+            if na in self.nid:
+                nodes.add(self.nid[na])
+            if module_of(caller) not in self.status and caller != start:
+                continue
+            for callee in index.calls.get(caller, ()):
+                nb = self.node(module_of(callee))
+                if nb in self.nid:
+                    nodes.add(self.nid[nb])
+                    if (na, nb) in self.edge_id:
+                        edges.add(self.edge_id[(na, nb)])
+                if callee not in seen:
+                    seen.add(callee)
+                    stack.append(callee)
+        return {"nodes": sorted(nodes), "edges": sorted(edges)}
+
+    def routes(self) -> tuple[list[Any], list[Any], list[Any]]:
+        """Entry points removed, added, and routes that now reach changed code."""
+
+        def route(index: Index, qual: str) -> list[Any]:
+            return [
+                index.entries[qual][1],
+                func_of(qual),
+                self.nid.get(module_of(qual)),
+                {"before": self._reach(self.b, qual), "now": self._reach(self.h, qual)},
+            ]
+
+        def order(rows: list[list[Any]]) -> list[list[Any]]:
+            return sorted(rows, key=lambda r: r[:2])
+
+        changed = {q for q in self.h.defs if q not in self.b.defs or self.h.defs[q].digest != self.b.defs[q].digest}
+        gone = order([route(self.b, q) for q in self.b.entries if q not in self.h.entries])
+        new = order([route(self.h, q) for q in self.h.entries if q not in self.b.entries])
+        touched = order(
+            [
+                route(self.h, q)
+                for q in self.h.entries
+                if self.h.entries[q][0] == "route"
+                and q in self.b.entries
+                and (q in changed or self.h.calls.get(q, set()) & changed)
+            ]
+        )
+        return gone, new, touched
+
+    def _steps(self, index: Index, other: Index, start: str) -> list[Data]:
+        """What an entry point runs, in the order its calls are written. Depth first, each once."""
+        out: list[Data] = []
+        seen: set[str] = set()
+
+        def walk(qual: str, depth: int, guessed: bool = False) -> None:
+            if qual in seen or len(out) >= MAX_STEPS or depth > MAX_DEPTH:
+                return
+            seen.add(qual)
+            self.flow_functions.add(qual)
+            mod = module_of(qual)
+            box = self.node(mod)
+            if qual not in other.defs:
+                state = "only"
+            else:
+                state = "same" if other.defs[qual].digest == index.defs[qual].digest else "changed"
+            step = {
+                "m": self.nid.get(box),
+                "mod": naming.short(self._display(mod)) if mod in self.status else box[4:],
+                "fn": func_of(qual),
+                "d": depth,
+                "st": state,
+            }
+            if guessed:
+                step["g"] = True
+            out.append(step)
+            for _, callee in sorted(set(index.ordered.get(qual, ()))):
+                walk(callee, depth + 1, (qual, callee) in index.guessed)
+
+        walk(start, 0)
+        return out
+
+    def flows(self) -> list[Data]:
+        """Entry points the change adds, removes, moves or reaches into, with steps before and now."""
+        before = {label: q for q, (_, label) in self.b.entries.items()}
+        now = {label: q for q, (_, label) in self.h.entries.items()}
+        out = []
+        for label in sorted(set(before) | set(now)):
+            b, h = before.get(label), now.get(label)
+            steps_before = self._steps(self.b, self.h, b) if b else []
+            steps_now = self._steps(self.h, self.b, h) if h else []
+            state = "added" if not b else "removed" if not h else "moved" if b != h else "touched"
+            if state == "touched" and all(s["st"] == "same" for s in steps_before + steps_now):
+                continue
+            kind = (self.h.entries.get(h or "") or self.b.entries[b or ""])[0]
+            out.append({"label": label, "kind": kind, "state": state, "before": steps_before, "now": steps_now})
+        return sorted(out, key=lambda f: (FLOW_ORDER.index(f["state"]), -len(f["before"]) - len(f["now"]), f["label"]))
+
+    def reader_totals(self) -> Tally:
+        """How the calls were linked, counting only calls inside functions the page draws.
+
+        A function that exists now is counted as it is now; a deleted one as it was before.
+        """
+        drawn = set(self.flow_functions)
+        for mod in self.status:
+            drawn.update(self.b.by_module.get(mod, ()), self.h.by_module.get(mod, ()))
+        total = Tally()
+        for qual in drawn:
+            index = self.h if qual in self.h.defs else self.b
+            total = total.plus(index.tally.get(qual, Tally()))
+        return total
+
+
+def build(base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: int = 0) -> Data:
+    """The data the page draws for the change from `base` to `head`.
+
+    `skipped` is how many source files could not be read; it is only added when not zero.
+    """
+    delta = Delta(base, head)
+    mods = delta.modules()
+    edges = delta.links()
+    gone, new, touched = delta.routes()
+    flows = delta.flows()
+    totals = delta.reader_totals()
+    data: Data = {
+        "mods": mods,
+        "edges": edges,
+        "gone_routes": gone,
+        "new_routes": new,
+        "touched_routes": touched,
+        "repo": repo_url,
+        "bsha": base.sha,
+        "hsha": head.sha,
+        "hidden": delta.hidden,
+        "flows": flows,
+        "reader": {"followed": totals.followed, "guessed": totals.guessed, "missed": totals.missed},
+        "counts": {k: sum(1 for v in delta.status.values() if v == k) for k in ("new", "gone", "changed")},
+        "title": title,
+    }
+    if skipped:
+        data["skipped"] = skipped
+    if not delta.status:
+        data["notice"] = (
+            "No source files changed between these two commits."
+            if base.source_paths() or head.source_paths()
+            else f"No source files were found. changemap reads {readers.languages()} so far."
+        )
+    return data

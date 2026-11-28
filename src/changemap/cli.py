@@ -1,0 +1,210 @@
+"""The `changemap` command."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import webbrowser
+from collections.abc import Sequence
+from pathlib import Path
+
+from changemap import __version__, doctor, feedback, page, pipeline, plan, snapshot
+from changemap.cache import Cache
+from changemap.errors import ChangemapError
+from changemap.git import Repo, run
+
+EPILOG = """\
+commands:
+  changemap                  this branch against where it left the default branch
+  changemap BASE HEAD        two commits or refs
+  changemap pr NUMBER        a GitHub pull request (needs gh)
+  changemap --plan FILE      a plan file drawn on the code at HEAD
+  changemap doctor           check git, Python and gh
+  changemap feedback         draft an issue about changemap itself
+"""
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="changemap",
+        description="Make one offline HTML page: a clickable map of what a pull request changed.",
+        epilog=EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("refs", nargs="*", metavar="BASE HEAD", help="two commits or refs; or: pr NUMBER")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=Path("changemap.html"),
+        metavar="FILE",
+        help="where to write the page (default changemap.html)",
+    )
+    parser.add_argument("--open", action="store_true", help="open the page in the browser")
+    parser.add_argument("--json", type=Path, metavar="FILE", help="also write the data file agents read")
+    parser.add_argument(
+        "--repo", type=Path, default=Path(), metavar="DIR", help="a repository other than the current folder"
+    )
+    parser.add_argument("--plan", type=Path, metavar="FILE", help="draw a plan file on the code at HEAD")
+    parser.add_argument("--no-cache", action="store_true", help="do not keep or reuse parsed files between runs")
+    parser.add_argument("--version", action="version", version=f"changemap {__version__}")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    try:
+        if args[:1] == ["doctor"]:
+            return _doctor()
+        if args[:1] == ["feedback"]:
+            return _feedback(args[1:])
+        return _compare(_parser().parse_args(args))
+    except ChangemapError as problem:
+        print(f"changemap: {problem}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+def _doctor() -> int:
+    text, ok = doctor.report()
+    print(text)
+    return 0 if ok else 1
+
+
+def _compare(args: argparse.Namespace) -> int:
+    repo = Repo.open(args.repo)
+    cache = Cache(enabled=not args.no_cache)
+    try:
+        if args.plan:
+            if args.refs:
+                raise ChangemapError(
+                    "--plan takes no commits; it draws the plan on HEAD. Remove the commits and try again."
+                )
+            data, said = _plan(repo, cache, args.plan)
+        else:
+            base, head, title, url, said = _commits(repo, args.refs)
+            data = pipeline.build(repo, base, head, cache=cache, title=title, url=url)
+    finally:
+        cache.close()
+    out: Path = args.out
+    try:
+        page.write(data, out)
+        if args.json:
+            page.write_json(data, args.json)
+    except OSError as problem:
+        raise ChangemapError(
+            f"Could not write {problem.filename}. Check that the folder exists and can be written."
+        ) from None
+    print(said, file=sys.stderr)
+    if data.get("skipped"):
+        print(f"Skipped {data['skipped']} source file(s) that could not be read; the page says so.", file=sys.stderr)
+    print(out.resolve())
+    if args.open:
+        webbrowser.open(out.resolve().as_uri())
+    return 0
+
+
+def _plan(repo: Repo, cache: Cache, path: Path) -> tuple[dict[str, object], str]:
+    plan_file = plan.load(path)
+    head = repo.commit("HEAD")
+    snaps, _ = snapshot.load(repo, [head], cache)
+    data = plan.build(plan_file, snaps[0], "", repo.remote_url())
+    return data, f"Drew the plan '{data['title']}' on HEAD ({head[:7]})."
+
+
+def _commits(repo: Repo, refs: list[str]) -> tuple[str, str, str, str, str]:
+    """Work out (base sha, head sha, title, repo url, one line saying what is compared)."""
+    if refs[:1] == ["pr"]:
+        if len(refs) != 2 or not refs[1].isdigit():
+            raise ChangemapError("Give the pull request number: changemap pr 123")
+        return _pull_request(repo, int(refs[1]))
+    if len(refs) == 2:
+        base, head = repo.commit(refs[0]), repo.commit(refs[1])
+        return base, head, repo.subject(head), "", f"Compared {refs[0]} ({base[:7]}) with {refs[1]} ({head[:7]})."
+    if refs:
+        raise ChangemapError("Give two commits (changemap BASE HEAD), a pull request (changemap pr 123), or nothing.")
+    head = repo.commit("HEAD")
+    branch = repo.default_branch()
+    base = repo.merge_base(branch, head)
+    if base == head:
+        raise ChangemapError(
+            f"HEAD is already part of {branch}, so there is nothing to compare. "
+            "Switch to your branch, or give two commits."
+        )
+    return (
+        base,
+        head,
+        repo.subject(head),
+        "",
+        f"Compared where this branch left {branch} ({base[:7]}) with HEAD ({head[:7]}).",
+    )
+
+
+def _pull_request(repo: Repo, number: int) -> tuple[str, str, str, str, str]:
+    done = (
+        run(["gh", "pr", "view", str(number), "--json", "baseRefOid,headRefOid,title,url"], cwd=repo.path)
+        if _has_gh()
+        else None
+    )
+    if done is None:
+        raise ChangemapError(
+            "`changemap pr` needs the GitHub command-line tool, gh. "
+            "Install it from https://cli.github.com, or use changemap BASE HEAD."
+        )
+    if done.returncode != 0:
+        raise ChangemapError(
+            f"gh could not read pull request {number}. Run `gh auth login`, and check the number and the folder."
+        )
+    info = json.loads(done.stdout)
+    base, head = info["baseRefOid"], info["headRefOid"]
+    for sha, ref in ((head, f"refs/pull/{number}/head"), (base, base)):
+        if not repo.has_commit(sha):
+            repo.git("fetch", "--quiet", "origin", ref)
+    if not (repo.has_commit(base) and repo.has_commit(head)):
+        raise ChangemapError(
+            f"Could not fetch the commits of pull request {number}. "
+            f"Run `git fetch origin pull/{number}/head` and try again."
+        )
+    url = info["url"].rsplit("/pull/", 1)[0]
+    return base, head, info["title"], url, f"Compared pull request {number} ({base[:7]} to {head[:7]})."
+
+
+def _has_gh() -> bool:
+    try:
+        return run(["gh", "--version"]).returncode == 0
+    except ChangemapError:
+        return False
+
+
+def _feedback(args: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="changemap feedback", description="Draft an issue about changemap itself.")
+    parser.add_argument(
+        "--kind", choices=sorted(feedback.KINDS), default="other", help="arrow, screen, crash, idea or other"
+    )
+    parser.add_argument("--title", help="the issue title")
+    parser.add_argument("--body-file", type=Path, metavar="F", help="a text file with what you want to say")
+    parser.add_argument("--send", action="store_true", help="file the issue with gh, after you type yes")
+    parser.add_argument("--yes", action="store_true", help="with --send, do not ask")
+    opts = parser.parse_args(args)
+    body = None
+    if opts.body_file:
+        try:
+            body = opts.body_file.read_text(encoding="utf-8")
+        except OSError:
+            raise ChangemapError(f"Could not read {opts.body_file}. Check the path.") from None
+    title = opts.title or f"feedback: {feedback.KINDS[opts.kind].lower()}"
+    text, facts = feedback.draft(opts.kind, body)
+    print(f"{title}\n\n{text}")
+    print(f"To send it yourself: {feedback.link(title, facts)}")
+    print("Check the text above for code, file paths, names and URLs from your own repository, and remove them.")
+    if opts.send and (opts.yes or _agrees("File this issue on GitHub? Type yes to send: ")):
+        print(feedback.send(title, text))
+    return 0
+
+
+def _agrees(question: str) -> bool:
+    try:
+        return input(question).strip().lower() == "yes"
+    except EOFError:
+        return False

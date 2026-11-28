@@ -1,0 +1,58 @@
+"""Short names and package labels for modules, as the map shows them."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterable
+
+
+def parts(module: str) -> list[str]:
+    """The parts of a dotted module name that say something.
+
+    Two things are dropped. In a project folder that sits inside a bigger repository
+    (`providers/x/src/pkg/...`) everything up to the nested `src` is the repository's layout,
+    not the code's. And a package whose name repeats (`app.app.x`) shows the name once.
+    """
+    names = module.split(".")
+    if "src" in names[1:]:
+        cut = len(names) - 1 - names[::-1].index("src")
+        if cut >= 1 and cut + 1 < len(names):
+            names = names[cut + 1 :]
+    if len(names) > 1 and names[0] == names[1]:
+        names = names[2:] or names[:1]
+    return names
+
+
+def short(module: str) -> str:
+    """The last two parts: enough to tell modules apart, short enough to read."""
+    return ".".join(parts(module)[-2:])
+
+
+def leaf(module: str) -> str:
+    return parts(module)[-1]
+
+
+def top(module: str) -> str:
+    """The top-level package, used as the box for modules the change did not touch."""
+    return parts(module)[0]
+
+
+def group_labels(modules: Iterable[str]) -> dict[str, str | None]:
+    """The package label to draw each module under, or None when it stands alone.
+
+    The label is the name of the folder the module is in. A package's `__init__` is named
+    `pkg.__init__`, so it sits under its own package. A box around one module says nothing, so a
+    module alone in its folder joins the folder above when that one already holds a group, and
+    otherwise stays ungrouped.
+    """
+    folders = {m: parts(m)[:-1] for m in modules}
+    own = Counter(f[-1] for f in folders.values() if f)
+    labels: dict[str, str | None] = {}
+    for module, folder in folders.items():
+        if folder and own[folder[-1]] > 1:
+            labels[module] = folder[-1]
+        elif len(folder) > 1 and own[folder[-2]] > 1:
+            labels[module] = folder[-2]
+        else:
+            labels[module] = None
+    return labels

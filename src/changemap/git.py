@@ -1,0 +1,137 @@
+"""Read a git repository without checking anything out.
+
+Everything goes through `git ls-tree` and `git cat-file --batch`, so the working tree is never
+read or changed.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+
+from changemap.errors import ChangemapError
+
+# `git cat-file --batch` is fed this many object names per call. It bounds memory on huge repos.
+BATCH = 400
+
+
+def run(args: Sequence[str], cwd: Path | None = None, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    """Run a command and capture its output. Raises ChangemapError if the program is missing."""
+    try:
+        return subprocess.run(
+            list(args),
+            cwd=cwd,
+            input=data,
+            capture_output=True,
+            check=False,
+            env=_env(),
+        )
+    except FileNotFoundError:
+        raise ChangemapError(f"Could not run `{args[0]}`. Install it and try again.") from None
+
+
+def _env() -> dict[str, str]:
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+
+
+class Repo:
+    """A git repository on disk."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    @classmethod
+    def open(cls, folder: Path) -> Repo:
+        """The repository that holds `folder`, or a plain error when there is none."""
+        if not folder.is_dir():
+            raise ChangemapError(f"The folder {folder} does not exist. Check the --repo path.")
+        done = run(["git", "rev-parse", "--show-toplevel"], cwd=folder)
+        if done.returncode != 0:
+            raise ChangemapError(
+                f"{folder} is not inside a git repository. Run changemap in a repository or pass --repo DIR."
+            )
+        return cls(Path(done.stdout.decode("utf-8", "replace").strip()))
+
+    def git(self, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+        return run(["git", *args], cwd=self.path, data=data)
+
+    def _out(self, *args: str) -> str | None:
+        done = self.git(*args)
+        return done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else None
+
+    def commit(self, ref: str) -> str:
+        """The full commit id a ref names."""
+        sha = self._out("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        if not sha:
+            raise ChangemapError(f"Git does not know the commit '{ref}'. Check the name or fetch it first.")
+        return sha
+
+    def has_commit(self, sha: str) -> bool:
+        return self.git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+
+    def default_branch(self) -> str:
+        """The default branch: where origin/HEAD points, else main, else master."""
+        pointed = self._out("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+        candidates = [pointed] if pointed else []
+        candidates += ["refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"]
+        for ref in candidates:
+            if self._out("rev-parse", "--verify", "--quiet", ref):
+                return re.sub(r"^refs/(heads|remotes)/", "", ref)
+        raise ChangemapError(
+            "Could not find the default branch (origin/HEAD, main or master). Give two commits: changemap BASE HEAD."
+        )
+
+    def merge_base(self, a: str, b: str) -> str:
+        sha = self._out("merge-base", a, b)
+        if not sha:
+            raise ChangemapError(f"'{a}' and HEAD share no history. Give two commits: changemap BASE HEAD.")
+        return sha
+
+    def subject(self, sha: str) -> str:
+        return self._out("log", "-1", "--format=%s", sha) or ""
+
+    def remote_url(self) -> str:
+        """The origin URL as a plain https link, without any user name or token. Empty if unknown."""
+        raw = self._out("remote", "get-url", "origin") or ""
+        ssh = re.match(r"^(?:ssh://)?git@([^:/]+)[:/](.+?)(?:\.git)?/?$", raw)
+        if ssh:
+            return f"https://{ssh.group(1)}/{ssh.group(2)}"
+        web = re.match(r"^https?://(?:[^@/]*@)?([^/]+)/(.+?)(?:\.git)?/?$", raw)
+        return f"https://{web.group(1)}/{web.group(2)}" if web else ""
+
+    def tree(self, sha: str) -> dict[str, str]:
+        """Every file of a commit as {path: blob id}. Submodules and symlinks are left out."""
+        done = self.git("ls-tree", "-r", "-z", "--full-tree", sha)
+        if done.returncode != 0:
+            raise ChangemapError("Git could not list the files of that commit. Is the repository complete?")
+        files: dict[str, str] = {}
+        for entry in done.stdout.split(b"\0"):
+            if not entry:
+                continue
+            meta, _, path = entry.partition(b"\t")
+            mode, kind, blob = meta.decode().split()
+            if kind == "blob" and mode != "120000":
+                files[path.decode("utf-8", "replace")] = blob
+        return files
+
+    def blobs(self, ids: Sequence[str]) -> Iterator[tuple[str, bytes | None]]:
+        """Yield (blob id, content) for each id; content is None if git does not have it."""
+        for start in range(0, len(ids), BATCH):
+            batch = ids[start : start + BATCH]
+            done = self.git("cat-file", "--batch", data=("\n".join(batch) + "\n").encode())
+            if done.returncode != 0:
+                raise ChangemapError("Git could not read the files of that commit. Is the repository complete?")
+            out, pos = done.stdout, 0
+            for blob in batch:
+                eol = out.index(b"\n", pos)
+                header = out[pos:eol].split()
+                if header[-1] == b"missing":
+                    yield blob, None
+                    pos = eol + 1
+                else:
+                    size = int(header[2])
+                    yield blob, out[eol + 1 : eol + 1 + size]
+                    pos = eol + 1 + size + 1
