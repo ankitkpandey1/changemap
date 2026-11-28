@@ -1,36 +1,42 @@
-# changemap
+# changemap: review large AI-generated pull requests as one clickable map
 
-A clickable map of what a pull request changed. One offline HTML file, made by a script.
-Deterministic. No model, no tokens, no network.
+[![CI](https://github.com/ankitkpandey1/changemap/actions/workflows/ci.yml/badge.svg)](https://github.com/ankitkpandey1/changemap/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/changemap)](https://pypi.org/project/changemap/)
+[![Python](https://img.shields.io/pypi/pyversions/changemap)](https://pypi.org/project/changemap/)
+[![Licence](https://img.shields.io/pypi/l/changemap)](https://github.com/ankitkpandey1/changemap/blob/main/LICENSE)
 
-![changemap on a real pull request: packages open into modules and functions, with before and now](docs/screenshot.png)
+**Code review for AI-written code.** `changemap` turns a pull request of 1,000 to 15,000
+lines into one offline HTML page: a map you click through, from packages to modules to
+functions, with Before, Now and What changed, per-function diffs, and the order things run in.
+It is a call-graph diff and PR visualisation made by a script. No model, no tokens, no network,
+no verdict. It also ships as an agent skill for Claude Code, Cursor, GitHub Copilot, Codex and
+any agent that reads [Agent Skills](https://agentskills.io).
 
-> **Not on PyPI yet.** Until the first release, install from a clone: `uv tool install .`
+![Opening a package, a module, a function diff and a flow in changemap, then flagging one](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/demo.gif)
 
 ## Install
 
     uv tool install changemap
 
-Try it without installing: `uvx changemap`. Or use `pipx install changemap`.
+or `pipx install changemap`, or `pip install changemap`. Try it without installing:
+`uvx changemap`.
 
-Needs Python 3.9 or newer and `git`. The GitHub command-line tool `gh` is optional (only for
-`changemap pr NUMBER`). You do not need Node, Java, a compiler or Graphviz.
+Needs Python 3.10 or newer and `git`. The GitHub command-line tool `gh` is optional (for
+`changemap pr NUMBER`, for filing feedback, and it makes the web-address mode a little more
+reliable). No Node, Java, compiler or Graphviz needed.
 
-### Tell your agent
+## Quick start
 
-Paste this into any coding agent:
+Try it on any public pull request, with no clone:
 
-> Install the `changemap` tool with `uv tool install changemap` (if `uv` is missing, use
-> `pipx install changemap`). Check it with `changemap doctor`. Then install its skill: copy
-> the folder `skills/changemap` from https://github.com/ankitkpandey1/changemap into your
-> skills directory (in Claude Code: `/plugin marketplace add ankitkpandey1/changemap`, then
-> `/plugin install changemap@changemap`). Then read the skill and use it when I ask what a
-> pull request does. To remove everything later: `uv tool uninstall changemap` and delete the
-> skill folder.
+    changemap https://github.com/OWNER/REPO/pull/123 --open
 
-## Quickstart
+It fetches only the two commits and the source files it reads, from the git server, into a
+small throwaway folder in your cache. It works with a GitHub pull request or compare link, a
+GitLab merge request, and (as `changemap --remote URL BASE HEAD`) two commits on any git
+server. Private repositories work through your own git login.
 
-In a git repository, on a branch:
+Or, in a git repository, on the branch you want to understand:
 
     changemap --open
 
@@ -38,59 +44,49 @@ That compares your branch with where it left the default branch, writes `changem
 prints the path and opens it. Other ways in:
 
     changemap BASE HEAD          # two commits or refs
-    changemap pr 123             # a GitHub pull request (needs gh)
-    changemap --json data.json   # also write the data file agents read
+    changemap pr 123             # a GitHub pull request, from inside a clone (needs gh)
+    changemap --remote URL BASE HEAD   # two commits on any git server, no clone
+    changemap --watch --open     # the working tree, redrawn as files change
 
-Options: `--out FILE` (where to write the page), `--open` (open it in the browser),
-`--json FILE`, `--repo DIR` (a repository other than the current folder).
-`changemap doctor` checks your set-up. `changemap --version` prints the version.
-
-See it first: open [`examples/litestar-fullstack-react.html`](examples/litestar-fullstack-react.html).
-It is made from a public pull request,
+Want to see a page before you install anything? Download
+[`examples/litestar-fullstack-react.html`](https://github.com/ankitkpandey1/changemap/blob/main/examples/litestar-fullstack-react.html)
+and open it. It was made from a public pull request,
 [litestar-fullstack #237](https://github.com/litestar-org/litestar-fullstack/pull/237)
-(MIT licence). No server needed.
+(MIT licence). It needs no server.
 
-## What it does and does not do
+## Why
 
-It does:
+An AI agent can write a 10,000-line pull request in an afternoon. Nobody reads it line by line,
+and a flat diff sorted by file name does not tell you what the change did to the system.
 
-- Read two commits straight from git and draw the difference. It never checks anything out.
-- Run offline and deterministically. The same two commits give the same page.
-- Use no AI model and no network. The page is one HTML file with everything inside.
-- Say what it could not follow, in numbers on the page and in the data file.
+You want to know four things. What is the approach? What does it touch? How does a route or job
+run now, compared with before? Where could it break? `changemap` answers them from the code of
+the two commits, so you decide how deep to go: the picture in two minutes, more in ten, the
+exact lines only where you choose.
 
-It does not:
+## What you see
 
-- Give a verdict. It does not say a change is good, bad, safe or complete.
-- Find bugs or comment on style.
-- Guess meanings for names. It shows the names as the code has them.
-- Follow every call. Calls through variables, parents or injected objects are sometimes missed.
-  Calls matched by method name only are drawn differently and counted.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot-dark.png">
+  <img alt="changemap on a real pull request: a package opened to a function, with its diff and its callers" src="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot.png">
+</picture>
 
-Languages: Python is the only language read today. TypeScript and JavaScript, C and C++, Java,
-Rust and HTML are planned for the first release.
+- **A map you open in place.** Boxes are packages. Click one and it opens into its modules,
+  a module into its functions and the calls between them. Neighbours keep their places.
+- **Before, Now and What changed.** One layout for all three, so you see what appears and
+  what goes. New is green, deleted red, changed amber. Each colour also has its word.
+- **A diff for one function.** Click a function: its lines changed, with line numbers, plus
+  tabs for Before, Now and the whole file. Click an arrow: the calls behind it.
+- **How it runs.** Routes, background tasks, event listeners and commands are listed as ordered
+  steps, before and now, side by side. Choose one and its path is numbered on the map.
+- **Noise folded away.** Tests are left out. Functions where only comments changed are drawn
+  grey and counted.
+- **Flags.** Flag any box, arrow or flow and write a note. Copy the notes or download them as
+  Markdown to give to the author or to an AI agent. They stay in your browser.
+- **Keys.** `/` searches, `Esc` returns to the whole picture, `j` and `k` go to the next or
+  previous changed function. Back and Forward work. Light and dark theme.
 
-## Read the page
-
-1. **Start at the map.** Boxes are packages. Click one and it opens in place into its modules;
-   a module opens into its functions and the calls between them.
-2. **Colour and word.** New is green, deleted is red, changed is amber, not edited is plain.
-   Each colour also has its word.
-3. **Before / Now / What changed.** The switch at the top keeps the same layout, so you see
-   what appears and what goes.
-4. **Click a function** for its diff, with Before, Now and a whole-file tab. Click an arrow for
-   the calls behind it.
-5. **How it runs.** Routes, tasks and event listeners are listed as ordered steps, before and
-   now, side by side. Steps that changed are marked, and the path is numbered on the map.
-6. **Find your way.** `/` searches, `Esc` returns to the whole picture, `j` and `k` go to the
-   next or previous changed function. Back and Forward work. There is a light and a dark theme.
-7. **The reader's totals.** The page shows how many calls were followed, matched by name only,
-   and not followed.
-
-## Flags and Markdown
-
-Flag any box, arrow or flow and write a note. The notes stay in your browser. Copy them or
-download them as Markdown:
+The flags export looks like this:
 
     # Review notes: <title>
 
@@ -100,80 +96,174 @@ download them as Markdown:
 
     Your note.
 
-Hand that file to the author or to an AI agent. Each numbered item is something to answer or
-fix.
+## Plan before code
 
-## Use with agents
+Ask your agent to plan first. `changemap --plan plan.json --open` draws the plan on today's
+code before any code is written. Planned boxes are dashed, and the page says on screen that a
+dashed line is a model's claim, not something computed.
+
+![The plan view: a plan drawn on today's code, with accept, reject and ask on each item](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/plan.png)
+
+- Accept, reject or ask a question on any box, function or arrow, with a note.
+- Turn on "Edit the plan" to rename, add, delete or link boxes. Undo and Redo work.
+- Press "Copy for the AI". The answers and your edits go back to the agent, which plans again.
+- When the code exists, compare the plan with what was built:
+
+      changemap --plan plan.json BASE HEAD
+
+  Each planned item shows as built, not found in the code, and the code shows what was built
+  but never planned.
+
+The plan file format is in [`SPEC.md`](https://github.com/ankitkpandey1/changemap/blob/main/SPEC.md)
+section 10. This repository's own plan is
+[`plan/plan.json`](https://github.com/ankitkpandey1/changemap/blob/main/plan/plan.json).
+
+## Watch an agent work
+
+    changemap --watch --open
+
+serves the working tree against its branch point on `127.0.0.1` and opens the page. As files
+change (uncommitted and untracked files included), the page redraws itself and marks what just
+changed. Pass a commit to compare against it: `changemap --watch BASE`. `--port N` picks the
+port. Stop it with Ctrl-C.
+
+![The watch view: the page shows Live, a file just changed, and the function that changed](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/watch.png)
+
+## Languages
+
+One map for a repository that mixes languages. Python is read with the standard library; the
+others with [tree-sitter](https://tree-sitter.github.io/) grammars that install as ordinary
+wheels.
+
+| Language | Files | Reads | Entry points it finds |
+|---|---|---|---|
+| Python | `.py` | functions, methods, classes, imports, types from annotations and `x = Class()` | HTTP route decorators with a path (FastAPI, Flask, Litestar style), `task` and `shared_task`, event listeners, `emit` calls |
+| TypeScript, JavaScript | `.ts .tsx .mts .cts .js .jsx .mjs .cjs` | functions, arrow functions, classes, React components, imports, `this` calls | Express, Fastify, Hono and Koa style routes, NestJS decorators (routes, `@OnEvent`, `@Cron`), Next.js `route.ts` files, event handlers, workers |
+| Java | `.java` | classes, interfaces, enums, records, overloads, fields and constructors | Spring and JAX-RS routes, `@EventListener`, Kafka, Rabbit and JMS listeners, `@Scheduled`, `main` |
+| Rust | `.rs` | functions, `impl` and trait methods, inline modules, `use` paths | `.route(...)` registrations, `#[tauri::command]`, `main` |
+| C, C++ | `.c .h .cc .cpp .cxx .hpp .hh .hxx .ipp .inl` | functions, classes, constructors, headers paired with sources, `#include` | `main`, `Get`/`Post` style route registrations, callbacks given to `signal`, `atexit` and threads |
+| HTML templates | `.html .htm .jinja .jinja2 .njk` | pages, `{% block %}` and macros, `<template>`, inline `<script>` functions | forms, links, `hx-*` attributes and `fetch` calls that point at a route |
+
+Tests, generated and vendored code are left out. Details and limits for each language are in
+[`docs/languages.md`](https://github.com/ankitkpandey1/changemap/blob/main/docs/languages.md).
+Files in other languages are ignored.
+
+## How honest the map is
+
+A tool that draws a call graph has to say what it could not see. Every call falls in one of
+three groups, and the page shows all three totals:
+
+- **Followed.** The reader traced the name to one definition.
+- **Matched by name.** Only the method name matched. These arrows are drawn in a different
+  line style and marked.
+- **Not followed.** Calls through values it cannot type, library calls that may run your code,
+  and the like. They are counted and, per function, listed.
+
+On the public example above: 243 calls followed, 71 matched by name, 13 not followed. The same
+three numbers are in the data file. A missing arrow is not proof that no call exists. Read
+[`docs/how-it-works.md`](https://github.com/ankitkpandey1/changemap/blob/main/docs/how-it-works.md)
+for how the map is computed and where it is blind.
+
+## Use it from an agent
+
+Paste this into Claude Code, Cursor, Copilot, Codex or any coding agent:
+
+> Install the `changemap` tool with `uv tool install changemap` (if `uv` is missing, use
+> `pipx install changemap`). Check it with `changemap doctor`. Then install its skill: copy
+> the folder `skills/changemap` from https://github.com/ankitkpandey1/changemap into your
+> skills directory (in Claude Code: `/plugin marketplace add ankitkpandey1/changemap`, then
+> `/plugin install changemap@changemap`). Then read the skill and use it when I ask what a
+> pull request does. To remove everything later: `uv tool uninstall changemap` and delete the
+> skill folder.
 
 - **Claude Code.** `/plugin marketplace add ankitkpandey1/changemap`, then
   `/plugin install changemap@changemap`. The plugin adds the skill; install the command first.
 - **Any other agent that reads Agent Skills.** Copy `skills/changemap` into its skills
-  directory. The skill follows the open [Agent Skills](https://agentskills.io) format.
+  directory.
 - **The data file.** `changemap --json data.json` writes what the page is drawn from. An agent
-  can answer "what changed" and "what runs now" from it without reading the diff. The skill
-  explains the shape in `skills/changemap/references/data-file.md`.
+  can answer "what changed" and "what runs now" from it without reading the diff, which saves
+  its tokens. The shape is in
+  [`skills/changemap/references/data-file.md`](https://github.com/ankitkpandey1/changemap/blob/main/skills/changemap/references/data-file.md).
 
 The skill never gives a verdict. It writes a model summary only when you ask, from the data
 file, and labels it as written by a model.
 
-## Plan before code
-
-`changemap --plan plan.json` draws a plan file on today's code, before any code is written.
-You see what an AI intends to build, with planned boxes dashed so nobody mistakes a plan for
-computed fact. The plan file format is in `SPEC.md` section 10, and this repo's own plan is
-[`plan/plan.json`](plan/plan.json).
-
-Not built yet: the plan view in the page, editing a plan, and checking a plan against what was
-built.
-
-## Feedback
-
-Problems with the tool (a wrong or missing arrow, a confusing screen, a crash, an idea) go to
-[GitHub issues](https://github.com/ankitkpandey1/changemap/issues/new?template=feedback.yml).
-`changemap feedback` drafts one for you. An agent drafts the issue, searches for duplicates,
-adds `changemap doctor` output, leaves out your code, paths, names and URLs, shows you the
-whole text, and files it only after you say yes. Without `gh`, or if you say no, it prints the
-text and a pre-filled link.
-
-Security problems never go in a public issue. See [`SECURITY.md`](SECURITY.md).
-
-Flags are different: they are notes on your own pull request and never leave your machine.
-
-## Privacy
-
-Nothing leaves your machine. The tool makes no network requests and has no telemetry. The page
-makes none either. Your flags live in your browser's local storage. `changemap pr` and
-`gh issue` use `gh`, which talks to GitHub only when you run those commands.
-
-## Uninstall
-
-    uv tool uninstall changemap
-
-(or `pipx uninstall changemap`). Delete the `skills/changemap` folder you copied, or run
-`claude plugin uninstall changemap@changemap`.
-
-## Related work
+## How it compares
 
 - [CG-Diff](https://arxiv.org/abs/2609.32057) (research paper): organises pull request review
   around call-graph subgraphs. changemap is a tool you can run, with a page and flows.
-- calldiff: a call-tree diff with tree-sitter and
-  JSON or Markdown output. It writes no page.
+- calldiff: a call-tree diff with tree-sitter and JSON or Markdown output. It writes no page.
 - [CodeBoarding](https://github.com/CodeBoarding/CodeBoarding): maps of a whole project's
   architecture, with a model. changemap maps one change and uses none.
-- Diffcore: groups changed files into flows, with an
-  optional model step. changemap draws before and now on a call map.
+- Diffcore: groups changed files into flows, with an optional model step. changemap draws
+  before and now on a call map.
 - [Greptile](https://www.greptile.com): hosted, with sequence diagrams written by a model.
   changemap runs on your machine.
 - [difftastic](https://difftastic.wilfred.me.uk) and
   [SemanticDiff](https://semanticdiff.com): structural diffs of code. They show lines and
-  syntax; changemap shows how the parts connect.
+  syntax; changemap shows how the parts connect. Use them together.
 
-## For contributors
+## FAQ
 
-Read [`REQUIREMENTS.md`](REQUIREMENTS.md) first: it says what the tool must do and wins over
-every other file. Then [`SPEC.md`](SPEC.md), then [`CONTRIBUTING.md`](CONTRIBUTING.md). Agents
-working on this repo read [`AGENTS.md`](AGENTS.md).
+**Does my code leave my machine?** No. The command has no telemetry and sends your code
+nowhere. On a local repository it makes no network request at all. It talks to the network only
+when you ask: `changemap URL` and `--remote` fetch from the git server you name (and, for a
+GitHub or GitLab link, ask that site's web API once or twice for the title and the base),
+`changemap pr` and feedback use `gh`. The page makes no network request. Flags live in your
+browser's local storage.
+
+**Does it use an LLM?** No. The same two commits give the same page, byte for byte. Words on
+the page are short sentences computed from the code.
+
+**Will it tell me the pull request is good or safe?** No. It shows. It gives no verdict, finds
+no bugs and makes no style comments. It says plainly what it could not follow.
+
+**Does it work on a big repository?** It reads both commits straight from git objects and never
+checks anything out. Every source file in the two commits is read, so the map can follow calls
+into code the change did not touch. Each distinct file is parsed once and cached by its content
+under your user cache folder, so a second run on nearby commits parses only what changed.
+`--no-cache` turns that off. A file that cannot be read (too large, minified, generated or
+broken) is skipped, counted, and the page says so.
+
+**My language is not in the table.** Its files are ignored and the map shows the rest. A
+language is one adapter file: see
+[`CONTRIBUTING.md`](https://github.com/ankitkpandey1/changemap/blob/main/CONTRIBUTING.md).
+
+**Does it change my repository?** No. It reads commits and writes one HTML file (and, if you
+ask, one JSON file).
+
+**How do I remove it?** `uv tool uninstall changemap` (or `pipx uninstall changemap`), and
+delete the skill folder or run `claude plugin uninstall changemap@changemap`.
+
+## Options
+
+    changemap [BASE HEAD] [--out FILE] [--open] [--json FILE] [--repo DIR]
+              [--plan FILE] [--watch] [--port N] [--no-cache] [--version]
+    changemap pr NUMBER
+    changemap URL             # a GitHub pull request or compare link, or a GitLab merge request
+    changemap --remote URL BASE HEAD
+    changemap doctor          # checks git, Python, gh and the built page; prints versions
+    changemap feedback        # drafts an issue about changemap itself
+
+## Feedback
+
+Problems with the tool (a wrong or missing arrow, a confusing screen, a crash, an idea) go to
+[GitHub issues](https://github.com/ankitkpandey1/changemap/issues/new/choose).
+`changemap feedback` drafts one. An agent drafts the issue, searches for duplicates, adds
+`changemap doctor` output, leaves out your code, paths, names and URLs, shows you the whole
+text, and files it only after you say yes. Security problems never go in a public issue: see
+[`SECURITY.md`](https://github.com/ankitkpandey1/changemap/blob/main/SECURITY.md).
+
+## Contributing
+
+Read [`CONTRIBUTING.md`](https://github.com/ankitkpandey1/changemap/blob/main/CONTRIBUTING.md).
+What the tool must do is in
+[`REQUIREMENTS.md`](https://github.com/ankitkpandey1/changemap/blob/main/REQUIREMENTS.md) and
+how it is built in
+[`SPEC.md`](https://github.com/ankitkpandey1/changemap/blob/main/SPEC.md). Agents working on
+this repository read
+[`AGENTS.md`](https://github.com/ankitkpandey1/changemap/blob/main/AGENTS.md).
 
 ## Licence
 
-Apache-2.0. See [`LICENSE`](LICENSE).
+Apache-2.0. See [`LICENSE`](https://github.com/ankitkpandey1/changemap/blob/main/LICENSE).

@@ -99,7 +99,7 @@ All four, from the same map:
 
 ### Languages in the first release
 
-Python, TypeScript and JavaScript, C and C++, Java, Rust, HTML.
+Python, TypeScript and JavaScript, Java, Rust, C and C++, HTML.
 
 ### Install and run anywhere
 
@@ -127,8 +127,8 @@ is the product; if research shows a better form for some part, the builder may u
 - **Plan check.** People over-trust a plan that only looks plausible (Plan-Then-Execute, CHI
   2025). So the plan view must show the plan against the real code and, later, against what
   was built.
-- Check before public release: "CG-Diff" (arXiv 2609.32057) organises a change around the call
-  graph and is the closest published work found; it has not been read yet.
+- "CG-Diff" (arXiv 2609.32057) organises a change around the call graph and is the closest
+  published work found. It is cited in the README.
 
 - **What a box is at the top zoom level.** Decision: packages, the code's own structure,
   because that is the picture developers already carry in their heads and it is always true.
@@ -144,31 +144,37 @@ is the product; if research shows a better form for some part, the builder may u
 - Design choices are checked against research and the current state of the art, and the
   sources are written down.
 
-## Known gaps between this file and what exists (2026-11-28)
+## Known gaps between this file and what exists (version 1.0.0)
 
-Done in the page (`web/`), shown on the public example:
+Done:
 
 - The map opens in place: package, then modules, then functions. Calls roll up to whatever
-  boxes are on the map.
-- Click a function: its diff, with Before, Now and Whole file tabs. Click an arrow: the calls
-  behind it.
-- Flow: routes, tasks and event listeners that are new, moved, removed or run changed code, as
-  ordered steps before and now, numbered on the map.
+  boxes are on the map. Before, Now and What changed share one layout.
+- Click a function: its diff, with What changed, Whole file, Before and Now tabs. Click an
+  arrow: the calls behind it.
+- Flow: routes, tasks, event listeners, commands and `main` that are new, moved, removed or
+  run changed code, as ordered steps before and now, numbered on the map.
 - Flags with notes, exported as Markdown for the author or an AI agent.
-- The reader's totals (followed, matched by name, not followed) are shown; calls matched by
-  method name are marked.
-- Functions where only comments changed are drawn grey and counted.
-- Parts of the change: modules joined by a new or removed call can be lit up together.
-- Back and Forward, a light and dark switch, search, and `/`, `Esc`, `j`, `k` keys.
+- The reader's totals (followed, matched by name, not followed) on the page and in the data
+  file; calls matched by method name are marked.
+- Noise: tests left out; functions where only comments changed drawn grey and counted.
+- Plan before code (`--plan`), answering a plan (accept, reject, ask, edit, copy back to the AI)
+  and plan against built (`--plan FILE BASE HEAD`).
+- While the AI is coding (`--watch`).
+- The finished pull request, from a clone or by web address with no clone.
+- Python, TypeScript and JavaScript, Java, Rust, C and C++, HTML.
+- Linux, macOS and Windows; one install with no Node, JVM, compiler or Graphviz.
 
-Still missing:
+Still missing or limited:
 
-- Plan view in the real page, editing a plan, comments on planned boxes, and plan against
-  built.
-- `--watch`.
-- Calling lines on arrows.
-- Step order follows the order calls are written, not branches or loops.
+- Step order in a flow follows the order calls are written, not branches or loops.
+- The lines added or removed in a call are not drawn on its arrow.
 - Moved code is found only when a deleted and a new module in one package share function names.
-- Languages other than Python (TypeScript and JavaScript, C and C++, Java, Rust, HTML).
-- The installable command (in progress), so the README is written for the release.
-- The page still reads the prototype's data shape, not the SPEC delta.
+- Resolution is by names and stated types. Calls through values the code does not type,
+  function pointers, reflection and dependency-injection configuration are not followed; they
+  are counted. No per-language resolved share has been measured and published.
+- "What can break" is read from the drawing (new and removed calls, entry points that reach
+  changed code); there is no list of callers that were not updated after a signature change,
+  and migrations, dependency files and configuration changes are not shown.
+- Nobody outside the project has yet been asked whether the page makes a large change clear
+  (SPEC.md section 11, M5).

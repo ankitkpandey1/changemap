@@ -1,0 +1,77 @@
+# How the map is computed, and where it is blind
+
+changemap reads source code. It never runs it, imports it or asks a model about it. The same
+two commits give the same page, byte for byte.
+
+## From two commits to a page
+
+1. **Read git.** The two commits come straight from git objects. Nothing is checked out and the
+   working tree is not touched. (`--watch` reads the working tree as one of the two sides.)
+2. **Parse each file once.** A reader for the file's language turns it into a small record:
+   its functions with their signatures and line ranges, a hash of each function's syntax tree
+   (so comments and layout do not count), what each function calls, its imports, its entry
+   points. Records are cached by the file's git blob id, which names its exact bytes, so a
+   cached record is never out of date.
+3. **Link the calls.** Rules that know no language turn each call into "this function runs that
+   function". See below.
+4. **Compare.** Modules and functions are new, deleted, changed or not edited. Calls are new,
+   removed, or kept. Entry points (routes, background tasks, event listeners, commands, `main`)
+   are listed with the ordered steps they run, before and now.
+5. **Write the page.** The data goes inside one prebuilt HTML file. The page draws it in your
+   browser. It makes no network request.
+
+## How a call is linked
+
+Names are looked up in this order: the module itself, what it imports, then what its star
+imports make visible. A name that more than one module offers is never followed. Methods are
+looked up through the class, its parents, and the types the code states: annotated parameters,
+`x = Class()`, declared fields and constructor parameters.
+
+Every call ends in one of three groups, and the page shows the totals:
+
+| Group | Meaning | On the page |
+|---|---|---|
+| Followed | The name led to exactly one definition. | A normal arrow. |
+| Matched by name | Only the method name pointed to one class. | A dotted arrow, marked "matched by name". |
+| Not followed | It may be project code, and it could not be linked. | Counted, and listed under the function. |
+
+Calls into libraries are not counted at all. The same three numbers are in the data file as
+`reader: {followed, guessed, missed}`.
+
+## What "how it runs" means
+
+For each entry point, the page lists the functions it runs, depth first, each once, in the
+order the calls are written in the code. It goes at most four calls deep and lists at most
+sixteen steps. It does not follow branches or loops, so the order is the order of reading, not
+a trace of one run. It marks steps that are new, changed, or run through a name-only match.
+
+Entry points are found by patterns per language (see [`languages.md`](languages.md)). Routes get
+the router or controller prefix where the code states it.
+
+## What is folded away
+
+- Test files, generated folders and vendored code, by common conventions per language.
+- Functions where only comments or documentation changed: drawn grey and counted.
+- Files that look generated: over 2 MB, or with a line over 2,000 characters. They are skipped,
+  counted, and the page says how many.
+
+## Where it is blind
+
+Static reading cannot see everything. Expect missing arrows where the code:
+
+- calls through a value whose class the code does not state, such as an untyped parameter;
+- calls through a function pointer, a callback table, reflection or a dependency-injection
+  container configured elsewhere;
+- builds names or URLs at run time;
+- calls code in another language, except where a reader links on purpose (a template to a route,
+  a `<script src>` to its file).
+
+A missing arrow is not proof that no call exists. Read the "not followed" total as how much the
+reader could not see. Moved code is found only when a deleted and a new module in one package
+share function names; otherwise a move shows as one deleted and one new module.
+
+## Why no model
+
+A model call costs tokens, takes time, and can be wrong in ways that look confident. A script
+costs nothing, runs offline and can be checked. When you want words, an agent can read the data
+file (`--json`) and write them, labelled as written by a model; the page never contains them.

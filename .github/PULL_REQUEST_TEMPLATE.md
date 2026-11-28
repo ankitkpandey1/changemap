@@ -11,5 +11,6 @@
 - [ ] No private code, names, paths or pull request text anywhere in this change
 - [ ] Plain words on any screen or message I touched
 - [ ] No new dependency, or the reason is written above
-- [ ] Docs are in step: README, SPEC, REQUIREMENTS "Known gaps", CHANGELOG, skill
+- [ ] Docs are in step: README, docs/, SPEC, REQUIREMENTS "Known gaps", CHANGELOG, skill
+- [ ] Checks pass: `ruff check .`, `ruff format --check .`, `mypy`, `pytest` (and the page checks if `web/` changed)
 - [ ] Anything not built is marked "not built yet"

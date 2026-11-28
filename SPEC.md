@@ -1,8 +1,8 @@
 # changemap: build spec
 
-This is the handover document. It says what to build, in what order, and how to know it works.
-`AGENTS.md` holds the rules. `REQUIREMENTS.md` wins where the two disagree. `prototype/` and
-`examples/` show the idea working.
+This is the design document. It says how changemap is built and how to know it works. Where a
+part is not built, it says so. `AGENTS.md` holds the rules. `REQUIREMENTS.md` wins where the two
+disagree. `examples/` shows the page on real pull requests.
 
 ## 1. What it is for
 
@@ -24,13 +24,19 @@ Who uses it:
     changemap                    current branch against the default branch's merge base
     changemap BASE HEAD          two commits or refs
     changemap pr NUMBER          a GitHub pull request, through the `gh` tool
-    changemap --plan plan.json   draw a plan file on today's code (section 10)
+    changemap URL                a GitHub pull request or compare link, or a GitLab merge request,
+                                 read from the server with no clone
+    changemap --remote URL BASE HEAD   two commits on any git server, with no clone
+    changemap --watch [BASE]     the working tree against BASE, redrawn as files change
+    changemap --plan plan.json   draw a plan file on today's code (section 9)
+    changemap --plan plan.json BASE HEAD   the plan against what was built
     changemap doctor             check git, the Python version and optional gh; print versions
     changemap feedback           draft a GitHub issue about the tool itself
     changemap --version
 
 Options: `--out FILE` (default `changemap.html` in the current folder), `--open` (open the page
-in the browser), `--json FILE` (also write the data file agents read; section 4), `--repo DIR`.
+in the browser), `--json FILE` (also write the data file agents read; section 4), `--repo DIR`,
+`--port N` (with `--watch`), `--no-cache`.
 
 - `BASE` defaults to the merge base of `HEAD` and the repo's default branch. `HEAD` defaults to
   the current commit.
@@ -41,10 +47,12 @@ in the browser), `--json FILE` (also write the data file agents read; section 4)
   filed issue without the user's yes. Feedback about the tool is not the same as flags.
 
 It reads both commits straight from git objects. It never checks anything out and never changes
-the working tree. It makes no network request; only `pr` and `feedback` use `gh`.
-
-No other options in the first release. The command is in progress; this section is the
-contract it is being built to.
+the working tree. On a local repository it makes no network request. The network is used only
+when asked: `pr` and `feedback` use `gh`; `URL` and `--remote` fetch from the git server named
+(a shallow, filter-less-than-blobs fetch of the two commits and of the source files a reader
+reads, into a throwaway bare repository in the cache folder) and, for a GitHub or GitLab link,
+ask that site's web API once or twice for the title and the base. `--watch` serves the page on
+`127.0.0.1` only.
 
 ## 3. How it is built
 
@@ -56,27 +64,28 @@ contract it is being built to.
 3. **Page.** A prebuilt single HTML file plus the delta JSON placed inside it. The page reads
    only the delta. It knows nothing about Python or TypeScript.
 
-This split is the main design rule. A new language is a new extractor and nothing else.
+This split is the main design rule. A new language is a new reader and nothing else: the
+`Reader` contract is in `src/changemap/readers/base.py`.
 
-Suggested layout (small on purpose):
+Layout:
 
-    changemap/            Python package: cli.py, git.py, delta.py, render.py
-      extract/            one small reader per language on a shared core (section 6)
-      page.html           the built page template, shipped in the package
-    web/                  page source (TypeScript); builds page.html
+    src/changemap/        Python package: cli.py, git.py, snapshot.py, reader.py (links calls),
+                          delta.py, plan.py, watch.py, remote.py, cache.py, page.py, page.html
+      readers/            one adapter file per language; base.py is the contract
+    web/                  page source (TypeScript); builds the page that ships as page.html
     skills/changemap/     the agent skill (Agent Skills format)
     .claude-plugin/       Claude Code plugin and marketplace files
-    tests/  examples/
+    tests/  examples/  docs/
 
-Install: `uv tool install changemap` or `pipx install changemap`. Python 3.9+. Users do not
+Install: `uv tool install changemap` or `pipx install changemap`. Python 3.10+. Users do not
 need Node, a JVM, a compiler or Graphviz; maintainers build `web/` and the built page ships
 inside the package.
 
 ## 4. The delta file
 
-One JSON document. Field names may change during the build; the content may not shrink.
-Not built yet: the page and `--json` still use the prototype's data shape (see
-`skills/changemap/references/data-file.md`); this section is where they are going.
+Not built yet: this is a target shape. The page and `--json` use the page's own data shape,
+which `skills/changemap/references/data-file.md` describes and which is what exists today. Field
+names in this section may change; the content may not shrink.
 
     version, repo_url, base_sha, head_sha, title
     modules[]      id, name, path, group (package), status: new | deleted | changed | not_edited
@@ -114,14 +123,14 @@ Definitions:
   and left out.
 - **reaches_change**: an entry point that existed before and can reach a changed function.
   Follow calls to any depth and record the distance. The flow list shows the nearest first.
-  (The prototype stops at distance 1; that is a shortcut to fix.)
+  (The first version stopped at distance 1; it now goes up to four calls deep.)
 - **moved**: a function or module that left one place and appeared in another with the same
   body (compare body hashes, then names). Shown as "moved", never as one deleted plus one new.
 - **sure**: every call link says how it was found. `resolved` means the reader followed the
   name to one definition. `guessed_by_name` means only the name matched. The page draws guesses
   differently and counts them. Unresolved calls are counted under blind spots.
 - **Groups**: a large pull request usually mixes several jobs. Put changed definitions and the
-  changed code that uses them into one group (the ClusterChanges idea, section 13). Order groups
+  changed code that uses them into one group (the ClusterChanges idea, section 11). Order groups
   so that what others depend on comes first. The overview lists groups in that order; nothing
   on the page is ever listed alphabetically.
 - **not_updated**: a function's signature changed but a caller was left as it was. This is the
@@ -133,8 +142,7 @@ Definitions:
 
 REQUIREMENTS.md says what the page must do; this section says how it is built and what exists.
 The page in `web/` is the reference for behaviour. `examples/litestar-fullstack-react.html`
-shows it on a public pull request. The old `examples/litestar-fullstack-pr237.html` is the
-prototype's page and is not a reference any more.
+shows it on a public pull request, and `examples/plan.html` shows the plan view.
 
 ### What the page does today
 
@@ -178,18 +186,17 @@ prototype's page and is not a reference any more.
   arrow or flow.
 - **Light and dark theme.** It starts from the system setting; a switch in the header changes
   it and the choice is remembered in the browser.
-- Zoom with scroll, move by dragging, minimap. Works in current Chrome, Firefox and Safari.
+- Zoom with scroll, move by dragging, minimap. Tested in Chrome; it uses no browser-specific feature.
 
 ### Not built yet
 
-- The plan view in the page (section 10), editing a plan, and plan against built.
 - Calling lines on arrows (the lines added or removed in a call).
 - Step order that follows branches and loops.
-- `--watch`.
 - Moved-code detection beyond a deleted and a new module in one package sharing function
   names.
-- A page that reads the delta file of section 4; it reads the prototype's data shape today.
-- Languages other than Python.
+- A page that reads the delta file of section 4; it reads its own data shape today.
+- A list of callers that were not updated after a signature change (`not_updated`), and
+  migrations, dependency files and configuration changes.
 
 Words on the page follow AGENTS.md rule 3. Test the wording on someone new to the tool.
 
@@ -204,60 +211,47 @@ Words on the page follow AGENTS.md rule 3. Test the wording on someone new to th
 - Lay out the union of before and after once, so boxes never move between views.
 - Layout must be deterministic for a given delta.
 - Build with `npm run build` in `web/`. The built page is about 1.9 MB, most of it ELK. There
-  is no size budget beyond that; a 10,000-line pull request must open in under 2 seconds.
+  is no size budget beyond that. Target: a 10,000-line pull request opens in under 2 seconds
+  (not yet measured and published).
 
 If ELK cannot keep nested groups readable on the acceptance examples, say so with screenshots
 before choosing something else.
 
 ## 6. Languages
 
-The first release reads six: **Python, TypeScript and JavaScript, C and C++, Java, Rust, HTML.**
+Six are read: **Python, TypeScript and JavaScript, Java, Rust, C and C++, HTML.** What each one
+reads and misses is in `docs/languages.md`.
 
 One approach for all of them, so there is one install and one design:
 
-- Parse with tree-sitter through `tree-sitter-language-pack` (prebuilt wheels, no compiler).
-- A shared core does the work that is the same everywhere: definitions, signatures, body
-  hashes, imports, the cache. Each language adds a small file: its tree-sitter queries, how its
-  imports and names resolve, and its table of entry-point patterns.
+- Python is parsed with the standard library's `ast`. The others are parsed with tree-sitter
+  through one prebuilt wheel per grammar (no compiler).
+- A shared core does the work that is the same everywhere (`reader.py`, `delta.py`, the
+  cache). Each language is one adapter file in `src/changemap/readers/` that produces the
+  records of `readers/base.py`: definitions, signatures, body hashes, calls, imports, class
+  members and parents, and entry points.
 - Our own name resolver on top: imports and includes, module-level names, class hierarchy,
-  `self` / `this` calls, and declared types of fields and constructor parameters (this is what
-  finds calls made through dependency injection).
-- Every call link carries `sure` (section 4). Never drop an unresolved call silently.
+  `self` / `this` calls, and stated types of locals, fields and constructor parameters.
+- Every call is followed, matched by name only, or not followed, and the page counts all three.
+  Never drop an unresolved call silently.
 
-What to expect, as a judgement and not a measurement: Java, TypeScript and Rust resolve well
-because types are written down; Python is middling; C and C++ are weakest (macros, templates,
-virtual calls). Measure and publish the resolved share per language on the examples.
-
-Entry points, as tables of patterns:
-
-- Python: FastAPI, Flask, Litestar, Django REST and Django URL lists, Starlette; Celery-style
-  jobs; Click and Typer commands.
-- TypeScript and JavaScript: Express, Fastify, NestJS, Next.js route files, tRPC; a page route
-  added or removed in a front-end app.
-- Java: Spring MVC and JAX-RS annotations, `main`, scheduled jobs.
-- Rust: axum, actix-web and rocket routes, `main`, clap commands.
-- C and C++: `main` and exported functions in public headers.
-- HTML: each file is a module. Links are: scripts and stylesheets it loads, templates it
-  includes or extends, custom elements it uses, and forms and links that point at a route.
+A mixed repo produces one map. Files in a language no reader handles are ignored. Source files
+that cannot be read (too large, minified, generated or broken) are skipped and counted.
 
 Always compose a route path with its router or controller prefix.
 
-A mixed repo produces one map. Unsupported file types are counted under blind spots.
-
-Not in the first release: SCIP indexers, language servers or anything that needs the project
-to build. They can come later as an opt-in for better resolution.
-
-Python is proven by the prototype (with `ast`, not tree-sitter). The other five are not. Each
-starts with a short trial on one public project: index two commits, report the resolved share,
-then build.
+Not in 1.0.0: SCIP indexers, language servers or anything that needs the project to build. They
+could come later as an opt-in for better resolution. Not done: measuring and publishing the
+share of calls followed per language on public projects.
 
 ## 7. Speed
 
-- Index each file once and cache by git blob id under the user cache folder. A second run on a
-  nearby commit re-reads only changed files.
+- Each distinct file is parsed once and cached by git blob id under the user cache folder. A
+  second run on a nearby commit parses only the files that changed.
 - Targets on a repo of 5,000 source files: first run under 60 seconds, later runs under 10.
-- The prototype re-reads everything and takes about two minutes for two trees of a large
-  repo. That is the number to beat.
+  Not yet measured and published.
+- With no clone, the two commits and only the source files a reader reads are fetched, in one
+  request.
 
 ## 8. The skill
 
@@ -271,7 +265,7 @@ more than Claude Code. Kept thin, because the tool does the work. Detail is in
 4. Answer follow-up questions from the data file first; read code only when asked.
 5. A summary only when the user asks: at most five plain sentences from the data file, labelled
    as written by a model. Never put model text into the page.
-6. When proposing a feature or a large change, write a plan file (section 10), run
+6. When proposing a feature or a large change, write a plan file (section 9), run
    `changemap --plan`, and wait for the user's review before writing code.
 7. When the user hands back a flags Markdown file, answer or fix each item, then run
    changemap again.
@@ -281,92 +275,46 @@ more than Claude Code. Kept thin, because the tool does the work. Detail is in
 The plugin (`.claude-plugin/`) gives Claude Code the skill. The `changemap` command is
 installed separately.
 
-## 9. Known faults of the prototype to fix
-
-- Route paths lack the router or controller prefix.
-- "Routes that call changed code" counts only one call away.
-- Calls through a variable, a parent class or dependency injection are not followed. On one
-  large private codebase 38% of counted call sites were unresolved. Raise the resolved share
-  and always show the figure.
-- Module names are shortened by a rule that fits one repo layout (a doubled top folder).
-  Replace with: shortest suffix that is unique in the repo.
-- Test files are detected by path guesses. Use common conventions per language and list what
-  was treated as tests.
-- New named values are only found at module level with literal values. Add enum members and
-  dictionary keys in registry tables.
-- Small boxes are hard to read at fit. Lit boxes with no visible arrow look disconnected.
-- No handling of moved or renamed code: a move shows as one deleted and one new module.
-- Unresolved calls are dropped from the map without a mark.
-- No groups and no reading order: 49 boxes arrive at once.
-- No list of callers that were not updated after a signature change.
-- Migrations, dependency files and config changes are not shown at all.
-- No tests.
-
-## 10. Plan before code (confirmed by the owner)
+## 9. Plan before code
 
 The same page shows a change that does not exist yet. When an AI proposes a feature, it also
 writes a small plan file in the delta format: modules it will add, delete and change, the
 links between them, the entry points, and one plain sentence per module on what it is for.
 
 - `changemap --plan plan.json` draws the plan on top of the real index of the current commit.
-  Views: Today / After the plan / What the plan changes.
+  Views: Today / After the plan / What the plan changes. The reader accepts, rejects or asks on
+  each item, edits the plan on the map, and copies the answers and edits back for the AI.
 - Planned boxes and arrows are dashed and the page says, on screen, that a dashed line is a
   claim by a model and not computed from code.
 - After the code is written, `changemap --plan plan.json BASE HEAD` marks each planned item as
-  built, not built, or built but not planned.
+  built, not found in the code, or built but not planned (a fourth view, "Plan against built").
 - Tokens are spent only on writing the plan file, which the model does anyway.
 - The skill tells the model to write the plan file and run this whenever it proposes work.
 
-`plan/plan.json` in this repo is the plan for building this tool, written in that format. The
-design for this view is the "Plan view" artboard the owner holds; `plan/README.md` describes
-it. The first job of this feature is to draw that file.
+`plan/plan.json` in this repo is the plan for building this tool, written in that format;
+`examples/plan.html` is that plan drawn. `plan/README.md` describes the view.
 
-## 11. Milestones and acceptance
+## 10. Acceptance and status
 
-Each milestone ends with its checks passing and a short honest report.
+What the tests check (`pytest`): small repositories written for the tests cover new, deleted and
+changed modules; body, signature and comment-only changes; calls followed, matched by name and
+not followed; routes and events with their ordered flows; test files left out; unreadable files
+counted; the plan, plan against built, `--watch`, remote reading and the cache; each language
+reader; and that the same input gives identical output.
 
-**M1. Python, end to end.** Extractor, delta, CLI, the page in the new front-end stack.
-- `changemap ce750ec^ ce750ec` on litestar-fullstack reproduces what the example shows: 8 new
-  modules, 2 deleted, 15 changed, and the signals-to-listeners replacement visible on the map.
-  Regenerate `examples/` with the real tool.
-- Fixture repos in `tests/fixtures/` (written for this repo) cover: new, deleted, moved module;
-  signature change; body-only change; first-time link; added and removed route with prefix; new
-  job found only through a named value; an unresolved call.
-- Browser tests (Playwright) click a box, an arrow, a route, each view, search, Esc, and a
-  direct `#` address, and check the panel and the highlighted set.
-- Same input twice gives identical output.
-- Speed targets of section 7 measured and reported.
+Reproduced on a public pull request: `changemap ce750ec^ ce750ec` on litestar-fullstack gives
+8 new modules, 2 deleted, 15 changed, with the signals-to-listeners replacement visible on the
+map (`examples/litestar-fullstack-react.html`).
 
-**M2. Plan before code.** Section 10. Acceptance: `changemap --plan plan/plan.json` draws this
-repo's own plan; after M1 the built-or-not marks are correct for it; browser tests cover the
-three views.
+Not done:
 
-**M3. Five more languages.** One trial and one reader each. Acceptance per language: the
-fixture cases of M1, one public pull request of over 1,000 lines in `examples/`, and the
-resolved share measured and written in the README.
+- Browser tests that click through the page. The page is checked by hand in a real browser.
+- Measured speed and resolved share per language on public projects (sections 6 and 7).
+- Asking people who have not seen the tool to answer questions about a large public pull
+  request with the page, and fixing what they get wrong. No study has measured how people
+  understand large AI-written pull requests, so this is the evidence the tool still lacks.
 
-**M4. Skill and plugin.** Install from a clean machine, run the skill on a PR number, get the
-page. The skill writes a plan file when it proposes work. README shows the real commands.
-
-**M5. Does it help?** Give three people who have not seen the tool a large public pull request
-and the page. Ask five questions about what the change does. Write down what they got wrong
-and fix the page. No study has measured how people understand large AI-written pull requests,
-so this is the only evidence the tool will have.
-
-M1's reader, M1's page and the M3 language trials do not depend on each other once the delta format
-in section 4 is fixed, so three agents can work at the same time.
-
-## 12. What the prototype showed
-
-- On a private pull request of about 6,000 lines: 49 boxes and 66 links after leaving out
-  unchanged links; removed routes, new job names and first-time links were found by the script;
-  a reader could follow one route from its handler to the new module it now reaches.
-- On the public example: the replacement of two `signals` modules by two `listeners` modules
-  and a new `domain` package are visible at a glance.
-- Not shown yet: that it helps on a 15,000-line change, that any language but Python works, and
-  that people other than the owner find it clear.
-
-## 13. What the design takes from research
+## 11. What the design takes from research
 
 A research pass was done on 2026-11-28. Links were collected by a search agent and not all
 were opened in full; treat details as leads to check, not as settled fact.
@@ -387,6 +335,5 @@ were opened in full; treat details as leads to check, not as settled fact.
   about 99% precision and 70% recall). Hence the `sure` mark and the blind-spot count.
 - stack-graphs is archived; SCIP indexers and Joern need Node, a JVM or a building project.
   Hence tree-sitter plus our own resolver.
-- Nearby open-source tools found (not tried): vizzle, codiff, CodeBoarding, diffcore. None
-  was seen to cover these six languages with click-through signatures and route reach. Check
-  them before the first public release and say honestly how this tool differs.
+- Nearby tools are compared in the README ("How it compares"). They were read about, not
+  all run.

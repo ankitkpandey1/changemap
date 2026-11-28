@@ -1,27 +1,44 @@
 # Changelog
 
 All notable changes are listed here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project will follow
-[Semantic Versioning](https://semver.org/) from the first release.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [1.0.0]
 
-Nothing is released yet.
+First release.
 
 ### Added
 
-- The page (`web/`): a map that opens in place from packages to modules to functions; Before,
-  Now and What changed; per-function diffs with a whole-file tab; ordered flows for routes,
-  tasks and event listeners; flags with Markdown export; Back and Forward; light and dark
-  theme; the reader's followed, guessed and missed totals.
-- A reader for Python, in `prototype/`.
-- The agent skill `skills/changemap/` and the Claude Code plugin files in `.claude-plugin/`.
-- README, AGENTS.md, CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md and issue templates.
-- Licence: Apache-2.0.
+- The `changemap` command: one offline HTML page from the current branch, two commits
+  (`changemap BASE HEAD`), a GitHub pull request (`changemap pr NUMBER`), a plan file
+  (`--plan`), or the working tree (`--watch`). Options: `--out`, `--open`, `--json`, `--repo`,
+  `--port`, `--no-cache`, `--version`. Commands: `doctor` and `feedback`.
+- Pull requests by web address, with no clone: `changemap URL` for a GitHub pull request or
+  compare link or a GitLab merge request, and `changemap --remote URL BASE HEAD` for two
+  commits on any git server.
+- Six language readers: Python (standard library `ast`), TypeScript and JavaScript, Java, Rust,
+  C and C++, and HTML templates (tree-sitter). Entry points found: routes, background tasks,
+  event listeners, commands and `main`.
+- The page: a map that opens in place from packages to modules to functions; Before, Now and
+  What changed on one layout; per-function diffs with line numbers and a whole-file tab; ordered
+  "how it runs" flows, before and now; flags with Markdown export; search, keys, Back and
+  Forward, light and dark theme; the totals of calls followed, matched by name and not followed.
+- Plan view: draw a plan on today's code; accept, reject or ask on each item; edit the plan;
+  copy the answers back to the AI; and `--plan FILE BASE HEAD` to compare the plan with what
+  was built (built, not found in the code, built but not planned).
+- `--watch`: serve the working tree on `127.0.0.1`; the open page redraws as files change and
+  marks what just changed.
+- A parse cache keyed by git blob id, so a second run re-reads only what changed.
+- The agent skill `skills/changemap/` (Agent Skills format) and the Claude Code plugin in
+  `.claude-plugin/`.
+- Documentation, issue forms and a security policy.
 
-### Not built yet
+### Known limits
 
-- The installable `changemap` command (in progress).
-- The plan view in the page, editing a plan, plan against built, and `--watch`.
-- Calling lines on arrows.
-- Languages other than Python.
+- Step order in a flow follows the order calls are written, not branches or loops.
+- Calls through values the code does not type, function pointers and reflection are not
+  followed. The page counts them.
+- The lines added or removed in a call are not shown on its arrow; the arrow's panel lists the
+  caller and callee pairs.
+- Moved code is found only when a deleted and a new module in one package share function names.

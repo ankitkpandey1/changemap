@@ -15,7 +15,9 @@ https://github.com/ankitkpandey1/changemap/security/advisories/new
 1. **Draft** the issue from the form fields of the issue form (`.github/ISSUE_TEMPLATE/feedback.yml`):
    what you were trying to do, what happened, what you expected, the kind (wrong or missing
    arrow, confusing screen, crash, idea, other), the language of the code, and who is writing
-   (an AI agent on a person's behalf). `changemap feedback` prints a draft to start from.
+   (an AI agent on a person's behalf). `changemap feedback` prints a draft to start from
+   (`--kind arrow|screen|crash|idea|other`, `--title`, `--body-file`). It never reads the
+   user's repository, and `--send` files the issue only after the user types yes.
 2. **Search for a duplicate first:**
    `gh issue list --repo ankitkpandey1/changemap --search "short words about the problem"`
    If one matches, tell the user and offer to add a comment there instead.

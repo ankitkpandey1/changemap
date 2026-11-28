@@ -4,30 +4,68 @@ Thank you for helping. This file says how to set up, check your work and send a 
 
 ## Before you start
 
-Read `REQUIREMENTS.md` (what the tool must do; it wins), then `SPEC.md` (how). For a bug or
-an idea about the tool, open an issue first:
+Read [`REQUIREMENTS.md`](REQUIREMENTS.md) (what the tool must do; it wins), then
+[`SPEC.md`](SPEC.md) (how). For a bug or an idea about the tool, open an issue first:
 https://github.com/ankitkpandey1/changemap/issues/new/choose
 
-Security problems go through private reporting. See `SECURITY.md`.
+Security problems go through private reporting. See [`SECURITY.md`](SECURITY.md).
 
 ## Set up
 
-You need `git`, Python 3.9 or newer, [`uv`](https://docs.astral.sh/uv/), and Node 20 or newer
-for the page.
+You need `git`, Python 3.10 or newer, [`uv`](https://docs.astral.sh/uv/) (or `pip`), and Node 20
+or newer for the page.
 
     git clone https://github.com/ankitkpandey1/changemap
     cd changemap
-    uv tool install .          # installs the command from your clone
-    cd web && npm ci           # page dependencies
+    uv venv && uv pip install -e ".[dev]"     # or: python -m pip install -e ".[dev]"
+    cd web && npm ci                          # page dependencies
 
-## Build and check
+Users never need Node. Only the page's maintainers do.
 
-    cd web && npm run build    # types, then one HTML file in web/dist/
-    uv run pytest              # Python tests, once tests/ is in place
-    changemap doctor           # checks your set-up
+## Check your work
 
-Open the page in a real browser and click through what you changed. Run the tool twice on the
-same input: the output must be identical.
+Python (the same checks CI runs on Linux, macOS and Windows):
+
+    ruff check .
+    ruff format --check .
+    mypy
+    pytest
+
+The page (`web/`):
+
+    cd web
+    npm run typecheck
+    npm run lint
+    npm run format:check
+    npm run build        # types, then one HTML file in web/dist/index.html
+
+The built page ships inside the Python package as `src/changemap/page.html`. After you change
+`web/`, build it and copy `web/dist/index.html` over `src/changemap/page.html`.
+
+Then open the page in a real browser and click through what you changed. Run the tool twice on
+the same input: the output must be identical. `changemap doctor` checks your set-up.
+
+## Add a language
+
+A language is one adapter file. Everything after parsing (linking calls, the comparison, the
+flows, the page) works on language-neutral records and knows no language.
+
+1. Read the `Reader` contract in [`src/changemap/readers/base.py`](src/changemap/readers/base.py).
+   A reader has a `language`, its `extensions`, and the methods `is_test`, `module_name`,
+   `is_package`, `parse`, `finish` and `same_but_docs`.
+2. `parse(source: bytes)` returns a `Record`: the file's functions (`Func`, with signature, line
+   range, a hash of the syntax tree, its `Call`s and any entry point), imports, class members
+   and parents. It may depend only on the bytes it is given, because records are cached by the
+   file's content. Return `None` for a file that cannot be read.
+3. `finish(path, record)` adds what needs the path (relative imports, entry points named by
+   folders). It runs for every file, also for a cached record.
+4. Write `src/changemap/readers/yourlang.py`. The tree-sitter readers share helpers in
+   `readers/_treesitter.py`; the module docstring of an existing reader (for example `java.py`)
+   says how its names reach the linker. Add the grammar as a dependency in `pyproject.toml`,
+   with the reason in your pull request.
+5. Register the reader in `src/changemap/readers/__init__.py`.
+6. Add tests in `tests/readers/` with small fixtures you wrote, and add the language to
+   [`docs/languages.md`](docs/languages.md), the README table and the CHANGELOG.
 
 ## Rules
 
@@ -35,13 +73,15 @@ same input: the output must be identical.
   test, an example or a screenshot. Use public, permissively licensed projects or fixtures
   you wrote.
 - **Plain words** on every screen (Steve Krug, "Don't Make Me Think"). No marketing words.
-- **No model and no network** in the tool or the page.
+- **No model and no network** in the tool or the page. (The one exception is stated: fetching
+  from the git server you name, for `changemap URL` and `--remote`.)
 - **No verdicts.** The tool shows; it does not judge.
+- **Say what it could not follow.** Never drop a call silently.
 - **No new dependency** without a reason in the pull request.
 - **Say what is not built.** Mark anything missing as "not built yet" instead of describing
   it as present.
-- Keep the docs in step with the code: README, SPEC, REQUIREMENTS "Known gaps", CHANGELOG and
-  the skill.
+- Keep the docs in step with the code: README, SPEC, REQUIREMENTS "Known gaps", CHANGELOG,
+  `docs/` and the skill.
 
 ## Commits and pull requests
 
@@ -53,4 +93,4 @@ same input: the output must be identical.
 
 ## Conduct
 
-Be kind. See `CODE_OF_CONDUCT.md`.
+Be kind. See [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).

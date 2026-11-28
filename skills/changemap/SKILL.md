@@ -1,6 +1,6 @@
 ---
 name: changemap
-description: Make a clickable before/now map of a pull request, a branch, two commits or a plan, then answer questions about the change from its data file instead of reading the diff. Use when the user says "what does this PR do", "explain this PR", "map this change", "show me what changed", "how does this route run now", "draw the plan before you code", or hands you a changemap review-notes file, or wants to report a problem with changemap itself. Also use before reviewing any change over about 500 lines.
+description: Make a clickable before/now map of a pull request (by number or web address), a branch, two commits, the working tree or a plan, then answer questions about the change from its data file instead of reading the diff. Reads Python, TypeScript and JavaScript, Java, Rust, C and C++, and HTML templates. Use when the user says "what does this PR do", "explain this PR", "map this change", "show me what changed", "how does this route run now", "draw the plan before you code", "watch my changes", or hands you a changemap review-notes file, or wants to report a problem with changemap itself. Also use before reviewing any change over about 500 lines.
 license: Apache-2.0
 compatibility: Needs the changemap command (uv tool install changemap) and git. The GitHub command-line tool gh is optional; it is needed only for pull request numbers and for filing feedback.
 metadata:
@@ -22,16 +22,30 @@ Never give a verdict on the change. This skill is for understanding, not for rev
 
 Run `changemap --version`. If the command is missing, tell the user and offer
 `uv tool install changemap` (or `pipx install changemap`). Do not install without a yes.
-Run `changemap doctor` if anything fails.
+Run `changemap doctor` if anything fails: it prints the versions of changemap, Python, git and
+gh, and whether the page file is in the install.
 
 ## 2. Make the page
 
 Pick the line that matches what the user said. Always pass `--json` so you have the data file.
 
-- A pull request number: `changemap pr 123 --json /tmp/changemap.json --open`
+- A pull request number, inside a clone: `changemap pr 123 --json /tmp/changemap.json --open`
+- A pull request or compare link, no clone needed (GitHub, or a GitLab merge request):
+  `changemap https://github.com/OWNER/REPO/pull/123 --json /tmp/changemap.json --open`
+- Two commits on any git server, no clone: `changemap --remote URL BASE HEAD --json ...`
 - The current branch against the default branch: `changemap --json /tmp/changemap.json --open`
 - Two commits or refs: `changemap BASE HEAD --json /tmp/changemap.json --open`
 - Another folder: add `--repo DIR`. Another page path: add `--out FILE`.
+- To ignore the parse cache: add `--no-cache`. It is only a speed-up, never a source of wrong
+  answers.
+
+With a web address, the command fetches only the two commits and the source files it reads from
+the git server, into a throwaway folder in the user's cache. Say so if the user asks where the
+network is used. It never sends the user's code anywhere.
+
+Languages read: Python, TypeScript and JavaScript, Java, Rust, C and C++, and HTML templates.
+Files in any other language are ignored; if the change is mostly in one, tell the user the map
+will be thin.
 
 Tell the user, in one line, where the page is. The command prints the path.
 
@@ -75,9 +89,19 @@ When you propose a feature or a large change, draw the plan before writing code.
 4. When they hand back their Markdown notes, read it, change the plan, and draw it again.
 5. Start coding only when the user says the plan is accepted.
 
-Plan against built (marking each planned item built or not) is not built yet. Do not promise it.
+After the code exists, compare the plan with what was built:
+`changemap --plan plan.json BASE HEAD --open`. Each planned item is marked built, not found in
+the code, and the page lists what was built but never planned. Modules match by file path and
+functions by name, so a renamed item shows as not found.
 
-## 7. Act on review notes the user hands back
+## 7. Watch while you code
+
+When the user wants to follow your work as it happens, run `changemap --watch --open` in the
+background (`--port N` picks the port; add a commit to compare against it). The page redraws as
+files change, including uncommitted and untracked ones, and marks what just changed. Tell the
+user the address it prints. It serves on 127.0.0.1 only. Stop it when the user is done.
+
+## 8. Act on review notes the user hands back
 
 The page exports the reader's flags as Markdown. It starts with `# Review notes:` and has
 numbered items. Each item has a title, a `Where:` line and a note.
@@ -87,7 +111,7 @@ numbered items. Each item has a title, a `Where:` line and a note.
 3. Do not skip an item and do not argue the reader out of one. If an item is unclear, ask.
 4. Run changemap again on the new state and tell the user the new page path.
 
-## 8. Feedback about changemap itself
+## 9. Feedback about changemap itself
 
 If the user, or you, hit a problem with the tool (wrong or missing arrow, confusing screen,
 crash, idea), follow `references/feedback.md`. Draft the issue, search for duplicates, show the
