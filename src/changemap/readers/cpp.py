@@ -149,14 +149,21 @@ def _errors(root: Node) -> int:
     return count
 
 
+PLUS = re.compile(
+    rb"\bnamespace\b|\bclass\b|\btemplate\b|\bnullptr\b|\bstd::|\bpublic:|\busing\b|\bconstexpr\b|\bvirtual\b"
+)
+
+
 def _parse_tree(source: bytes) -> Node | None:
-    """The tree of the grammar with fewer errors: C++ first, since it reads most C too."""
+    """The tree of the grammar with fewer errors. A file with no sign of C++ is read as C first, the rest as C++
+    first; the other grammar is tried only when the first finds errors, so most files are parsed once."""
     cpp, c = _parsers()
-    root = cpp.parse(source).root_node
+    first, other = (cpp, c) if PLUS.search(source) else (c, cpp)
+    root = first.parse(source).root_node
     if root.has_error:
-        other = c.parse(source).root_node
-        if _errors(other) < _errors(root):
-            return other
+        second = other.parse(source).root_node
+        if _errors(second) < _errors(root):
+            return second
     return root
 
 
