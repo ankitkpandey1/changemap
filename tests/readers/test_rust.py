@@ -275,3 +275,25 @@ def test_digest_ignores_comments_and_layout_but_not_strings() -> None:
 
     assert digest('fn f() { g("a // b"); /* x */ }') == digest('fn f() {\n    g("a // b");  // x\n}')
     assert digest('fn f() { g("a  b"); }') != digest('fn f() { g("a b"); }')
+
+
+def test_routes_under_nest_and_scope_and_command_enums() -> None:
+    record = read(
+        """
+        fn app() -> Router {
+            Router::new().nest("/api", Router::new().route("/users", get(list))).route("/", get(home))
+        }
+        fn act() { App::new().service(web::scope("/v1").route("/y", web::get().to(why))) }
+        #[derive(Subcommand)]
+        enum Command { Check(CheckArgs), RunAll { x: u8 } }
+        fn dispatch(cmd: Command) {
+            match cmd { Command::Check(args) => check(args), Command::RunAll { x } => run_all(x) }
+        }
+        """
+    )
+    assert {label for kind, label, _ in record.routes if kind == "route"} == {
+        "GET /api/users", "GET /", "GET /v1/y"
+    }  # fmt: skip
+    assert {(label, call.name) for kind, label, call in record.routes if kind == "command"} == {
+        ("command check", "check"), ("command run-all", "run_all")
+    }  # fmt: skip

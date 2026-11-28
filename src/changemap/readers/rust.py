@@ -938,7 +938,7 @@ class _Scan:
         if func.type == "field_expression" and args is not None:
             method = ts.text(func.child_by_field_name("field"))
             if method == "route":
-                self._route(args)
+                self._route(args, node)
             elif method in ITEMS or method in PAIRS or method == "fold":
                 self._hints(func, method, args)
 
@@ -1006,31 +1006,59 @@ class _Scan:
 
     # --- routes and entry points ------------------------------------------------------------
 
-    def _route(self, args: Node) -> None:
+    def _prefix(self, node: Node) -> str:
+        """The path a route sits under: the `web::scope("/api")` it is chained on, and each
+        `.nest("/api", router)` whose router it is written in."""
+        prefix = ""
+        func = node.child_by_field_name("function")
+        while func is not None and func.type == "field_expression":  # `scope("/a").route(..)`
+            node = func.child_by_field_name("value") or node
+            func = node.child_by_field_name("function") if node.type == "call_expression" else None
+            if func is not None and ts.text(func).rsplit("::", 1)[-1] == "scope":
+                prefix = (_strings(node.child_by_field_name("arguments") or node) or [""])[0] + prefix
+        up = node.parent
+        while up is not None and up.type not in ("function_item", "closure_expression"):
+            call = up.parent
+            if up.type == "arguments" and call is not None and call.type == "call_expression":
+                func = call.child_by_field_name("function")
+                if (
+                    func is not None
+                    and func.type == "field_expression"
+                    and ts.text(func.child_by_field_name("field"))
+                    in (
+                        "nest",
+                        "nest_service",
+                    )
+                ):
+                    prefix = (_strings(up) or [""])[0] + prefix
+            up = up.parent
+        return prefix
+
+    def _route(self, args: Node, call_node: Node) -> None:
         """`.route("/x", get(handler))` of axum, and `.route("/x", web::get().to(handler))` of actix."""
         strings = _strings(args)
         if not strings:
             return
-        verb = ""
+        prefix = self._prefix(call_node)
+        found = []  # (name, handler, call) of each call in the arguments, the outermost first
         stack = [c for c in args.named_children if c.type != "string_literal"]
         while stack:
             node = stack.pop(0)
             stack[0:0] = node.named_children
-            if node.type != "call_expression":
-                continue
-            func = node.child_by_field_name("function")
-            name = ts.text(
-                func.child_by_field_name("field") if func is not None and func.type == "field_expression" else func
-            )
-            name = name.rsplit("::", 1)[-1]
-            first = (node.child_by_field_name("arguments") or node).named_children
-            if name in VERBS:
-                verb = name
-            handler = first[0] if first and first[0].type in ("identifier", "scoped_identifier") else None
-            if (name in VERBS or name == "to") and handler is not None and verb:
+            if node.type == "call_expression":
+                func = node.child_by_field_name("function")
+                if func is not None and func.type == "field_expression":
+                    func = func.child_by_field_name("field")
+                first = (node.child_by_field_name("arguments") or node).named_children
+                handler = first[0] if first and first[0].type in ("identifier", "scoped_identifier") else None
+                found.append((ts.text(func).rsplit("::", 1)[-1], handler, node))
+        verb = next((name for name, _, _ in reversed(found) if name in VERBS), "")
+        for name, handler, node in found:
+            method = name if name in VERBS else verb if name == "to" else ""
+            if method and handler is not None:
                 call = self._path_call(handler, ts.line(node) + self.base)
                 if call is not None:
-                    self.file.routes.append(("route", f"{verb.upper()} {strings[0]}", call))
+                    self.file.routes.append(("route", f"{method.upper()} {prefix}{strings[0]}", call))
 
     def _entry(self, name: str, attrs: list[Node], node: Node) -> tuple[str, str] | None:
         for attr in attrs:
