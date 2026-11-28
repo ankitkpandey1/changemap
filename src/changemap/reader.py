@@ -91,6 +91,7 @@ class Index:
                 self._included_by[target].append(mod)
         self._closures: dict[str, frozenset[str]] = {}
         self._sights: dict[str, frozenset[str]] = {}
+        self._reaches: dict[str, frozenset[str]] = {}
         self._routes: dict[tuple[str, str], list[str]] = defaultdict(list)
         self._link()
 
@@ -327,11 +328,33 @@ class Index:
             target = self._method(mod, held or base, name)
         if target:
             return target, False
-        # Receiver of unknown type: go by the method name if only one class has it.
+        # Receiver of unknown type: go by the method name, among the classes the caller could be holding.
         candidates = [] if name in self._builtins[mod] else methods.get((self._lang[mod], name), [])
+        candidates = [c for c in candidates if self._plausible(mod, base, c)]
         if not candidates:
             return None
         return (candidates[0], True) if len(candidates) == 1 else (None, False)
+
+    def _plausible(self, mod: str, base: str | None, qual: str) -> bool:
+        """Could a receiver called `base` in `mod` be an object of the class that has method `qual`? Yes when
+        that class is in the module itself or in one it imports, or is named like the receiver (`res` for `res`)."""
+        there, _, name = qual.partition(":")
+        if there == mod or there in self._reach(mod):
+            return True
+        owner, receiver = _letters(name.rsplit(".", 1)[0].rsplit(".", 1)[-1]), _letters((base or "").rsplit(".", 1)[-1])
+        return len(receiver) >= 3 and len(owner) >= 3 and (receiver in owner or owner in receiver)
+
+    def _reach(self, mod: str) -> frozenset[str]:
+        """The modules `mod` imports, and what its star imports make visible."""
+        found = self._reaches.get(mod)
+        if found is None:
+            reach = set(self._sight(mod))
+            for value in self._imports[mod].values():
+                module, _, member = value.rpartition(":")
+                named = self._modules(self._join(module, member), mod) if member else []
+                reach.update(named or self._modules(module, mod))
+            found = self._reaches[mod] = frozenset(reach)
+        return found
 
     def _by_name(self, mod: str, name: str) -> tuple[str | None, bool] | None:
         """A call `f()` or `new F()`: in the module, in what it imports, or in what it sees through star imports."""
@@ -358,6 +381,10 @@ class Index:
         if not found:
             return None
         return (found[0], False) if len(found) == 1 else (None, False)
+
+
+def _letters(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
 def _route_path(path: str) -> str:

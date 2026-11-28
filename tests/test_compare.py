@@ -92,7 +92,7 @@ def test_call_through_a_typed_parameter(project: Project) -> None:
 
 def test_call_guessed_by_a_unique_method_name(project: Project) -> None:
     base = project.commit({B: "class Svc:\n    def unique_name(self):\n        pass\n", A: "def run(s):\n    pass\n"})
-    head = project.commit({A: "def run(s):\n    s.unique_name()\n"})
+    head = project.commit({A: "from pkg.b import Svc\n\ndef run(s):\n    s.unique_name()\n"})
     data = compare(project, base, head)
     fn = function(data, A, "run")
     assert fn["ch"] == ["pkg.b · Svc.unique_name"]
@@ -101,10 +101,19 @@ def test_call_guessed_by_a_unique_method_name(project: Project) -> None:
     assert next(iter(data["edges"].values()))["guessed"] == [["run", "Svc.unique_name"]]
 
 
+def test_name_guess_needs_a_class_the_caller_could_hold(project: Project) -> None:
+    classes = "class Svc:\n    def work(self):\n        pass\n\nclass Other:\n    def work(self):\n        pass\n"
+    base = project.commit({B: classes + "def unique_name():\n    pass\n", A: "def run(s):\n    pass\n"})
+    head = project.commit({A: "def run(s, svc, other):\n    s.work()\n    svc.work()\n    other.work()\n"})
+    fn = function(compare(project, base, head), A, "run")
+    # `s` could be anything and the module is not imported; a receiver named like a class is a guess for it
+    assert fn["guessed"] == ["pkg.b · Other.work", "pkg.b · Svc.work"] and fn["missed"] == []
+
+
 def test_call_that_cannot_be_followed_is_counted_as_missed(project: Project) -> None:
     classes = "class One:\n    def work(self):\n        pass\n\nclass Two:\n    def work(self):\n        pass\n"
     base = project.commit({B: classes, A: "def run(s):\n    pass\n"})
-    head = project.commit({A: "def run(s):\n    s.work()\n"})
+    head = project.commit({A: "from pkg.b import One, Two\n\ndef run(s):\n    s.work()\n"})
     data = compare(project, base, head)
     fn = function(data, A, "run")
     assert fn["missed"] == ["s.work()"]
