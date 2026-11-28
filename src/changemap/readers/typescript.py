@@ -38,8 +38,8 @@ ROUTER = re.compile(r"(app|router|routes?|server|fastify|hono|koa)$", re.IGNOREC
 EMITTER = re.compile(r"(emitter|events?|bus|dispatcher|pubsub|hub)$", re.IGNORECASE)
 TEST_FILE = re.compile(r"\.(test|spec|unittest|e2e|bench|stories)\.[^./]+$")
 TEST_DIRS = {
-    "test", "tests", "spec", "specs", "__tests__", "__mocks__", "e2e", "cypress", "fixtures", "__fixtures__", "testdata",
-    "benchmark", "benchmarks",
+    "test", "tests", "spec", "specs", "__tests__", "__mocks__", "e2e", "cypress", "fixtures", "__fixtures__",
+    "testdata", "benchmark", "benchmarks",
 }  # fmt: skip
 GENERATED_DIRS = {"dist", "build", "node_modules", "vendor"}
 LAYOUT = frozenset({";", ",", '"', "'"})  # optional, or changed by a formatter
@@ -206,59 +206,15 @@ GLOBALS = frozenset(
 # Methods of strings, arrays, regular expressions, maps, promises, streams and loggers, which most objects
 # of a script have.
 BUILTINS = frozenset(
-    {
-        "map",
-        "filter",
-        "forEach",
-        "reduce",
-        "some",
-        "every",
-        "find",
-        "findIndex",
-        "includes",
-        "indexOf",
-        "slice",
-        "splice",
-        "push",
-        "pop",
-        "shift",
-        "unshift",
-        "concat",
-        "join",
-        "sort",
-        "reverse",
-        "flat",
-        "flatMap",
-        "then",
-        "catch",
-        "finally",
-        "toString",
-        "toJSON",
-        "valueOf",
-        "hasOwnProperty",
-        "length",
-        "call",
-        "apply",
-        "bind",
-        "next",
-        "emit",
-        "on",
-        "once",
-        "off",
-        "get",
-        "set",
-        "has",
-        "delete",
-        "keys",
-        "values",
-        "entries",
-        "add",
-        "clear",
-        *"charAt charCodeAt codePointAt split replace replaceAll match matchAll trim trimStart trimEnd startsWith".split(),
-        *"endsWith padStart padEnd repeat substring substr toLowerCase toUpperCase localeCompare normalize search at".split(),
-        *"exec test fill lastIndexOf findLast findLastIndex copyWithin toFixed toPrecision toLocaleString".split(),
-        *"log debug info warn error trace write end close pipe destroy pause resume then".split(),
-    }
+    """
+    map filter forEach reduce some every find findIndex includes indexOf slice splice push pop shift unshift concat
+    join sort reverse flat flatMap then catch finally toString toJSON valueOf hasOwnProperty length call apply bind
+    next emit on once off get set has delete keys values entries add clear
+    charAt charCodeAt codePointAt split replace replaceAll match matchAll trim trimStart trimEnd startsWith endsWith
+    padStart padEnd repeat substring substr toLowerCase toUpperCase localeCompare normalize search at exec test fill
+    lastIndexOf findLast findLastIndex copyWithin toFixed toPrecision toLocaleString
+    log debug info warn error trace write end close pipe destroy pause resume
+    """.split()
 )
 
 
