@@ -221,14 +221,14 @@ def test_unreadable_files_are_skipped_and_counted(project: Project) -> None:
         {
             "pkg/syntax.py": "def broken(:\n",
             "pkg/latin.py": b"# coding: utf-8\nname = '\xff\xfe'\n",
-            "pkg/nul.py": b"x = 1\0\n",
+            "pkg/zero_byte.py": b"x = 1\0\n",
             A: "def f():\n    return 1\n",
         }
     )
     data = compare(project, base, head)
     assert data["skipped"] == 3
     assert module(data, A)["status"] == "changed"
-    assert not any(m["file"] in ("pkg/syntax.py", "pkg/latin.py", "pkg/nul.py") for m in data["mods"].values())
+    assert not any(m["file"] in ("pkg/syntax.py", "pkg/latin.py", "pkg/zero_byte.py") for m in data["mods"].values())
 
 
 def test_same_input_gives_the_same_data(project: Project) -> None:
