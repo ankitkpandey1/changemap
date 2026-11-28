@@ -372,18 +372,23 @@ class Index:
             return target, False
         # Receiver of unknown type: go by the method name, among the classes the caller could be holding.
         candidates = [] if name in self._builtins[mod] else methods.get((self._lang[mod], name), [])
-        candidates = [c for c in candidates if self._plausible(mod, base, c)]
+        candidates = [c for c in candidates if self._plausible(mod, base, c, cls)]
         if not candidates:
             return None
         return (candidates[0], True) if len(candidates) == 1 else (None, False)
 
-    def _plausible(self, mod: str, base: str | None, qual: str) -> bool:
+    def _plausible(self, mod: str, base: str | None, qual: str, cls: str | None) -> bool:
         """Could a receiver called `base` in `mod` be an object of the class that has method `qual`? Yes when
-        that class is in the module itself or in one it imports, or is named like the receiver (`res` for `res`)."""
+        that class is in the module itself or in one it imports, or is named like the receiver (`res` for `res`).
+        Not when the receiver is a field or a call result and the class is the caller's own: `this.router.param()`
+        in a class with a `param` method hands the work to another object, it does not recurse."""
         there, _, name = qual.partition(":")
+        owner = name.rsplit(".", 1)[0]
+        if cls and owner == cls and there == mod and (base is None or base.startswith("self.")):
+            return False
         if there == mod or there in self._reach(mod):
             return True
-        owner, receiver = _letters(name.rsplit(".", 1)[0].rsplit(".", 1)[-1]), _letters((base or "").rsplit(".", 1)[-1])
+        owner, receiver = _letters(owner.rsplit(".", 1)[-1]), _letters((base or "").rsplit(".", 1)[-1])
         return len(receiver) >= 3 and len(owner) >= 3 and (receiver in owner or owner in receiver)
 
     def _reach(self, mod: str) -> frozenset[str]:

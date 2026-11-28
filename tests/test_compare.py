@@ -267,3 +267,9 @@ def test_typed_receiver_follows_the_one_class_that_implements_the_method(project
     counts = compare(project, base, head)["reader"]
     # `find` is defined by the one class that implements `Repo`; `Mine` may inherit `go` from a library parent
     assert (counts["followed"], counts["guessed"], counts["missed"]) == (1, 0, 0)
+
+
+def test_a_field_that_shares_a_method_name_with_its_own_class_is_not_a_recursion(project: Project) -> None:
+    base = project.commit({A: "class App:\n    def param(self, x):\n        pass\n"})
+    head = project.commit({A: "class App:\n    def param(self, x):\n        self.router.param(x)\n"})
+    assert compare(project, base, head)["reader"] == {"followed": 0, "guessed": 0, "missed": 0, "languages": ["Python"]}
