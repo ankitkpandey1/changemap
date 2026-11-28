@@ -1,14 +1,25 @@
 import type { Data, FnKind, Mod, Mode, Status } from "./types";
 
-/** Ids on the map: a package is "p:name", a module keeps its data id, a function is "f:module:name". */
+/**
+ * Ids on the map: a package is "p:name", a module keeps its data id, a class is "c:module:Class"
+ * and a function is "f:module:name".
+ */
 export const pkgId = (group: string) => "p:" + group;
 export const fnId = (mod: string, fn: string) => `f:${mod}:${fn}`;
+export const clsId = (mod: string, cls: string) => `c:${mod}:${cls}`;
 export const isPkg = (id: string) => id.startsWith("p:");
 export const isFn = (id: string) => id.startsWith("f:");
+export const isCls = (id: string) => id.startsWith("c:");
 export function parseFn(id: string): { mod: string; fn: string } {
   const i = id.indexOf(":", 2);
   return { mod: id.slice(2, i), fn: id.slice(i + 1) };
 }
+export function parseCls(id: string): { mod: string; cls: string } {
+  const { mod, fn } = parseFn(id);
+  return { mod, cls: fn };
+}
+/** The module a function or class box belongs to; null for packages and modules. */
+export const homeOf = (id: string) => (isFn(id) ? parseFn(id).mod : isCls(id) ? parseCls(id).mod : null);
 
 export interface Call {
   a: string;
@@ -57,8 +68,20 @@ export interface FnBox {
   index: number;
 }
 
+const fnCache = new WeakMap<Data, Map<string, FnBox[]>>();
+
 /** The functions drawn when a module is open: the changed ones, then unchanged ones that take part in a call. */
 export function fnsOf(data: Data, id: string): FnBox[] {
+  const per = fnCache.get(data) ?? new Map<string, FnBox[]>();
+  fnCache.set(data, per);
+  const hit = per.get(id);
+  if (hit) return hit;
+  const out = collectFns(data, id);
+  per.set(id, out);
+  return out;
+}
+
+function collectFns(data: Data, id: string): FnBox[] {
   const m = data.mods[id];
   const out: FnBox[] = m.fns.map((f, index) => ({ name: f.name, kind: f.kind, docs: !!f.docs_only, index }));
   const have = new Set(out.map((f) => f.name));
@@ -74,6 +97,58 @@ export function fnsOf(data: Data, id: string): FnBox[] {
   // steps of a flow are drawn too, so the path can be followed on the map
   for (const f of data.flows ?? []) for (const s of [...f.before, ...f.now]) add(s.m, s.fn);
   return out;
+}
+
+/** A module with more functions than this draws its methods inside a box for each class. */
+export const GROUP_AT = 12;
+
+/** "Class.method" belongs to "Class"; a plain name belongs to no class. */
+export function classOf(fn: string): string | null {
+  const i = fn.lastIndexOf(".");
+  return i > 0 ? fn.slice(0, i) : null;
+}
+
+/** The method name without its class, which is what the box inside a class shows. */
+export const methodOf = (fn: string) => fn.slice(fn.lastIndexOf(".") + 1);
+
+const classCache = new WeakMap<Data, Map<string, Map<string, FnBox[]>>>();
+
+/** The classes of a module, in the order they first appear, with their functions. Empty when the module is small. */
+export function classesOf(data: Data, id: string): Map<string, FnBox[]> {
+  const per = classCache.get(data) ?? new Map<string, Map<string, FnBox[]>>();
+  classCache.set(data, per);
+  const hit = per.get(id);
+  if (hit) return hit;
+  const out = new Map<string, FnBox[]>();
+  const fns = fnsOf(data, id);
+  if (fns.length > GROUP_AT)
+    for (const f of fns) {
+      const c = classOf(f.name);
+      if (c) out.set(c, [...(out.get(c) ?? []), f]);
+    }
+  per.set(id, out);
+  return out;
+}
+
+/** Added, deleted and changed functions among boxes; comment-only edits and unedited functions are left out. */
+export function fnTally(fns: FnBox[]) {
+  const c = { added: 0, removed: 0, changed: 0 };
+  for (const f of fns) {
+    if (f.docs || f.kind === "same") continue;
+    if (f.kind === "new") c.added++;
+    else if (f.kind === "gone") c.removed++;
+    else c.changed++;
+  }
+  return c;
+}
+
+/** What a closed class shows: the status that dominates inside it, as for a package. */
+export function clsStatus(fns: FnBox[]): Status {
+  if (fns.every((f) => f.kind === "new")) return "new";
+  if (fns.every((f) => f.kind === "gone")) return "gone";
+  const c = fnTally(fns);
+  if (!c.added && !c.removed && !c.changed) return "other";
+  return c.added > c.removed && c.added >= c.changed ? "new" : c.removed > c.added && c.removed >= c.changed ? "gone" : "changed";
 }
 
 export function modHidden(mode: Mode, status: Status) {
@@ -124,7 +199,7 @@ export function pkgLine(data: Data, ids: string[]) {
 
 export interface VNode {
   id: string;
-  kind: "pkg" | "mod" | "fn";
+  kind: "pkg" | "mod" | "cls" | "fn";
   label: string;
   open: boolean;
   children: VNode[];
@@ -135,13 +210,23 @@ export function tree(data: Data, open: Set<string>): VNode[] {
   const mod = (id: string): VNode => {
     const m = data.mods[id];
     const isOpen = open.has(id) && fnsOf(data, id).length > 0;
-    return {
-      id,
-      kind: "mod",
-      label: m.group ? m.leaf : m.name,
-      open: isOpen,
-      children: isOpen ? fnsOf(data, id).map((f) => ({ id: fnId(id, f.name), kind: "fn", label: f.name, open: false, children: [] })) : [],
-    };
+    return { id, kind: "mod", label: m.group ? m.leaf : m.name, open: isOpen, children: isOpen ? inside(id) : [] };
+  };
+  // functions and, in a big module, a box for each class, in the order they first appear
+  const inside = (id: string): VNode[] => {
+    const classes = classesOf(data, id);
+    const out: VNode[] = [];
+    const fn = (f: FnBox, short: boolean): VNode => ({ id: fnId(id, f.name), kind: "fn", label: short ? methodOf(f.name) : f.name, open: false, children: [] });
+    for (const f of fnsOf(data, id)) {
+      const c = classes.has(classOf(f.name) ?? "") ? classOf(f.name)! : null;
+      if (!c) out.push(fn(f, false));
+      else if (!out.some((n) => n.id === clsId(id, c))) {
+        const cid = clsId(id, c);
+        const isOpen = open.has(cid);
+        out.push({ id: cid, kind: "cls", label: c, open: isOpen, children: isOpen ? classes.get(c)!.map((x) => fn(x, true)) : [] });
+      }
+    }
+    return out;
   };
   const out: VNode[] = [];
   const seen = new Set<string>();
@@ -158,12 +243,19 @@ export function tree(data: Data, open: Set<string>): VNode[] {
   return out;
 }
 
-/** The box that stands for a function right now: itself, its module, or its package. */
+/** The box that stands for a function right now: itself, its class, its module, or its package. */
 export function rep(data: Data, open: Set<string>, modId: string, fn: string) {
   const m = data.mods[modId];
   if (m.group && !open.has(pkgId(m.group))) return pkgId(m.group);
   if (!open.has(modId) || fnsOf(data, modId).length === 0) return modId;
+  const c = classOf(fn);
+  if (c && classesOf(data, modId).has(c) && !open.has(clsId(modId, c))) return clsId(modId, c);
   return fnId(modId, fn);
+}
+
+/** The name a box goes by in words. */
+export function boxName(data: Data, id: string) {
+  return isPkg(id) ? id.slice(2) : isFn(id) ? parseFn(id).fn : isCls(id) ? parseCls(id).cls : data.mods[id].name;
 }
 
 export interface Arrow {
@@ -175,6 +267,8 @@ export interface Arrow {
   kept: number;
   /** how many of the calls were linked by method name only */
   guessed: number;
+  /** both ends are functions or classes of one module */
+  inner: boolean;
   calls: Call[];
 }
 
@@ -187,7 +281,7 @@ export function arrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
     const t = rep(data, open, c.b, c.fb);
     if (s === t) continue;
     const id = `${s}>${t}`;
-    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, calls: [] };
+    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, inner: homeOf(s) !== null && homeOf(s) === homeOf(t), calls: [] };
     if (c.when === "now") a.added++;
     else if (c.when === "before") a.gone++;
     else a.kept++;
@@ -198,10 +292,11 @@ export function arrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
   return [...out.values()].sort((x, y) => x.id.localeCompare(y.id));
 }
 
-/** Boxes that must be open for a module, or one of its functions, to be on the map. */
-export function reveal(data: Data, modId: string, fn: boolean): string[] {
+/** Boxes that must be open for a module, or one of its functions (given by name), to be on the map. */
+export function reveal(data: Data, modId: string, fn: string | boolean): string[] {
   const g = data.mods[modId]?.group;
-  return [...(g ? [pkgId(g)] : []), ...(fn ? [modId] : [])];
+  const c = typeof fn === "string" ? classOf(fn) : null;
+  return [...(g ? [pkgId(g)] : []), ...(fn ? [modId] : []), ...(c && classesOf(data, modId).has(c) ? [clsId(modId, c)] : [])];
 }
 
 export interface Part {

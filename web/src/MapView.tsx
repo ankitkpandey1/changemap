@@ -1,6 +1,7 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   Background,
+  BaseEdge,
   Controls,
   Handle,
   MarkerType,
@@ -8,13 +9,15 @@ import {
   Position,
   ReactFlow,
   useReactFlow,
+  useStoreApi,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
 import { ChevronDown, ChevronRight, Check, Flag } from "lucide-react";
-import type { Layout } from "./layout";
-import { arrows, fnHidden, fnsOf, isFn, modHidden, parseFn, pkgLine, pkgStatus, quiet, tally, tree, type VNode } from "./model";
+import { absolute, arrowWords, type Placed, type Pt } from "./layout";
+import { arrows, classesOf, clsStatus, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, tree, type VNode } from "./model";
 import type { Data, Mode, Status } from "./types";
 
 const MINI: Record<string, string> = { new: "#3fa565", gone: "#d6534a", changed: "#d9a300", other: "#b8c0cb" };
@@ -25,7 +28,7 @@ export interface Badge {
 }
 
 type BoxData = {
-  kind: "pkg" | "mod" | "fn";
+  kind: "pkg" | "mod" | "cls" | "fn";
   label: string;
   status: Status;
   /** colour on the minimap; a closed package takes the status that dominates inside it */
@@ -99,64 +102,138 @@ function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
         {d.flagged && <Flag size={13} className="flagged" aria-label="flagged" />}
         <Counts d={d} />
       </span>
-      {d.kind === "pkg" && <span className="box-line">{d.line}</span>}
-      {d.kind === "pkg" && <Bar d={d} />}
+      {(d.kind === "pkg" || d.kind === "cls") && <span className="box-line">{d.line}</span>}
+      {(d.kind === "pkg" || d.kind === "cls") && <Bar d={d} />}
       {badge}
     </div>
   );
 }
 
+type RouteData = { path: string; color: string; text?: string; at?: Pt };
+
+/** An arrow along a path worked out by the layout. */
+function RouteEdge({ id, data, style, markerEnd, interactionWidth }: EdgeProps<Edge<RouteData>>) {
+  const { path, color, text, at } = data!;
+  return (
+    <BaseEdge
+      id={id}
+      path={path}
+      style={style}
+      markerEnd={markerEnd}
+      interactionWidth={interactionWidth}
+      label={text}
+      labelX={at?.x}
+      labelY={at?.y}
+      labelShowBg
+      labelBgStyle={{ stroke: color }}
+      labelBgPadding={[7, 4]}
+      labelBgBorderRadius={9}
+    />
+  );
+}
+
 const nodeTypes = { box: BoxNode };
+const edgeTypes = { route: RouteEdge };
+
+/** Straight runs joined by rounded corners. */
+function rounded(pts: Pt[], r = 12) {
+  let d = `M${pts[0].x},${pts[0].y}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]];
+    const k = Math.min(r, Math.hypot(b.x - a.x, b.y - a.y) / 2, Math.hypot(c.x - b.x, c.y - b.y) / 2);
+    const u = (p: Pt) => {
+      const l = Math.hypot(p.x - b.x, p.y - b.y) || 1;
+      return { x: b.x + ((p.x - b.x) / l) * k, y: b.y + ((p.y - b.y) / l) * k };
+    };
+    const [p, q] = [u(a), u(c)];
+    d += ` L${p.x},${p.y} Q${b.x},${b.y} ${q.x},${q.y}`;
+  }
+  const end = pts[pts.length - 1];
+  return `${d} L${end.x},${end.y}`;
+}
+
+type Rect = { x: number; y: number; w: number; h: number };
+
+/** An arrow between two boxes of one list: out of the right side and back in, clear of the boxes between. */
+function bend(a: Rect, b: Rect) {
+  const [sx, sy, tx, ty] = [a.x + a.w, a.y + a.h / 2, b.x + b.w, b.y + b.h / 2];
+  const x = Math.max(sx, tx) + 16 + Math.min(Math.abs(ty - sy) * 0.04, 16);
+  return `M${sx},${sy} C${x},${sy} ${x},${ty} ${tx},${ty}`;
+}
+
+/** The smallest zoom at which a function name can still be read. */
+const READ = 0.8;
+/** Room kept free around what is brought into view: buttons at the top, the key at the bottom. */
+const INSET = { top: 56, right: 72, bottom: 96, left: 28 };
 
 interface Props {
   data: Data;
-  layout: Layout;
+  layout: Placed;
+  /** the boxes open in `layout` */
   open: Set<string>;
   mode: Mode;
   /** ids of boxes to keep lit; null lights everything */
   focus: Set<string> | null;
   picked: string | null;
+  /** the box the view is about, kept in sight when everything lit does not fit */
+  primary: string | null;
+  /** the view is a path: when it does not fit, start with `primary` at the top-left and let the reader follow it */
+  trail: boolean;
+  /** arrows between boxes of one module are drawn only when listed here */
+  inside: Set<string>;
   badges: Map<string, Badge>;
   seen: Set<string>;
   flagged: Set<string>;
   /** changes when the map should bring the lit boxes into view */
   fitKey: number;
+  /** false while the layout is older than the open boxes */
+  ready: boolean;
   onBox: (id: string) => void;
   onArrow: (id: string) => void;
   onNothing: () => void;
 }
 
-export function MapView({ data, layout, open, mode, focus, picked, badges, seen, flagged, fitKey, onBox, onArrow, onNothing }: Props) {
+export function MapView({ data, layout, open, mode, focus, picked, primary, trail, inside, badges, seen, flagged, fitKey, ready, onBox, onArrow, onNothing }: Props) {
   const flow = useReactFlow();
+  const store = useStoreApi();
+  const first = useRef(true);
+  const boxes = useMemo(() => absolute(layout.boxes), [layout]);
 
-  const { nodes, lit } = useMemo(() => {
+  const { nodes, lit, hidden } = useMemo(() => {
     const nodes: Node<BoxData>[] = [];
     const lit = new Set<string>();
+    const hidden = new Set<string>();
     const add = (n: VNode, parent?: string): boolean => {
-      const b = layout[n.id];
+      const b = layout.boxes[n.id];
       if (!b) return false;
       let d: Omit<BoxData, "dim" | "picked" | "seen" | "flagged" | "badge" | "kind" | "label" | "open">;
-      let hidden = false;
+      let gone = false;
       if (n.kind === "pkg") {
         const ids = Object.keys(data.mods).filter((k) => data.mods[k].group === n.label);
         const mods = ids.map((k) => data.mods[k]);
         const t = tally(mods);
         const all = (s: Status) => mods.every((m) => m.status === s);
         d = { status: all("new") ? "new" : all("gone") ? "gone" : "other", mini: pkgStatus(mods), canOpen: true, line: pkgLine(data, ids), ...t };
-        hidden = mods.every((m) => modHidden(mode, m.status));
+        gone = mods.every((m) => modHidden(mode, m.status));
+      } else if (n.kind === "cls") {
+        const { mod, cls } = parseCls(n.id);
+        const fns = classesOf(data, mod).get(cls)!;
+        const all = (k: string) => fns.every((f) => f.kind === k);
+        d = { status: all("new") ? "new" : all("gone") ? "gone" : "other", mini: clsStatus(fns), canOpen: true, line: `${fns.length} methods`, ...fnTally(fns) };
+        gone = fns.every((f) => fnHidden(mode, f.kind)) || modHidden(mode, data.mods[mod].status);
       } else if (n.kind === "mod") {
         const m = data.mods[n.id];
         const t = tally([m]);
         const fns = fnsOf(data, n.id).length;
         const status: Status = quiet(m) ? "other" : m.status;
         d = { status, mini: status, canOpen: fns > 0, line: m.status === "other" ? "not edited" : m.status === "new" ? "new module" : m.status === "gone" ? "deleted module" : quiet(m) ? "only comments changed" : "changed module", ...t };
-        hidden = modHidden(mode, m.status);
+        gone = modHidden(mode, m.status);
       } else {
         const { mod, fn } = parseFn(n.id);
         const f = fnsOf(data, mod).find((x) => x.name === fn)!;
         const status: Status = f.kind === "same" || f.docs ? "other" : f.kind === "new" ? "new" : f.kind === "gone" ? "gone" : "changed";
         d = { status, mini: status, canOpen: false, line: f.docs ? "only comments changed" : f.kind === "same" ? "not edited" : "", added: 0, removed: 0, changed: 0 };
-        hidden = fnHidden(mode, f.kind) || modHidden(mode, data.mods[mod].status);
+        gone = fnHidden(mode, f.kind) || modHidden(mode, data.mods[mod].status);
       }
       const at = nodes.length;
       nodes.push({
@@ -166,41 +243,40 @@ export function MapView({ data, layout, open, mode, focus, picked, badges, seen,
         parentId: parent,
         width: b.w,
         height: b.h,
-        hidden,
+        hidden: gone,
         draggable: false,
-        zIndex: n.kind === "pkg" ? 0 : n.kind === "mod" ? 1 : 2,
+        zIndex: { pkg: 0, mod: 1, cls: 2, fn: 3 }[n.kind],
         data: { ...d, kind: n.kind, label: n.label, open: n.open, dim: false, picked: picked === n.id, seen: seen.has(n.id), flagged: flagged.has(n.id), badge: badges.get(n.id) },
       });
       // a box is lit when it, or anything inside it, is in focus
       let on = !focus || focus.has(n.id);
       for (const c of n.children) on = add(c, n.id) || on;
       nodes[at].data.dim = !on;
-      if (on && !hidden) lit.add(n.id);
+      if (gone) hidden.add(n.id);
+      else if (on) lit.add(n.id);
       return on;
     };
     tree(data, open).forEach((n) => add(n));
-    return { nodes, lit };
+    return { nodes, lit, hidden };
   }, [data, layout, open, mode, focus, picked, badges, seen, flagged]);
 
   const edges = useMemo<Edge[]>(() => {
     return arrows(data, open, mode)
-      .filter((a) => layout[a.s] && layout[a.t])
+      .filter((a) => (a.inner ? inside.has(a.id) && boxes[a.s] && boxes[a.t] : layout.routes[a.id]))
       .map((a) => {
         const kind = a.added && a.gone ? "mixed" : a.added ? "now" : a.gone ? "before" : "both";
         const color = { mixed: "var(--amber-line)", now: "var(--green)", before: "var(--red)", both: "var(--edge)" }[kind];
         const on = !focus || (focus.has(a.s) && focus.has(a.t)) || (lit.has(a.s) && lit.has(a.t));
-        const words = [a.added && `${a.added} new`, a.gone && `${a.gone} gone`].filter(Boolean).join(" · ");
-        const both = !isFn(a.s) && !isFn(a.t);
+        const route = layout.routes[a.id];
+        const words = mode === "change" ? arrowWords(a) : "";
         return {
           id: a.id,
+          type: "route",
           source: a.s,
           target: a.t,
           zIndex: 5,
           interactionWidth: 22,
-          label: both && words && mode === "change" ? words : undefined,
-          labelShowBg: true,
-          labelBgPadding: [7, 4] as [number, number],
-          labelBgBorderRadius: 9,
+          data: { path: a.inner ? bend(boxes[a.s], boxes[a.t]) : rounded(route.points), color, text: words || undefined, at: route?.label },
           className: `arrow a-${kind}${on ? "" : " dim"}${picked === a.id ? " picked" : ""}`,
           style: {
             stroke: color,
@@ -211,25 +287,49 @@ export function MapView({ data, layout, open, mode, focus, picked, badges, seen,
           markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
         };
       });
-  }, [data, layout, open, mode, focus, picked, lit]);
+  }, [data, layout, boxes, open, mode, focus, picked, lit, inside]);
 
   // Bring what is lit into view, but only when asked: a click on the map must not move it.
+  // The picture is as large as the area allows. Lit boxes that cannot fit at a readable size
+  // give way to the box the view is about, and that gives way to its top-left corner.
   useEffect(() => {
-    const ids = focus ? [...focus].filter((id) => layout[id]) : [];
+    if (!ready) return;
     const t = setTimeout(() => {
-      flow.fitView({ nodes: ids.length ? ids.map((id) => ({ id })) : undefined, duration: 350, padding: ids.length ? 0.3 : 0.12, maxZoom: 1.15, minZoom: ids.length ? 0.6 : 0.1 });
+      const { width: W, height: H } = store.getState();
+      if (!W || !H) return;
+      const room = { w: W - INSET.left - INSET.right, h: H - INSET.top - INSET.bottom };
+      const around = (ids: string[]): Rect | null => {
+        const rs = ids.filter((id) => boxes[id] && !hidden.has(id)).map((id) => boxes[id]);
+        if (!rs.length) return null;
+        const [x, y] = [Math.min(...rs.map((r) => r.x)), Math.min(...rs.map((r) => r.y))];
+        return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y };
+      };
+      const zoomFor = (r: Rect, most: number) => Math.min(most, room.w / r.w, room.h / r.h);
+      let r = around(focus ? [...focus] : Object.keys(boxes).filter((id) => !layout.boxes[id].parent));
+      if (!r) return;
+      const most = focus ? 1.15 : 1.25;
+      let zoom = zoomFor(r, most);
+      let corner = false;
+      if (focus && zoom < READ) {
+        r = (primary && around([primary])) || r;
+        zoom = zoomFor(r, most);
+        if (zoom < READ || trail) [zoom, corner] = [READ, true];
+      }
+      const x = INSET.left - r.x * zoom + (corner ? 24 : (room.w - r.w * zoom) / 2);
+      const y = INSET.top - r.y * zoom + (corner ? 24 : (room.h - r.h * zoom) / 2);
+      flow.setViewport({ x, y, zoom }, { duration: first.current ? 0 : 350 });
+      first.current = false;
     }, 60);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitKey, layout]);
+  }, [fitKey, layout, ready]);
 
   return (
     <ReactFlow
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
-      fitView
-      fitViewOptions={{ padding: 0.12, maxZoom: 1.15 }}
+      edgeTypes={edgeTypes}
       minZoom={0.1}
       maxZoom={2.5}
       nodesDraggable={false}

@@ -98,6 +98,7 @@ export type View =
   | { kind: "overview" }
   | { kind: "pkg"; group: string }
   | { kind: "mod"; id: string }
+  | { kind: "cls"; id: string; name: string }
   | { kind: "fn"; id: string; index: number }
   | { kind: "link"; id: string }
   | { kind: "flows" }

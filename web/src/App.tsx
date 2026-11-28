@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { ArrowLeft, ArrowRight, Flag, GitCompareArrows, Maximize2, Moon, PanelRightOpen, Search, Sun, X } from "lucide-react";
 import { useFlags } from "./flags";
-import { layout, type Layout } from "./layout";
+import { layout, type Placed } from "./layout";
 import { MapView, type Badge } from "./MapView";
-import { allCalls, arrows, fnId, fnsOf, isFn, isPkg, packages, parseFn, parts, pkgId, rep, reveal } from "./model";
+import { allCalls, arrows, classesOf, classOf, clsId, fnId, fnsOf, isCls, isFn, isPkg, packages, parseCls, parseFn, parts, pkgId, rep, reveal } from "./model";
 import { Panel, searchHits } from "./Panel";
 import type { Data, Mode, Step, View } from "./types";
 
@@ -31,6 +31,8 @@ function toHash({ mode, view, panel }: Loc) {
         return `pkg/${view.group}`;
       case "mod":
         return `mod/${view.id}`;
+      case "cls":
+        return `cls/${view.id}/${encodeURIComponent(view.name)}`;
       case "fn":
         return `fn/${view.id}/${view.index}`;
       case "link":
@@ -56,6 +58,7 @@ function fromHash(hash: string, data: Data): Loc {
   let view: View = { kind: "overview" };
   if (kind === "pkg" && packages(data).has(a)) view = { kind, group: a };
   else if (kind === "mod" && data.mods[a]) view = { kind, id: a };
+  else if (kind === "cls" && data.mods[a] && classesOf(data, a).has(decodeURIComponent(b ?? ""))) view = { kind, id: a, name: decodeURIComponent(b) };
   else if (kind === "fn" && data.mods[a]?.fns[+b]) view = { kind, id: a, index: +b };
   else if (kind === "link" && a) view = { kind, id: decodeURIComponent(a) };
   else if (kind === "flows" || kind === "flags") view = { kind };
@@ -72,17 +75,19 @@ function needs(data: Data, view: View): string[] {
       return [pkgId(view.group)];
     case "mod":
       return [...reveal(data, view.id, false), view.id];
+    case "cls":
+      return [...reveal(data, view.id, true), clsId(view.id, view.name)];
     case "fn":
-      return reveal(data, view.id, true);
+      return reveal(data, view.id, data.mods[view.id].fns[view.index].name);
     case "flow": {
       const f = data.flows![view.index];
-      return [...f.before, ...f.now].flatMap((s) => (s.m ? reveal(data, s.m, true) : []));
+      return [...f.before, ...f.now].flatMap((s) => (s.m ? reveal(data, s.m, s.fn) : []));
     }
     case "part":
       return parts(data)[view.index].mods.flatMap((id) => reveal(data, id, false));
     case "link":
       // keep both ends of the arrow on the map
-      return view.id.split(">").flatMap((id) => (isPkg(id) ? [] : isFn(id) ? reveal(data, parseFn(id).mod, true) : data.mods[id] ? reveal(data, id, false) : []));
+      return view.id.split(">").flatMap((id) => (isPkg(id) ? [] : isFn(id) ? reveal(data, parseFn(id).mod, parseFn(id).fn) : isCls(id) ? reveal(data, parseCls(id).mod, true) : data.mods[id] ? reveal(data, id, false) : []));
     default:
       return [];
   }
@@ -119,6 +124,10 @@ function focusOf(data: Data, open: Set<string>, { view, mode }: Loc): Set<string
       s.add(modBox(view.id));
       around((m) => m === view.id);
       return s;
+    case "cls":
+      s.add(clsId(view.id, view.name));
+      around((m, f) => m === view.id && classOf(f) === view.name);
+      return s;
     case "fn": {
       const name = data.mods[view.id].fns[view.index].name;
       s.add(fnId(view.id, name));
@@ -145,6 +154,8 @@ function focusOf(data: Data, open: Set<string>, { view, mode }: Loc): Set<string
       return null;
   }
 }
+
+const sameSet = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((x) => b.has(x));
 
 function useSeen(key: string) {
   const [seen, setSeen] = useState<Set<string>>(() => {
@@ -178,7 +189,7 @@ export function App({ data }: { data: Data }) {
   const [pinned, setPinned] = useState<Set<string>>(() => new Set());
   const openKey = [...new Set([...pinned, ...needs(data, loc.view)])].sort().join(" ");
   const open = useMemo(() => new Set(openKey ? openKey.split(" ") : []), [openKey]);
-  const [lay, setLay] = useState<Layout | null>(null);
+  const [lay, setLay] = useState<Placed | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [seen, markSeen] = useSeen(`changemap:${data.bsha}:${data.hsha}`);
   const search = useRef<HTMLInputElement>(null);
@@ -245,6 +256,7 @@ export function App({ data }: { data: Data }) {
   useEffect(() => {
     const v = loc.view;
     if (v.kind === "mod") markSeen(v.id);
+    if (v.kind === "cls") markSeen(clsId(v.id, v.name));
     if (v.kind === "fn") markSeen(fnId(v.id, data.mods[v.id].fns[v.index].name));
   }, [loc, data, markSeen]);
 
@@ -274,18 +286,27 @@ export function App({ data }: { data: Data }) {
     if (isPkg(id)) {
       const group = id.slice(2);
       if (open.has(id)) {
-        close((x) => x === id || data.mods[x]?.group === group);
+        close((x) => x === id || data.mods[x]?.group === group || (isCls(x) && data.mods[parseCls(x).mod]?.group === group));
         go({ mode: loc.mode, view: { kind: "overview" } });
       } else {
         pin(id);
         go({ mode: loc.mode, view: { kind: "pkg", group } });
+      }
+    } else if (isCls(id)) {
+      const { mod, cls } = parseCls(id);
+      if (open.has(id)) {
+        close((x) => x === id);
+        go({ mode: loc.mode, view: { kind: "mod", id: mod } });
+      } else {
+        pin(...reveal(data, mod, true), id);
+        go({ mode: loc.mode, view: { kind: "cls", id: mod, name: cls } });
       }
     } else if (isFn(id)) {
       const { mod, fn } = parseFn(id);
       const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
       go({ mode: loc.mode, view: index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod } });
     } else if (open.has(id) && fnsOf(data, id).length) {
-      close((x) => x === id);
+      close((x) => x === id || (isCls(x) && parseCls(x).mod === id));
       const g = data.mods[id].group;
       go({ mode: loc.mode, view: g ? { kind: "pkg", group: g } : { kind: "overview" } });
     } else {
@@ -294,22 +315,36 @@ export function App({ data }: { data: Data }) {
     }
   };
 
-  const focus = useMemo(() => focusOf(data, open, loc), [data, open, loc]);
+  // The map is drawn from the layout, so what is lit and numbered is worked out for the boxes it was made for.
+  const drawn = lay?.open ?? open;
+  const focus = useMemo(() => focusOf(data, drawn, loc), [data, drawn, loc]);
   const badges = useMemo(() => {
     const out = new Map<string, Badge>();
     const count = { before: 0, now: 0 };
     for (const [s, side] of flowSteps(data, loc.view, loc.mode)) {
       const n = ++count[side];
       if (!s.m) continue;
-      const id = rep(data, open, s.m, s.fn);
+      const id = rep(data, drawn, s.m, s.fn);
       if (!out.has(id)) out.set(id, { n, side });
     }
     return out;
-  }, [data, open, loc]);
-  const arrow = useMemo(() => (loc.view.kind === "link" ? (arrows(data, open, loc.mode).find((a) => a.id === (loc.view as { id: string }).id) ?? null) : null), [data, open, loc]);
+  }, [data, drawn, loc]);
+  const arrow = useMemo(() => (loc.view.kind === "link" ? (arrows(data, drawn, loc.mode).find((a) => a.id === (loc.view as { id: string }).id) ?? null) : null), [data, drawn, loc]);
 
   const v = loc.view;
-  const picked = v.kind === "pkg" ? pkgId(v.group) : v.kind === "mod" ? v.id : v.kind === "fn" ? fnId(v.id, data.mods[v.id].fns[v.index].name) : v.kind === "link" ? v.id : null;
+  const picked = v.kind === "pkg" ? pkgId(v.group) : v.kind === "mod" ? v.id : v.kind === "cls" ? clsId(v.id, v.name) : v.kind === "fn" ? fnId(v.id, data.mods[v.id].fns[v.index].name) : v.kind === "link" ? v.id : null;
+  // Arrows between the functions of one module are drawn for the picked function and the steps of a flow only.
+  const inside = useMemo(() => {
+    const out = new Set<string>();
+    const fn = v.kind === "fn" ? data.mods[v.id].fns[v.index].name : null;
+    const steps = new Set(flowSteps(data, v, loc.mode).map(([s]) => `${s.m}\0${s.fn}`));
+    for (const a of arrows(data, drawn, loc.mode))
+      if (a.inner && (a.id === picked || a.calls.some((c) => (v.kind === "fn" && ((c.a === v.id && c.fa === fn) || (c.b === v.id && c.fb === fn))) || (steps.has(`${c.a}\0${c.fa}`) && steps.has(`${c.b}\0${c.fb}`))))) out.add(a.id);
+    return out;
+  }, [data, drawn, v, loc.mode, picked]);
+  // what to keep in sight when the lit boxes do not fit: the picked box, or the first step of a flow
+  const first = flowSteps(data, v, loc.mode).find(([s]) => s.m)?.[0];
+  const primary = v.kind === "flow" ? (first ? rep(data, drawn, first.m!, first.fn) : null) : picked;
   const short = (s: string) => s.slice(0, 7);
   const q = v.kind === "search" ? v.q : "";
   // The map has the whole width until something is clicked; details then open beside it.
@@ -374,14 +409,18 @@ export function App({ data }: { data: Data }) {
               <MapView
                 data={data}
                 layout={lay}
-                open={open}
+                open={lay.open}
                 mode={loc.mode}
                 focus={focus}
                 picked={picked}
+                primary={primary}
+                trail={v.kind === "flow"}
+                inside={inside}
                 badges={badges}
                 seen={seen}
                 flagged={flagged}
                 fitKey={fitKey}
+                ready={sameSet(lay.open, open)}
                 onBox={onBox}
                 onArrow={(id) => go({ mode: loc.mode, view: { kind: "link", id } })}
                 onNothing={() => go({ mode: loc.mode, view: { kind: "overview" } })}

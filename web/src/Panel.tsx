@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, ChevronLeft, ChevronRight, ClipboardCopy, Download, ExternalLink, Flag as FlagIcon, Layers, Route as RouteIcon, Trash2, Zap } from "lucide-react";
 import { toMarkdown, type Flags } from "./flags";
 import { Code, Diff, startLine } from "./Diff";
-import { allCalls, changedFns, fnId, packages, parts, pkgId, pkgLine, quiet, tally, type Arrow, type Call } from "./model";
+import { allCalls, boxName, changedFns, classesOf, clsId, fnId, fnTally, packages, parts, pkgId, pkgLine, quiet, tally, type Arrow, type Call } from "./model";
 import { WORD, type Data, type Flow, type Fn, type Mod, type Mode, type Step, type View } from "./types";
 
 interface Props {
@@ -18,7 +18,7 @@ interface Props {
 
 /** What a flag on the current view points at. */
 function target(data: Data, view: View, arrow: Arrow | null): { key: string; title: string; where: string } | null {
-  const name = (id: string) => (id.startsWith("p:") ? id.slice(2) : id.startsWith("f:") ? id.slice(id.indexOf(":", 2) + 1) : data.mods[id].name);
+  const name = (id: string) => boxName(data, id);
   switch (view.kind) {
     case "pkg":
       return { key: pkgId(view.group), title: `Package \`${view.group}\``, where: "" };
@@ -26,6 +26,8 @@ function target(data: Data, view: View, arrow: Arrow | null): { key: string; tit
       const m = data.mods[view.id];
       return { key: view.id, title: `Module \`${m.name}\` (${WORD[m.status]})`, where: m.file ?? "" };
     }
+    case "cls":
+      return { key: clsId(view.id, view.name), title: `Class \`${view.name}\` in \`${data.mods[view.id].name}\``, where: data.mods[view.id].file ?? "" };
     case "fn": {
       const m = data.mods[view.id];
       const f = m.fns[view.index];
@@ -398,6 +400,42 @@ function FnRow({ data, id, index, go }: { data: Data; id: string; index: number;
   );
 }
 
+/** Why no arrows are drawn between the functions of one module until one is picked. */
+function InsideNote({ data, id }: { data: Data; id: string }) {
+  if (!allCalls(data).some((c) => c.a === id && c.b === id)) return null;
+  return <p className="mut small">Arrows inside this module show when you pick a function.</p>;
+}
+
+function ClsView({ data, view, go }: Props & { view: { kind: "cls"; id: string; name: string } }) {
+  const m = data.mods[view.id];
+  const fns = classesOf(data, view.id).get(view.name) ?? [];
+  const t = fnTally(fns);
+  const real = fns.filter((f) => f.index >= 0 && !f.docs);
+  const words = [t.added && `${t.added} new`, t.removed && `${t.removed} deleted`, t.changed && `${t.changed} changed`, fns.length - real.length && `${fns.length - real.length} not edited`].filter(Boolean);
+  return (
+    <>
+      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, { kind: "mod", id: view.id }], [view.name, null]]} />
+      <h2>
+        <code>{view.name}</code>
+      </h2>
+      <p className="mut small">
+        Class in {m.name}
+        {m.file ? ` · ${m.file}` : ""}
+      </p>
+      <p className="sum">{n(fns.length, "method")}{words.length ? `: ${words.join(", ")}` : ""}.</p>
+      <InsideNote data={data} id={view.id} />
+      {real.length > 0 && (
+        <>
+          <h3>Methods that changed · click one to see its code</h3>
+          {real.map((f) => (
+            <FnRow key={f.index} data={data} id={view.id} index={f.index} go={go} />
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
 function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: string } }) {
   const m = data.mods[view.id];
   const [tab, setTab] = useState<"list" | "file">("list");
@@ -415,6 +453,7 @@ function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: string }
         <Tag kind={m.status}>{WORD[m.status]}</Tag> {m.file && <span className="mut small">{m.file}</span>}
       </p>
       <p className="sum">{summary(data, view.id)}.</p>
+      <InsideNote data={data} id={view.id} />
       {hasFile && <Tabs items={[["list", "Functions and calls"], ["file", "Whole file"]]} value={tab} onChange={setTab} />}
       {tab === "file" ? (
         <FileDiff m={m} />
@@ -541,7 +580,7 @@ function Walk({ data, view, go }: { data: Data; view: { id: string; index: numbe
         <ChevronLeft size={14} aria-hidden="true" /> Previous
       </button>
       <span className="mut small">
-        {at + 1} of {all.length} changed functions
+        Changed function {at + 1} of {all.length}
       </span>
       <button className="btn" disabled={at === all.length - 1} onClick={() => step(1)} title="Next changed function (j)">
         Next <ChevronRight size={14} aria-hidden="true" />
@@ -601,7 +640,7 @@ function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; in
 
 function LinkView({ data, arrow, go }: Props) {
   if (!arrow) return <p className="mut">This arrow is not on the map right now.</p>;
-  const name = (id: string) => (id.startsWith("p:") ? id.slice(2) : id.startsWith("f:") ? id.slice(id.indexOf(":", 2) + 1) : data.mods[id].name);
+  const name = (id: string) => boxName(data, id);
   const fn = (mod: string, f: string): View => {
     const index = data.mods[mod].fns.findIndex((x) => x.name === f);
     return index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod };
@@ -751,10 +790,24 @@ function FlowsView({ data, go }: Props) {
     <>
       <Crumbs go={go} items={[["All packages", { kind: "overview" }], ["How it runs", null]]} />
       <h2>How it runs · before and now</h2>
-      <p className="mut small">Routes, events and tasks that are new, moved, removed, or that run code this change edited.</p>
-      {(data.flows ?? []).map((_, i) => (
-        <FlowRow key={i} data={data} index={i} go={go} />
-      ))}
+      {data.flows?.length ? (
+        <>
+          <p className="mut small">Routes, events and tasks that are new, moved, removed, or that run code this change edited.</p>
+          {data.flows.map((_, i) => (
+            <FlowRow key={i} data={data} index={i} go={go} />
+          ))}
+        </>
+      ) : (
+        <>
+          <p>
+            Nothing to show here. The script found no web routes, background tasks or event listeners that this change touches, so there is no order of steps to draw.
+          </p>
+          <p className="mut">To see what the change does, click a package on the map to open it, or pick one of the “Biggest changes” in the summary.</p>
+          <button className="btn" onClick={() => go({ kind: "overview" })}>
+            Back to the summary
+          </button>
+        </>
+      )}
     </>
   );
 }
@@ -820,6 +873,8 @@ function Body(p: Props) {
       return <PkgView {...p} view={v} />;
     case "mod":
       return <ModView key={v.id} {...p} view={v} />;
+    case "cls":
+      return <ClsView key={v.id + v.name} {...p} view={v} />;
     case "fn":
       return <FnView {...p} view={v} />;
     case "link":

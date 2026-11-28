@@ -286,3 +286,8 @@ aside { position: relative; }
 .flag-title { font-weight: 600; overflow-wrap: anywhere; }
 .flag-item .linkish { display: inline-flex; align-items: center; gap: 5px; }
 .md { margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* classes: a box inside a module, opened in place like a package */
+.k-cls .box-name { font-size: 14px; }
+.shell.k-cls { background: var(--group); border-radius: 12px; }
+.shell.k-cls .shell-head .box-name { font-size: 13px; }
