@@ -19,6 +19,8 @@ How names are given to the linker in `changemap/reader.py`:
 from __future__ import annotations
 
 import functools
+import hashlib
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -344,7 +346,7 @@ class _Scan:
             qual=self.qual,
             cls=info.path,
             line=ts.line(node.child_by_field_name("name") or node),
-            digest=ts.digest(node),
+            digest=_digest(node),
             sig=self._sig(),
             start=ts.line(node),
             end=int(node.end_point[0]) + 1,
@@ -366,7 +368,7 @@ class _Scan:
             qual=self.qual,
             cls=self.info.path,
             line=ts.line(nodes[0]),
-            digest=ts.digest(*nodes),
+            digest=_digest(*nodes),
             sig="",
             start=ts.line(nodes[0]),
             end=max(int(n.end_point[0]) for n in nodes) + 1,
@@ -624,6 +626,21 @@ class _Scan:
             and len(params) == 1
             and ts.flat(_param_type(params[0])).removesuffix("[]") == "String"
         )
+
+
+TOKENS = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*[\s\S]*?\*/|\w+|[^\s\w]')
+
+
+def _digest(*nodes: Node) -> str:
+    """A hash of the code of these nodes that ignores comments and layout; the tokens come from one regex pass over
+    the text, much faster than walking the tree (the same check as `treesitter.digest`)."""
+    hasher = hashlib.sha1()
+    for node in nodes:
+        text = (node.text or b"").decode("utf-8", "replace")
+        for token in TOKENS.findall(text):
+            if token[:2] not in ("//", "/*"):
+                hasher.update(token.encode() + b"\0")
+    return hasher.hexdigest()[:10]
 
 
 def parse_source(source: bytes) -> Record | None:
