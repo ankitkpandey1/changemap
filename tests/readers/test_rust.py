@@ -74,17 +74,19 @@ def test_calls_and_types() -> None:
     """
     f = funcs(src)["S.run"]
     assert calls(f) == {
-        ("attr", "go", "self"), ("attr", "make", "self"), ("attr", "query", "db"), ("attr", "find", "svc"),
+        ("attr", "go", "self"), ("attr", "make", "self"), ("attr", "query", "self.db"), ("attr", "find", "svc"),
         ("attr", "start", "app"), ("attr", "build", "Repo"), ("attr", "save", "r"), ("attr", "help", "util"),
         ("attr", "all", "crate::users"), ("name", "plain", None),
     }  # fmt: skip
-    assert f.types == {"svc": "Svc", "app": "App", "Repo": "Repo", "r": "Repo"}  # `db` is a member of S
+    assert f.types == {"svc": "Svc", "app": "App", "r": "=Repo.build()"}  # `db` is a member of S
     assert read(src).members == {"S": {"db": "Db"}}
 
 
 def test_calls_in_closures_and_arguments_belong_to_the_function() -> None:
     f = funcs('fn f() { let c = |a: u8| inner(a); tokio::spawn(work(1)); println!("{}", hidden()); }')["f"]
-    assert calls(f) == {("name", "inner", None), ("attr", "spawn", "tokio"), ("name", "work", None)}
+    assert calls(f) == {
+        ("name", "inner", None), ("attr", "spawn", "tokio"), ("name", "work", None), ("name", "hidden", None),
+    }  # fmt: skip  # a macro's arguments are read too
 
 
 def test_functions_of_an_inline_module_call_each_other_by_name() -> None:
