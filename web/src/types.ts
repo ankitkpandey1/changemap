@@ -59,19 +59,37 @@ export interface Data {
   hsha: string;
   hidden: number;
   counts: { new: number; gone: number; changed: number };
+  flows?: Flow[];
 }
 
-export type RouteKey = "gone" | "added" | "touched";
+export interface Step {
+  /** module id on the map, or null when the module is not drawn */
+  m: string | null;
+  mod: string;
+  fn: string;
+  /** depth in the call tree: 0 is the entry point */
+  d: number;
+  /** same on both sides, changed, or only on this side */
+  st: "same" | "changed" | "only";
+}
+
+export interface Flow {
+  label: string;
+  kind: "route" | "task" | "event";
+  state: "added" | "removed" | "moved" | "touched";
+  before: Step[];
+  now: Step[];
+}
 
 export type View =
   | { kind: "overview" }
+  | { kind: "pkg"; group: string }
   | { kind: "mod"; id: string }
   | { kind: "fn"; id: string; index: number }
   | { kind: "link"; id: string }
-  | { kind: "routes"; key: RouteKey }
-  | { kind: "flow"; key: RouteKey; index: number }
-  | { kind: "first" }
-  | { kind: "names" }
+  | { kind: "flows" }
+  | { kind: "flow"; index: number }
+  | { kind: "part"; index: number }
   | { kind: "search"; q: string };
 
 export const WORD: Record<Status | FnKind, string> = {
@@ -82,19 +100,3 @@ export const WORD: Record<Status | FnKind, string> = {
   sig: "signature changed",
   body: "code inside changed",
 };
-
-export const ROUTE_LIST: Record<RouteKey, { title: string; field: "gone_routes" | "new_routes" | "touched_routes" }> = {
-  gone: { title: "API routes removed", field: "gone_routes" },
-  added: { title: "API routes added", field: "new_routes" },
-  touched: { title: "Routes that call changed code directly", field: "touched_routes" },
-};
-
-export function counts(m: Mod) {
-  const c = { added: 0, removed: 0, changed: 0 };
-  for (const f of m.fns) {
-    if (f.kind === "new") c.added++;
-    else if (f.kind === "gone") c.removed++;
-    else c.changed++;
-  }
-  return c;
-}

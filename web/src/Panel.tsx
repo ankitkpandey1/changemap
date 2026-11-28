@@ -1,71 +1,70 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { ArrowRight, ChevronRight, ExternalLink, Layers, Route as RouteIcon, Zap } from "lucide-react";
 import { Code, Diff } from "./Diff";
-import { hiddenIn } from "./MapView";
-import { counts, ROUTE_LIST, WORD, type Data, type Fn, type Mod, type Mode, type Route, type RouteKey, type View } from "./types";
+import { allCalls, packages, parts, pkgLine, quiet, tally, type Arrow, type Call } from "./model";
+import { WORD, type Data, type Flow, type Fn, type Mod, type Mode, type Step, type View } from "./types";
 
 interface Props {
   data: Data;
   view: View;
   mode: Mode;
   seen: Set<string>;
-  go: (v: View) => void;
+  /** the arrow that was clicked, when the view is a link */
+  arrow: Arrow | null;
+  go: (view: View) => void;
 }
 
-const RANK = { new: 0, gone: 1, changed: 2, other: 3 } as const;
+const n = (k: number, one: string, many = one + "s") => `${k} ${k === 1 ? one : many}`;
 
-/** Modules the change touched, biggest change first. Never alphabetical. */
-export function readingOrder(data: Data) {
-  return Object.keys(data.mods)
-    .filter((id) => data.mods[id].status !== "other")
-    .sort((a, b) => {
-      const x = data.mods[a];
-      const y = data.mods[b];
-      return RANK[x.status] - RANK[y.status] || y.fns.length - x.fns.length || x.name.localeCompare(y.name);
-    });
-}
-
-export function firstLinks(data: Data) {
-  return Object.keys(data.edges).filter((id) => data.edges[id].first);
-}
-
-export function namedMods(data: Data) {
-  return Object.keys(data.mods).filter((id) => data.mods[id].consts.length > 0);
-}
-
-export function searchMods(data: Data, q: string) {
-  const s = q.trim().toLowerCase();
-  if (!s) return [];
-  return Object.keys(data.mods).filter((id) => {
-    const m = data.mods[id];
-    return m.name.toLowerCase().includes(s) || m.fns.some((f) => f.name.toLowerCase().includes(s));
-  });
-}
-
-function Tag({ kind }: { kind: keyof typeof WORD }) {
-  return <span className={`tag t-${kind}`}>{WORD[kind]}</span>;
+function Counts({ mods }: { mods: Mod[] }) {
+  const c = tally(mods);
+  return (
+    <span className="row-right">
+      {c.added > 0 && <span className="c-add">+{c.added}</span>}
+      {c.removed > 0 && <span className="c-del">−{c.removed}</span>}
+      {c.changed > 0 && <span className="c-chg">~{c.changed}</span>}
+    </span>
+  );
 }
 
 function Row({ onClick, children, right }: { onClick: () => void; children: ReactNode; right?: ReactNode }) {
   return (
     <button className="row" onClick={onClick}>
       <span className="row-main">{children}</span>
-      {right && <span className="row-right">{right}</span>}
+      {right}
+      <ChevronRight size={16} className="row-go" aria-hidden="true" />
     </button>
+  );
+}
+
+function Tag({ kind, children }: { kind: string; children: ReactNode }) {
+  return <span className={`tag t-${kind}`}>{children}</span>;
+}
+
+function ModRow({ data, id, go }: { data: Data; id: string; go: Props["go"] }) {
+  const m = data.mods[id];
+  return (
+    <Row onClick={() => go({ kind: "mod", id })} right={<Counts mods={[m]} />}>
+      <i className={`dot d-${quiet(m) ? "other" : m.status}`} />
+      <code>{m.name}</code>
+      {m.status !== "changed" && m.status !== "other" && <span className="mut">{WORD[m.status]}</span>}
+      {quiet(m) && <span className="mut">only comments</span>}
+    </Row>
   );
 }
 
 function Crumbs({ items, go }: { items: [string, View | null][]; go: Props["go"] }) {
   return (
     <nav className="crumbs" aria-label="Where you are">
-      {items.map(([label, v], i) => (
+      {items.map(([label, view], i) => (
         <span key={i}>
-          {i > 0 && <span className="sep">›</span>}
-          {v ? (
-            <button className="linkish" onClick={() => go(v)}>
+          {i > 0 && <ChevronRight size={13} aria-hidden="true" />}
+          {view ? (
+            <button className="linkish" onClick={() => go(view)}>
               {label}
             </button>
           ) : (
-            <span>{label}</span>
+            <b>{label}</b>
           )}
         </span>
       ))}
@@ -73,202 +72,277 @@ function Crumbs({ items, go }: { items: [string, View | null][]; go: Props["go"]
   );
 }
 
-function Source({ data, file, line, side }: { data: Data; file: string | null; line: number | null; side: "before" | "now" }) {
-  if (!data.repo || !file) return null;
-  const sha = side === "before" ? data.bsha : data.hsha;
-  return (
-    <a className="src" href={`${data.repo}/blob/${sha}/${file}${line ? "#L" + line : ""}`} target="_blank" rel="noreferrer">
-      Open the code {side === "before" ? "as it was" : "as it is now"} ↗
-    </a>
-  );
+/** A gone module and a new one in the same package that share function names: the code moved. */
+function moves(data: Data) {
+  const out: { from: string; to: string; shared: number }[] = [];
+  for (const [a, ma] of Object.entries(data.mods)) {
+    if (ma.status !== "gone") continue;
+    const names = new Set(ma.fns.map((f) => f.name));
+    for (const [b, mb] of Object.entries(data.mods)) {
+      const shared = mb.fns.filter((f) => names.has(f.name)).length;
+      if (mb.status === "new" && mb.group === ma.group && shared) out.push({ from: a, to: b, shared });
+    }
+  }
+  return out;
 }
 
-function ModRow({ data, id, seen, go, right }: { data: Data; id: string; seen: Set<string>; go: Props["go"]; right?: ReactNode }) {
-  const m = data.mods[id];
-  const c = counts(m);
+function flowWord(f: Flow) {
+  return { added: "new", removed: "removed", moved: "moved to another module", touched: "runs changed code" }[f.state];
+}
+
+function FlowRow({ data, index, go }: { data: Data; index: number; go: Props["go"] }) {
+  const f = data.flows![index];
   return (
-    <Row
-      onClick={() => go({ kind: "mod", id })}
-      right={
-        right ?? (
-          <>
-            {c.added > 0 && <span className="c-add">+{c.added}</span>}
-            {c.removed > 0 && <span className="c-del">−{c.removed}</span>}
-            {c.changed > 0 && <span className="c-chg">~{c.changed}</span>}
-          </>
-        )
-      }
-    >
-      <span className={`dot d-${m.status}`} />
-      <code>{m.name}</code>
-      {seen.has(id) && <span className="seen">✓</span>}
+    <Row onClick={() => go({ kind: "flow", index })} right={<span className={`when w-${f.state}`}>{flowWord(f)}</span>}>
+      {f.kind === "route" ? <RouteIcon size={14} aria-hidden="true" /> : <Zap size={14} aria-hidden="true" />}
+      <span className="route">{f.label}</span>
     </Row>
   );
 }
 
-function Overview({ data, seen, go }: Props) {
-  const order = readingOrder(data);
-  const first = firstLinks(data).length;
-  const names = namedMods(data).length;
-  const left = order.filter((id) => !seen.has(id)).length;
-  const fact = (n: number, text: string, v: View, cls = "") =>
-    n > 0 && (
-      <button className={`fact ${cls}`} onClick={() => go(v)}>
-        <b>{n}</b>
-        <span>{text}</span>
-      </button>
-    );
+function Overview({ data, go }: Props) {
+  const mods = Object.values(data.mods);
+  const flows = data.flows ?? [];
+  const docs = tally(mods).docs;
+  const newPkgs = [...packages(data)].filter(([, ids]) => ids.every((id) => data.mods[id].status === "new"));
+  const ps = parts(data);
+  const size = (m: Mod) => m.fns.filter((f) => !f.docs_only).length;
+  const big = Object.keys(data.mods)
+    .filter((id) => size(data.mods[id]) > 0)
+    .sort((a, b) => size(data.mods[b]) - size(data.mods[a]) || a.localeCompare(b))
+    .slice(0, 6);
+  const count = (s: Flow["state"]) => flows.filter((f) => f.state === s).length;
   return (
     <>
       <h2>What this change does</h2>
-      <p className="mut">Click a number, a box or an arrow to see more.</p>
-      <div className="facts">
-        <div className="fact f-new static">
-          <b>{data.counts.new}</b>
-          <span>new modules</span>
-        </div>
-        <div className="fact f-gone static">
-          <b>{data.counts.gone}</b>
-          <span>modules deleted</span>
-        </div>
-        <div className="fact f-changed static">
-          <b>{data.counts.changed}</b>
-          <span>modules changed</span>
-        </div>
-        {fact(first, "links made for the first time", { kind: "first" })}
-        {fact(data.gone_routes.length, "API routes removed", { kind: "routes", key: "gone" })}
-        {fact(data.new_routes.length, "API routes added", { kind: "routes", key: "added" })}
-        {fact(data.touched_routes.length, "routes that call changed code directly", { kind: "routes", key: "touched" })}
-        {fact(names, "modules with new named values", { kind: "names" })}
-      </div>
-      <h3>
-        Start here <span className="mut plain">· biggest change first · {left} of {order.length} not looked at yet</span>
-      </h3>
-      {order.map((id) => (
-        <ModRow key={id} data={data} id={id} seen={seen} go={go} />
+      <p className="mut small">Worked out from the code of the two commits. No AI wrote this.</p>
+      <ul className="story">
+        <li>
+          <b>{data.counts.new}</b> modules are new, <b>{data.counts.gone}</b> deleted, <b>{data.counts.changed}</b> changed.
+        </li>
+        {moves(data).map((m) => (
+          <li key={m.from + m.to}>
+            <code>{data.mods[m.from].name}</code> is deleted. {n(m.shared, "function")} with the same name now{" "}
+            {m.shared === 1 ? "lives" : "live"} in the new <code>{data.mods[m.to].name}</code>.
+          </li>
+        ))}
+        {newPkgs.map(([g, ids]) => (
+          <li key={g}>
+            New package <code>{g}</code> with {n(ids.length, "module")}.
+          </li>
+        ))}
+        {flows.length > 0 && (
+          <li>
+            {[count("added") && `${n(count("added"), "entry point")} new`, count("moved") && `${count("moved")} moved`, count("removed") && `${count("removed")} removed`, count("touched") && `${count("touched")} run changed code`]
+              .filter(Boolean)
+              .join(", ")}
+            .
+          </li>
+        )}
+        {docs > 0 && <li>{n(docs, "function")} changed only in comments. They are drawn grey.</li>}
+      </ul>
+
+      {ps.length > 1 && (
+        <>
+          <h3>Parts of this change</h3>
+          <p className="mut small">Modules joined by a new or removed call. Click one to light it up on the map.</p>
+          <div className="cards">
+            {ps.map((p, i) => (
+              <button key={i} className="card" onClick={() => go({ kind: "part", index: i })}>
+                <Layers size={15} aria-hidden="true" />
+                <span className="card-main">
+                  <b>{p.label}</b>
+                  <span className="mut">{n(p.mods.length, "module")}</span>
+                </span>
+                <Counts mods={p.mods.map((id) => data.mods[id])} />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {flows.length > 0 && (
+        <>
+          <h3>How it runs · before and now</h3>
+          {flows.slice(0, 5).map((_, i) => (
+            <FlowRow key={i} data={data} index={i} go={go} />
+          ))}
+          {flows.length > 5 && (
+            <button className="more" onClick={() => go({ kind: "flows" })}>
+              All {flows.length} routes and events <ArrowRight size={14} aria-hidden="true" />
+            </button>
+          )}
+        </>
+      )}
+
+      <h3>Biggest changes</h3>
+      {big.map((id) => (
+        <ModRow key={id} data={data} id={id} go={go} />
       ))}
-      <h3>How this page was made</h3>
-      <p className="mut">
-        A script compared the two commits. No AI model was used, so it costs no tokens. {data.hidden} links that are the
-        same before and now are left out to keep the map readable. Calls made through a variable or a passed-in object
-        may be missing.
-      </p>
     </>
   );
 }
 
-/** One computed line: what happened to this module. */
+function PkgView({ data, view, go }: Props & { view: { kind: "pkg"; group: string } }) {
+  const ids = packages(data).get(view.group) ?? [];
+  return (
+    <>
+      <Crumbs go={go} items={[["All packages", { kind: "overview" }], [view.group, null]]} />
+      <h2>
+        <code>{view.group}</code>
+      </h2>
+      <p className="sum">{pkgLine(data, ids)}</p>
+      <h3>Modules</h3>
+      {ids.map((id) => (
+        <ModRow key={id} data={data} id={id} go={go} />
+      ))}
+    </>
+  );
+}
+
 function summary(data: Data, id: string) {
   const m = data.mods[id];
-  const n = (k: number, one: string, many = one + "s") => `${k} ${k === 1 ? one : many}`;
-  const parts: string[] = [];
+  const out: string[] = [];
   const real = m.fns.filter((f) => !f.docs_only);
   const docs = m.fns.length - real.length;
   const by = (k: string) => real.filter((f) => f.kind === k).length;
-  if (m.status === "new") parts.push(`New file with ${n(m.fns.length, "function")}`);
-  else if (m.status === "gone") parts.push(`File deleted, with its ${n(m.fns.length, "function")}`);
+  if (m.status === "new") out.push(`New file with ${n(m.fns.length, "function")}`);
+  else if (m.status === "gone") out.push(`File deleted, with its ${n(m.fns.length, "function")}`);
   else {
-    if (by("new")) parts.push(`${n(by("new"), "function")} added`);
-    if (by("gone")) parts.push(`${n(by("gone"), "function")} removed`);
-    if (by("sig")) parts.push(`${n(by("sig"), "signature")} changed`);
-    if (by("body")) parts.push(`${n(by("body"), "function")} edited inside`);
-    if (docs) parts.push(`${n(docs, "function")} with only comments changed`);
-    if (!m.fns.length && m.status === "changed") parts.push("Changed outside any function (imports, settings or class fields)");
+    if (by("new")) out.push(`${n(by("new"), "function")} added`);
+    if (by("gone")) out.push(`${n(by("gone"), "function")} removed`);
+    if (by("sig")) out.push(`${n(by("sig"), "signature")} changed`);
+    if (by("body")) out.push(`${n(by("body"), "function")} edited inside`);
+    if (docs) out.push(`${n(docs, "function")} with only comments changed`);
   }
-  const inc = Object.values(data.edges).filter((e) => e.b === id);
-  const out = Object.values(data.edges).filter((e) => e.a === id);
-  const w = (list: typeof inc, when: string) => list.filter((e) => e.when === when).length;
-  if (m.status === "changed") {
-    if (w(inc, "now")) parts.push(`${n(w(inc, "now"), "new caller")}`);
-    if (w(inc, "before")) parts.push(`${n(w(inc, "before"), "caller")} gone`);
-    if (w(out, "now")) parts.push(`calls ${n(w(out, "now"), "module")} it did not call before`);
-    if (w(out, "before")) parts.push(`stopped calling ${n(w(out, "before"), "module")}`);
-  }
-  return parts.join(" · ") + ".";
+  const calls = allCalls(data).filter((c) => c.b === id && c.a !== id);
+  const added = calls.filter((c) => c.when === "now").length;
+  const gone = calls.filter((c) => c.when === "before").length;
+  if (added) out.push(`${n(added, "new caller")}`);
+  if (gone) out.push(`${n(gone, "caller")} removed`);
+  return out.join("; ") || "Not edited";
 }
 
-function FnRow({ f, onClick }: { f: Fn; onClick: () => void }) {
+function CallList({ data, calls, side, go, own }: { data: Data; calls: Call[]; side: "a" | "b"; go: Props["go"]; own?: boolean }) {
+  if (!calls.length) return <p className="mut">None found.</p>;
+  const order = { now: 0, before: 1, both: 2 };
   return (
-    <Row onClick={onClick}>
-      <code className="fn-name">{f.name}</code>
+    <>
+      {[...calls]
+        .sort((x, y) => order[x.when] - order[y.when])
+        .map((c, i) => {
+          const mod = side === "a" ? c.a : c.b;
+          const fn = side === "a" ? c.fa : c.fb;
+          const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
+          return (
+            <Row
+              key={i}
+              onClick={() => go(index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod })}
+              right={<span className={`when w-${c.when}`}>{c.when === "now" ? "new call" : c.when === "before" ? "call removed" : "as before"}</span>}
+            >
+              {own && side === "b" && (
+                <>
+                  <code>{c.fa}</code>
+                  <ArrowRight size={13} aria-label="calls" />
+                </>
+              )}
+              <span className="mut">{data.mods[mod].name}</span>
+              <code>{fn}</code>
+              {own && side === "a" && (
+                <>
+                  <ArrowRight size={13} aria-label="calls" />
+                  <code>{c.fb}</code>
+                </>
+              )}
+            </Row>
+          );
+        })}
+    </>
+  );
+}
+
+function FnRow({ data, id, index, go }: { data: Data; id: string; index: number; go: Props["go"] }) {
+  const f = data.mods[id].fns[index];
+  return (
+    <Row onClick={() => go({ kind: "fn", id, index })} right={<Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments" : WORD[f.kind]}</Tag>}>
+      <code>{f.name}</code>
       {f.route && <span className="route">{f.route}</span>}
-      {f.docs_only ? <span className="tag">only comments changed</span> : <Tag kind={f.kind} />}
     </Row>
   );
 }
 
-function ModView({ data, view, mode, seen, go }: Props & { view: { kind: "mod"; id: string } }) {
-  const m: Mod = data.mods[view.id];
-  const main = m.fns.map((f, i) => [f, i] as const).filter(([f]) => f.main);
-  const helpers = m.fns.map((f, i) => [f, i] as const).filter(([f]) => !f.main);
-  const links = Object.entries(data.edges);
-  const out = links.filter(([, e]) => e.a === view.id);
-  const inc = links.filter(([, e]) => e.b === view.id);
-  const linkRow = (id: string, other: string) => {
-    const e = data.edges[id];
-    const word = e.when === "now" ? "new" : e.when === "before" ? "removed" : "before and now";
-    return (
-      <ModRow
-        key={id}
-        data={data}
-        id={other}
-        seen={seen}
-        go={() => go({ kind: "link", id })}
-        right={<span className={`when w-${e.when}`}>{word + (e.first ? " · first time" : "")}</span>}
-      />
-    );
-  };
+function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: string } }) {
+  const m = data.mods[view.id];
+  const real = m.fns.map((f, i) => [f, i] as const).filter(([f]) => !f.docs_only);
+  const docs = m.fns.map((f, i) => [f, i] as const).filter(([f]) => f.docs_only);
+  const calls = allCalls(data);
   return (
     <>
-      <Crumbs items={[["Overview", { kind: "overview" }], [m.name, null]]} go={go} />
+      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, null]]} />
       <h2>
         <code>{m.name}</code>
       </h2>
       <p>
-        <Tag kind={m.status} /> <span className="mut">{m.file}</span>
+        <Tag kind={m.status}>{WORD[m.status]}</Tag> {m.file && <span className="mut small">{m.file}</span>}
       </p>
-      <p className="sum">{summary(data, view.id)}</p>
-      {hiddenIn(mode, m.status) && (
-        <p className="note">This module is not on the map in this view. Switch to “What changed” to see it.</p>
+      <p className="sum">{summary(data, view.id)}.</p>
+      {real.length > 0 && (
+        <>
+          <h3>Functions that changed · click one to see its code</h3>
+          {real.map(([, i]) => (
+            <FnRow key={i} data={data} id={view.id} index={i} go={go} />
+          ))}
+        </>
       )}
-      <Source data={data} file={m.file} line={null} side={m.status === "gone" ? "before" : "now"} />
-      {main.length > 0 && <h3>Main functions</h3>}
-      {main.map(([f, i]) => (
-        <FnRow key={i} f={f} onClick={() => go({ kind: "fn", id: view.id, index: i })} />
-      ))}
-      {helpers.length > 0 && (
+      {docs.length > 0 && (
         <details>
-          <summary>{helpers.length} helper functions</summary>
-          {helpers.map(([f, i]) => (
-            <FnRow key={i} f={f} onClick={() => go({ kind: "fn", id: view.id, index: i })} />
+          <summary>{n(docs.length, "function")} with only comments changed</summary>
+          {docs.map(([, i]) => (
+            <FnRow key={i} data={data} id={view.id} index={i} go={go} />
           ))}
         </details>
       )}
-      {out.length > 0 && <h3>Calls</h3>}
-      {out.map(([id, e]) => linkRow(id, e.b))}
-      {inc.length > 0 && <h3>Is called by</h3>}
-      {inc.map(([id, e]) => linkRow(id, e.a))}
-      {m.consts.length > 0 && <h3>New named values</h3>}
-      {m.consts.map(([k, v]) => (
-        <div className="kv" key={k}>
-          <code>{k}</code>
-          <code className="mut">{v}</code>
-        </div>
-      ))}
+      <h3>Is called by</h3>
+      <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.a !== view.id)} side="a" go={go} own />
+      <h3>Calls</h3>
+      <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.b !== view.id)} side="b" go={go} own />
     </>
   );
 }
 
-function CallList({ title, items, cls }: { title: string; items: string[]; cls: string }) {
-  if (!items.length) return null;
+function Source({ data, side, file, line }: { data: Data; side: "before" | "now"; file: string | null; line: number | null }) {
+  if (!data.repo || !file) return null;
+  const sha = side === "before" ? data.bsha : data.hsha;
+  return (
+    <a className="src" href={`${data.repo}/blob/${sha}/${file}${line ? "#L" + line : ""}`} target="_blank" rel="noreferrer">
+      Whole file {side === "before" ? "as it was" : "as it is now"} <ExternalLink size={13} aria-hidden="true" />
+    </a>
+  );
+}
+
+function Tabs<T extends string>({ items, value, onChange }: { items: [T, string][]; value: T; onChange: (v: T) => void }) {
+  return (
+    <div className="tabs" role="tablist">
+      {items.map(([k, label]) => (
+        <button key={k} role="tab" aria-selected={value === k} onClick={() => onChange(k)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function FnCode({ f }: { f: Fn }) {
+  const both = f.src_before != null && f.src_now != null;
+  const [tab, setTab] = useState<"diff" | "before" | "now">("diff");
+  if (!both) {
+    const text = f.src_now ?? f.src_before;
+    return text ? <Code text={text} kind={f.kind === "new" ? "add" : "del"} /> : <p className="mut">The code of this function is not in the page.</p>;
+  }
   return (
     <>
-      <h3>{title}</h3>
-      {items.map((c) => (
-        <div className={`call ${cls}`} key={c}>
-          <code>{c}</code>
-        </div>
-      ))}
+      <Tabs items={[["diff", "What changed"], ["before", "Before"], ["now", "Now"]]} value={tab} onChange={setTab} />
+      {tab === "diff" ? <Diff before={f.src_before!} now={f.src_now!} /> : <Code text={tab === "before" ? f.src_before! : f.src_now!} kind="same" />}
     </>
   );
 }
@@ -276,246 +350,195 @@ function CallList({ title, items, cls }: { title: string; items: string[]; cls: 
 function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; index: number } }) {
   const m = data.mods[view.id];
   const f = m.fns[view.index];
-  const added = f.ch.filter((c) => !f.cb.includes(c));
-  const dropped = f.cb.filter((c) => !f.ch.includes(c));
-  const kept = f.ch.filter((c) => f.cb.includes(c));
-  const same = f.before === f.now;
+  const calls = allCalls(data);
   return (
     <>
-      <Crumbs items={[["Overview", { kind: "overview" }], [m.name, { kind: "mod", id: view.id }], [f.name, null]]} go={go} />
+      <Crumbs
+        go={go}
+        items={[["All packages", { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, { kind: "mod", id: view.id }], [f.name, null]]}
+      />
       <h2>
         <code>{f.name}</code>
       </h2>
       <p>
-        {f.docs_only ? <span className="tag">only comments changed</span> : <Tag kind={f.kind} />}{" "}
-        {f.route && <span className="route">{f.route}</span>}
+        <Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments changed" : WORD[f.kind]}</Tag>{" "}
+        {f.route && <span className="route">{f.route}</span>} <span className="mut small">in {m.name}</span>
       </p>
-      {f.src_before && f.src_now ? (
-        <>
-          <h3>What changed inside</h3>
-          <Diff before={f.src_before} now={f.src_now} />
-        </>
-      ) : f.src_now ? (
-        <>
-          <h3>The new code</h3>
-          <Code text={f.src_now} kind="add" />
-        </>
-      ) : f.src_before ? (
-        <>
-          <h3>The deleted code</h3>
-          <Code text={f.src_before} kind="del" />
-        </>
-      ) : null}
-      {f.before && (
-        <>
-          <h3>{same ? "Signature (not changed)" : "Signature before"}</h3>
-          <pre className={same ? "sig" : "sig s-before"}>{f.before}</pre>
-        </>
-      )}
-      {f.now && !same && (
-        <>
-          <h3>{f.before ? "Signature now" : "Signature"}</h3>
-          <pre className="sig s-now">{f.now}</pre>
-        </>
-      )}
-      <CallList title="Now also calls" items={added} cls="c-new" />
-      <CallList title="No longer calls" items={dropped} cls="c-gone" />
-      <CallList title={f.kind === "new" || f.kind === "gone" ? "Calls" : "Still calls"} items={kept} cls="" />
-      <div className="srcs">
-        {f.before && <Source data={data} file={m.file} line={f.bline} side="before" />}
-        {f.now && <Source data={data} file={m.file} line={f.hline} side="now" />}
+      <FnCode key={view.id + view.index} f={f} />
+      <p className="srcs">
+        {f.kind !== "new" && <Source data={data} side="before" file={m.file} line={f.bline} />}
+        {f.kind !== "gone" && <Source data={data} side="now" file={m.file} line={f.hline} />}
+      </p>
+      <h3>Is called by</h3>
+      <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.fb === f.name)} side="a" go={go} />
+      <h3>Calls</h3>
+      <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.fa === f.name)} side="b" go={go} />
+    </>
+  );
+}
+
+function LinkView({ data, arrow, go }: Props) {
+  if (!arrow) return <Overview data={data} view={{ kind: "overview" }} mode="change" seen={new Set()} arrow={null} go={go} />;
+  const name = (id: string) => (id.startsWith("p:") ? id.slice(2) : id.startsWith("f:") ? id.slice(id.indexOf(":", 2) + 1) : data.mods[id].name);
+  const fn = (mod: string, f: string): View => {
+    const index = data.mods[mod].fns.findIndex((x) => x.name === f);
+    return index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod };
+  };
+  const order = { now: 0, before: 1, both: 2 };
+  return (
+    <>
+      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ["arrow", null]]} />
+      <h2>
+        <code>{name(arrow.s)}</code> <ArrowRight size={16} aria-label="calls" /> <code>{name(arrow.t)}</code>
+      </h2>
+      <p className="sum">
+        {[arrow.added && n(arrow.added, "new call"), arrow.gone && `${n(arrow.gone, "call")} removed`, arrow.kept && `${arrow.kept} as before`].filter(Boolean).join("; ")}.
+      </p>
+      <h3>The calls · click a name to see its code</h3>
+      {[...arrow.calls]
+        .sort((x, y) => order[x.when] - order[y.when])
+        .map((c, i) => (
+          <div key={i} className={`pair p-${c.when}`}>
+            <button className="linkish" onClick={() => go(fn(c.a, c.fa))}>
+              <code>{c.fa}</code>
+            </button>
+            <ArrowRight size={14} aria-label="calls" />
+            <button className="linkish" onClick={() => go(fn(c.b, c.fb))}>
+              <code>{c.fb}</code>
+            </button>
+            <span className={`when w-${c.when}`}>{c.when === "now" ? "new call" : c.when === "before" ? "call removed" : "as before"}</span>
+          </div>
+        ))}
+    </>
+  );
+}
+
+function StepCard({ data, s, i, side, go }: { data: Data; s: Step; i: number; side: "before" | "now"; go: Props["go"] }) {
+  const kind = s.st === "same" ? "other" : s.st === "changed" ? "changed" : side === "now" ? "new" : "gone";
+  const word = s.st === "same" ? "not edited" : s.st === "changed" ? (side === "now" ? "code changed" : "as it was, before the edit") : side === "now" ? "new here" : "gone";
+  const index = s.m ? data.mods[s.m].fns.findIndex((f) => f.name === s.fn) : -1;
+  const body = (
+    <>
+      <span className={`step-no s-${side}`}>{i + 1}</span>
+      <span className="step-main">
+        <span className="mut small">{s.mod}</span>
+        <code>{s.fn}</code>
+        <span className="small">{word}</span>
+      </span>
+    </>
+  );
+  const style = { marginLeft: Math.min(s.d, 4) * 12 };
+  if (!s.m) return <div className={`step t-${kind}`} style={style}>{body}</div>;
+  return (
+    <button className={`step t-${kind}`} style={style} onClick={() => go(index >= 0 ? { kind: "fn", id: s.m!, index } : { kind: "mod", id: s.m! })}>
+      {body}
+    </button>
+  );
+}
+
+function FlowView({ data, view, go }: Props & { view: { kind: "flow"; index: number } }) {
+  const f = data.flows![view.index];
+  const col = (side: "before" | "now") => {
+    const steps = f[side];
+    return (
+      <div className="flow-col">
+        <div className="flow-head">{side === "before" ? "Before" : "Now"}</div>
+        {steps.length ? steps.map((s, i) => <StepCard key={i} data={data} s={s} i={i} side={side} go={go} />) : <div className="step empty">{side === "before" ? "Did not exist" : "Removed"}</div>}
+      </div>
+    );
+  };
+  return (
+    <>
+      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ["How it runs", { kind: "flows" }], [f.label, null]]} />
+      <h2>
+        <span className="route big">{f.label}</span>
+      </h2>
+      <p className="sum">
+        {f.kind === "route" ? "API route" : f.kind === "event" ? "Event listener" : "Background task"}: {flowWord(f)}. {n(f.before.length, "step")} before, {f.now.length} now.
+      </p>
+      <p className="mut small">Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see its code.</p>
+      <div className="flow">
+        {col("before")}
+        {col("now")}
       </div>
     </>
   );
 }
 
-function Pairs({ title, pairs, cls }: { title: string; pairs: [string, string][]; cls: string }) {
-  if (!pairs.length) return null;
+function FlowsView({ data, go }: Props) {
   return (
     <>
-      <h3>{title}</h3>
-      {pairs.map(([a, b], i) => (
-        <div className={`call ${cls}`} key={i}>
-          <code>{a}</code> <span className="mut">calls</span> <code>{b}</code>
-        </div>
+      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ["How it runs", null]]} />
+      <h2>How it runs · before and now</h2>
+      <p className="mut small">Routes, events and tasks that are new, moved, removed, or that run code this change edited.</p>
+      {(data.flows ?? []).map((_, i) => (
+        <FlowRow key={i} data={data} index={i} go={go} />
       ))}
     </>
   );
 }
 
-function LinkView({ data, view, mode, go }: Props & { view: { kind: "link"; id: string } }) {
-  const e = data.edges[view.id];
-  const a = data.mods[e.a];
-  const b = data.mods[e.b];
-  const key = (p: [string, string]) => p.join(" ");
-  const was = new Set(e.before.map(key));
-  const is = new Set(e.now.map(key));
-  const text =
-    e.when === "now"
-      ? e.first
-        ? "New. These two parts had no call between them before this change."
-        : "New link between these two modules."
-      : e.when === "before"
-        ? "Removed. These calls no longer exist."
-        : "This link was there before and still is. The calls may have changed.";
+function PartView({ data, view, go }: Props & { view: { kind: "part"; index: number } }) {
+  const p = parts(data)[view.index];
   return (
     <>
-      <Crumbs items={[["Overview", { kind: "overview" }], [a.name, { kind: "mod", id: e.a }], ["calls " + b.name, null]]} go={go} />
-      <h2 className="linkhead">
-        <button className="linkish" onClick={() => go({ kind: "mod", id: e.a })}>
-          <code>{a.name}</code>
-        </button>
-        <span className="mut"> calls </span>
-        <button className="linkish" onClick={() => go({ kind: "mod", id: e.b })}>
-          <code>{b.name}</code>
-        </button>
-      </h2>
-      <p className={`when w-${e.when}`}>{text}</p>
-      {((mode === "before" && e.when === "now") || (mode === "now" && e.when === "before")) && (
-        <p className="note">This arrow is not on the map in this view. Switch to “What changed” to see it.</p>
-      )}
-      <Pairs title="New calls" pairs={e.now.filter((p) => !was.has(key(p)))} cls="c-new" />
-      <Pairs title="Calls removed" pairs={e.before.filter((p) => !is.has(key(p)))} cls="c-gone" />
-      <Pairs title="Calls that stayed" pairs={e.now.filter((p) => was.has(key(p)))} cls="" />
+      <Crumbs go={go} items={[["All packages", { kind: "overview" }], [p.label, null]]} />
+      <h2>{p.label}</h2>
+      <p className="sum">{n(p.mods.length, "module")}, lit on the map.</p>
+      {p.mods.map((id) => (
+        <ModRow key={id} data={data} id={id} go={go} />
+      ))}
     </>
   );
 }
 
-function routesOf(data: Data, key: RouteKey): Route[] {
-  return data[ROUTE_LIST[key].field];
+export function searchHits(data: Data, q: string) {
+  const s = q.toLowerCase();
+  const mods = Object.keys(data.mods).filter((id) => data.mods[id].name.toLowerCase().includes(s));
+  const fns = Object.entries(data.mods).flatMap(([id, m]) => m.fns.map((f, index) => ({ id, index, name: f.name })).filter((f) => f.name.toLowerCase().includes(s)));
+  return { mods, fns };
 }
 
-function RoutesView({ data, view, go }: Props & { view: { kind: "routes"; key: RouteKey } }) {
-  const list = routesOf(data, view.key);
+function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: string } }) {
+  const { mods, fns } = searchHits(data, view.q);
   return (
     <>
-      <Crumbs items={[["Overview", { kind: "overview" }], [ROUTE_LIST[view.key].title, null]]} go={go} />
-      <h2>{ROUTE_LIST[view.key].title}</h2>
-      <p className="mut">Click a route to light up the code it reaches.</p>
-      {list.map((r, i) => (
-        <Row key={i} onClick={() => go({ kind: "flow", key: view.key, index: i })}>
-          <span className="route">{r[0]}</span>
-          <code className="mut">{r[1]}</code>
+      <h2>Found “{view.q}”</h2>
+      {!mods.length && !fns.length && <p className="mut">Nothing in this change has that name.</p>}
+      {mods.length > 0 && <h3>Modules</h3>}
+      {mods.map((id) => (
+        <ModRow key={id} data={data} id={id} go={go} />
+      ))}
+      {fns.length > 0 && <h3>Functions that changed</h3>}
+      {fns.slice(0, 40).map((f) => (
+        <Row key={f.id + f.index} onClick={() => go({ kind: "fn", id: f.id, index: f.index })}>
+          <span className="mut">{data.mods[f.id].name}</span>
+          <code>{f.name}</code>
         </Row>
       ))}
     </>
   );
 }
 
-function FlowView({ data, view, mode, seen, go }: Props & { view: { kind: "flow"; key: RouteKey; index: number } }) {
-  const r = routesOf(data, view.key)[view.index];
-  const before = new Set(r[3].before.nodes);
-  const now = new Set(r[3].now.nodes);
-  const added = [...now].filter((n) => !before.has(n));
-  const dropped = [...before].filter((n) => !now.has(n));
-  const kept = [...now].filter((n) => before.has(n));
-  const list = (title: string, ids: string[]) =>
-    ids.length > 0 && (
-      <>
-        <h3>{title}</h3>
-        {ids.map((id) => (
-          <ModRow key={id} data={data} id={id} seen={seen} go={go} />
-        ))}
-      </>
-    );
-  return (
-    <>
-      <Crumbs
-        items={[["Overview", { kind: "overview" }], [ROUTE_LIST[view.key].title, { kind: "routes", key: view.key }], [r[0], null]]}
-        go={go}
-      />
-      <h2>
-        <span className="route">{r[0]}</span>
-      </h2>
-      <p>
-        Handled by <code>{r[1]}</code>
-      </p>
-      <p className="mut">
-        The map shows what this route reaches {mode === "before" ? "before the change" : "now"}. Use the switch at the
-        top to compare.
-      </p>
-      {list("Reaches now, did not before", added)}
-      {list("No longer reaches", dropped)}
-      {list(before.size && now.size ? "Reaches before and now" : "Reaches", kept.length ? kept : [...before, ...now].filter((n, i, a) => a.indexOf(n) === i && !added.includes(n) && !dropped.includes(n)))}
-    </>
-  );
-}
-
 export function Panel(p: Props) {
-  const { data, view, seen, go } = p;
-  switch (view.kind) {
+  const v = p.view;
+  switch (v.kind) {
+    case "pkg":
+      return <PkgView {...p} view={v} />;
     case "mod":
-      return <ModView {...p} view={view} />;
+      return <ModView {...p} view={v} />;
     case "fn":
-      return <FnView {...p} view={view} />;
+      return <FnView {...p} view={v} />;
     case "link":
-      return <LinkView {...p} view={view} />;
-    case "routes":
-      return <RoutesView {...p} view={view} />;
+      return <LinkView {...p} />;
+    case "flows":
+      return <FlowsView {...p} />;
     case "flow":
-      return <FlowView {...p} view={view} />;
-    case "first": {
-      const ids = firstLinks(data);
-      return (
-        <>
-          <Crumbs items={[["Overview", { kind: "overview" }], ["First-time links", null]]} go={go} />
-          <h2>Done here for the first time</h2>
-          <p className="mut">These two parts had no call between them before this change.</p>
-          {ids.map((id) => {
-            const e = data.edges[id];
-            return (
-              <Row key={id} onClick={() => go({ kind: "link", id })}>
-                <code>{data.mods[e.a].name}</code> <span className="mut">now calls</span> <code>{data.mods[e.b].name}</code>
-              </Row>
-            );
-          })}
-        </>
-      );
-    }
-    case "names":
-      return (
-        <>
-          <Crumbs items={[["Overview", { kind: "overview" }], ["New named values", null]]} go={go} />
-          <h2>New named values</h2>
-          <p className="mut">Constants and settings this change adds.</p>
-          {namedMods(data).map((id) => (
-            <div key={id}>
-              <ModRow data={data} id={id} seen={seen} go={go} right={<></>} />
-              {data.mods[id].consts.map(([k, v]) => (
-                <div className="kv" key={k}>
-                  <code>{k}</code>
-                  <code className="mut">{v}</code>
-                </div>
-              ))}
-            </div>
-          ))}
-        </>
-      );
-    case "search": {
-      const ids = searchMods(data, view.q);
-      const s = view.q.trim().toLowerCase();
-      return (
-        <>
-          <Crumbs items={[["Overview", { kind: "overview" }], ["Search", null]]} go={go} />
-          <h2>
-            {ids.length} {ids.length === 1 ? "module matches" : "modules match"} “{view.q}”
-          </h2>
-          {ids.map((id) => (
-            <div key={id}>
-              <ModRow data={data} id={id} seen={seen} go={go} />
-              {data.mods[id].fns.map(
-                (f, i) =>
-                  f.name.toLowerCase().includes(s) && (
-                    <div className="sub" key={i}>
-                      <FnRow f={f} onClick={() => go({ kind: "fn", id, index: i })} />
-                    </div>
-                  ),
-              )}
-            </div>
-          ))}
-        </>
-      );
-    }
+      return <FlowView {...p} view={v} />;
+    case "part":
+      return <PartView {...p} view={v} />;
+    case "search":
+      return <SearchView {...p} view={v} />;
     default:
       return <Overview {...p} />;
   }

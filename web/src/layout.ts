@@ -1,4 +1,5 @@
 import ELK from "elkjs/lib/elk.bundled.js";
+import { arrows, tree, type VNode } from "./model";
 import type { Data } from "./types";
 
 export interface Box {
@@ -9,87 +10,87 @@ export interface Box {
   parent?: string;
 }
 
-export interface Layout {
-  mods: Record<string, Box>;
-  groups: Record<string, Box & { label: string }>;
+export type Layout = Record<string, Box>;
+
+/** Height of the title row of an open box. */
+export const HEAD = 38;
+
+function size(n: VNode): { width: number; height: number } {
+  if (n.kind === "pkg") return { width: Math.max(210, n.label.length * 9.5 + 110), height: 84 };
+  if (n.kind === "mod") return { width: Math.max(120, n.label.length * 8.6 + 64), height: 54 };
+  return { width: Math.max(120, n.label.length * 7.6 + 46), height: 34 };
 }
 
-export const groupId = (name: string) => "g:" + name;
-
-/** Text shown in a module's box: inside a group the group name is not repeated. */
-export function boxLabel(data: Data, id: string) {
-  const m = data.mods[id];
-  return m.group ? m.leaf : m.name;
+function elkNode(n: VNode): any {
+  if (!n.open) return { id: n.id, ...size(n) };
+  const kids = n.children.map(elkNode);
+  // functions of one module get one width, so they read as a list
+  const widest = Math.max(...n.children.filter((c) => c.kind === "fn").map((c) => size(c).width), 0);
+  for (const k of kids) if (k.id.startsWith("f:")) k.width = widest;
+  return {
+    id: n.id,
+    children: kids,
+    layoutOptions: {
+      "elk.padding": `[top=${HEAD + 8},left=14,bottom=14,right=14]`,
+      "elk.nodeSize.constraints": "MINIMUM_SIZE",
+      "elk.nodeSize.minimum": `(${Math.round(n.label.length * 8.6 + 190)},${HEAD + 30})`,
+    },
+  };
 }
 
 /**
- * One layered left-to-right layout of everything, before and after together,
- * so a box keeps its place when the view switches.
+ * One left-to-right layout of everything on the map, before and now together,
+ * so a box keeps its place when the view switches between the two sides.
  */
-export async function layout(data: Data): Promise<Layout> {
-  const children: any[] = [];
-  const groups = new Map<string, any>();
-  for (const id of Object.keys(data.mods).sort()) {
-    const m = data.mods[id];
-    const big = Math.min(4, Math.floor(m.fns.length / 8));
-    const node = {
-      id,
-      width: Math.max(96, boxLabel(data, id).length * (8.4 + big * 0.5) + 40),
-      height: (m.fns.length ? 56 : 40) + big * 3,
-    };
-    if (!m.group) {
-      children.push(node);
-      continue;
-    }
-    let g = groups.get(m.group);
-    if (!g) {
-      g = {
-        id: groupId(m.group),
-        children: [],
-        layoutOptions: { "elk.padding": "[top=40,left=16,bottom=16,right=16]" },
-      };
-      groups.set(m.group, g);
-      children.push(g);
-    }
-    g.children.push(node);
-  }
+export async function layout(data: Data, open: Set<string>): Promise<Layout> {
+  const top = tree(data, open);
+  const links = arrows(data, open, "change");
+
+  // which top-level box each box sits in
+  const home = new Map<string, string>();
+  const walk = (n: VNode, t: string) => {
+    home.set(n.id, t);
+    n.children.forEach((c) => walk(c, t));
+  };
+  top.forEach((n) => walk(n, n.id));
+
   // Parts with no call between them are laid out one by one and then packed into rows.
   // Left to itself the layered layout stacks them in one tall column.
-  const top = new Map<string, string>();
-  for (const c of children) for (const k of c.children ?? [c]) top.set(k.id, c.id);
-  const root = new Map<string, string>(children.map((c) => [c.id, c.id]));
+  const root = new Map<string, string>(top.map((n) => [n.id, n.id]));
   const find = (x: string): string => (root.get(x) === x ? x : find(root.get(x)!));
-  const edgeIds = Object.keys(data.edges).sort();
-  for (const id of edgeIds) root.set(find(top.get(data.edges[id].a)!), find(top.get(data.edges[id].b)!));
+  for (const l of links) root.set(find(home.get(l.s)!), find(home.get(l.t)!));
 
   const elk = new ELK();
   const parts = await Promise.all(
-    [...new Set(children.map((c) => find(c.id)))].map((r) =>
+    [...new Set(top.map((n) => find(n.id)))].map((r) =>
       elk.layout({
         id: "root",
         layoutOptions: {
           "elk.algorithm": "layered",
           "elk.direction": "RIGHT",
           "elk.hierarchyHandling": "INCLUDE_CHILDREN",
-          "elk.layered.spacing.nodeNodeBetweenLayers": "90",
-          "elk.spacing.nodeNode": "22",
+          "elk.layered.spacing.nodeNodeBetweenLayers": "110",
+          "elk.spacing.nodeNode": "18",
+          "elk.spacing.edgeNode": "18",
           "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
           "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
         },
-        children: children.filter((c) => find(c.id) === r),
-        edges: edgeIds
-          .filter((id) => find(top.get(data.edges[id].a)!) === r)
-          .map((id) => ({ id, sources: [data.edges[id].a], targets: [data.edges[id].b] })),
+        children: top.filter((n) => find(n.id) === r).map(elkNode),
+        edges: links.filter((l) => find(home.get(l.s)!) === r).map((l) => ({ id: l.id, sources: [l.s], targets: [l.t] })),
       }) as Promise<any>,
     ),
   );
 
   // Biggest part first, then fill rows up to a width that gives a screen-shaped picture.
   parts.sort((a, b) => b.width * b.height - a.width * a.height);
-  const GAP = 48;
+  const GAP = 56;
   const area = parts.reduce((n, p) => n + (p.width + GAP) * (p.height + GAP), 0);
-  const maxW = Math.max(parts[0]?.width ?? 0, Math.sqrt(area * 1.6));
-  const result: Layout = { mods: {}, groups: {} };
+  const maxW = Math.max(parts[0]?.width ?? 0, Math.sqrt(area * 1.7));
+  const out: Layout = {};
+  const place = (c: any, dx: number, dy: number, parent?: string) => {
+    out[c.id] = { x: c.x + dx, y: c.y + dy, w: c.width, h: c.height, parent };
+    for (const k of c.children ?? []) place(k, 0, 0, c.id);
+  };
   let x = 0;
   let y = 0;
   let rowH = 0;
@@ -99,16 +100,9 @@ export async function layout(data: Data): Promise<Layout> {
       y += rowH + GAP;
       rowH = 0;
     }
-    for (const c of p.children ?? []) {
-      if (c.children) {
-        result.groups[c.id] = { x: x + c.x, y: y + c.y, w: c.width, h: c.height, label: c.id.slice(2) };
-        for (const k of c.children) result.mods[k.id] = { x: k.x, y: k.y, w: k.width, h: k.height, parent: c.id };
-      } else {
-        result.mods[c.id] = { x: x + c.x, y: y + c.y, w: c.width, h: c.height };
-      }
-    }
+    for (const c of p.children ?? []) place(c, x, y);
     x += p.width + GAP;
     rowH = Math.max(rowH, p.height);
   }
-  return result;
+  return out;
 }

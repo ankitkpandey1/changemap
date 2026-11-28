@@ -183,6 +183,44 @@ changed_defs = {q for q in head.defs if q not in base.defs or head.defs[q][2] !=
 touched_routes = sorted((rt(head, q) for q in head.entries
                          if head.entries[q][0] == "route" and q in base.entries and (q in changed_defs or head.calls.get(q, set()) & changed_defs)), key=lambda r: r[:2])
 
+
+
+def steps(tree, other, start):
+    """What an entry point runs, in the order the calls are written. Depth first, each function once."""
+    out, seen = [], set()
+
+    def walk(q, depth):
+        if q in seen or len(out) >= 16 or depth > 4:
+            return
+        seen.add(q)
+        m, fn = q.split(":")
+        n = node(m)
+        st = "same" if q in other.defs and other.defs[q][2] == tree.defs[q][2] else ("changed" if q in other.defs else "only")
+        out.append(dict(m=nid.get(n), mod=short(m) if m in status else n[4:], fn=fn, d=depth, st=st))
+        for _, t in sorted(set(tree.ordered.get(q, ()))):
+            walk(t, depth + 1)
+    walk(start, 0)
+    return out
+
+
+def flows():
+    """Entry points the change adds, removes, moves or reaches into, each with its steps before and now."""
+    bl = {v[1]: q for q, v in base.entries.items()}
+    hl = {v[1]: q for q, v in head.entries.items()}
+    out = []
+    for lab in sorted(set(bl) | set(hl)):
+        b, h = bl.get(lab), hl.get(lab)
+        before = steps(base, head, b) if b else []
+        now = steps(head, base, h) if h else []
+        state = "added" if not b else "removed" if not h else "moved" if b != h else "touched"
+        if state == "touched" and all(s["st"] == "same" for s in before + now):
+            continue
+        kind = (head.entries.get(h) or base.entries.get(b))[0]
+        out.append(dict(label=lab, kind=kind, state=state, before=before, now=now))
+    order = ['moved', 'added', 'removed', 'touched']
+    return sorted(out, key=lambda f: (order.index(f['state']), -len(f['before']) - len(f['now']), f['label']))
+
+
 # ---- one layout for every view; boxes grouped by package -------------------
 FILL = {"new": "#d9f2e1", "gone": "#fbdcdc", "changed": "#fff3d6", "other": "#ffffff"}
 LINE = {"new": "#1c7a3e", "gone": "#b3261e", "changed": "#b98900", "other": "#aab2bd"}
@@ -239,7 +277,7 @@ if "<svg" not in r.stdout:
 svg = r.stdout[r.stdout.index("<svg"):]
 
 DATA = dict(mods=mods, edges=edges, gone_routes=gone_routes, new_routes=new_routes, touched_routes=touched_routes,
-            repo=REPO, bsha=BSHA, hsha=HSHA, hidden=hidden,
+            repo=REPO, bsha=BSHA, hsha=HSHA, hidden=hidden, flows=flows(),
             counts={k: sum(1 for v in status.values() if v == k) for k in ("new", "gone", "changed")})
 if os.environ.get("CHANGEMAP_JSON"):  # the data alone, for the React page in web/
     DATA["title"] = sys.argv[2] if len(sys.argv) > 2 else ""

@@ -146,10 +146,21 @@ is the product; if research shows a better form for some part, the builder may u
 
 ## Known gaps between this file and what exists (2026-11-28)
 
-- Code diff per function exists (2026-11-28); no whole-file view, no diff on arrows yet.
+Done in the page (`web/`), shown on the public example:
+
+- The map opens in place: package, then modules, then functions. Calls roll up to whatever
+  boxes are on the map.
+- Click a function: its diff, with Before and Now tabs. Click an arrow: the calls behind it.
+- Flow: routes and event listeners that are new, moved, removed or run changed code, as
+  ordered steps before and now, numbered on the map.
+- Functions where only comments changed are drawn grey and counted.
+- Parts of the change: modules joined by a new or removed call can be lit up together.
+
+Still missing:
+
+- Whole-file view inside the page (it links to the file on GitHub); calling lines on arrows.
+- Step order follows the order calls are written, not branches or loops.
+- Moved code is found only when a deleted and a new module in one package share function names.
 - No installable command yet, so no install section in the README.
-- Drill-down happens in the side panel, not inside the map; the map stops at modules.
-- Flow shows what is reached, with no order.
-- No folding of noise; no moved-code detection.
 - No plan view in the real page, no comments, no editing, no `--watch`.
-- Only Python is read.
+- Only Python is read. The page still reads the prototype's data shape, not the SPEC delta.

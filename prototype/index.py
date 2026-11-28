@@ -88,6 +88,8 @@ class Tree:
         name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
         if name in ("task", "shared_task"):
             return ("task", name)
+        if call and name == "listener" and call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
+            return ("event", "event " + call.args[0].value)
         if call and name.lower() in HTTP:
             path = None
             for a in call.args[:1]:
@@ -119,6 +121,7 @@ class Tree:
     def _resolve(self):
         self.unresolved = 0
         self.total = 0
+        self.ordered = defaultdict(list)  # qual -> resolved callees in the order the calls are written
         for q, (mod, cls, imports, calls) in self.raw.items():
             for kind, name, base, line in calls:
                 tgt = None
@@ -144,6 +147,7 @@ class Tree:
                 self.total += 1
                 if tgt:
                     self.calls[q].add(tgt)
+                    self.ordered[q].append((line, tgt))
                 else:
                     self.unresolved += 1
 

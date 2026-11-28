@@ -12,149 +12,208 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { boxLabel, type Layout } from "./layout";
-import { counts, WORD, type Data, type Mod, type Mode } from "./types";
+import { ChevronDown, ChevronRight, Check } from "lucide-react";
+import type { Layout } from "./layout";
+import { arrows, fnHidden, fnsOf, isFn, modHidden, parseFn, pkgLine, quiet, tally, tree, type VNode } from "./model";
+import type { Data, Mode, Status } from "./types";
 
-const EDGE_COLOR = { before: "var(--red)", now: "var(--green)", both: "var(--edge)" } as const;
-const MINI = { new: "#3fa565", gone: "#d6534a", changed: "#d9a300", other: "#b8c0cb" } as const;
+const MINI: Record<string, string> = { new: "#3fa565", gone: "#d6534a", changed: "#d9a300", other: "#b8c0cb" };
 
-type ModData = { mod: Mod; label: string; dim: boolean; picked: boolean; seen: boolean };
+export interface Badge {
+  n: number;
+  side: "before" | "now";
+}
 
-function ModNode({ data }: NodeProps<Node<ModData>>) {
-  const { mod, label, dim, picked, seen } = data;
-  const c = counts(mod);
-  const tip =
-    `${mod.name} · ${WORD[mod.status]}` +
-    (mod.fns.length ? `\n${c.added} functions added, ${c.removed} removed, ${c.changed} changed` : "");
+type BoxData = {
+  kind: "pkg" | "mod" | "fn";
+  label: string;
+  status: Status;
+  open: boolean;
+  canOpen: boolean;
+  line: string;
+  added: number;
+  removed: number;
+  changed: number;
+  dim: boolean;
+  picked: boolean;
+  seen: boolean;
+  badge?: Badge;
+};
+
+function Counts({ d }: { d: BoxData }) {
+  if (!d.added && !d.removed && !d.changed) return null;
   return (
-    <div className={`box st-${mod.status}${dim ? " dim" : ""}${picked ? " picked" : ""}`} title={tip}>
+    <span className="box-counts">
+      {d.added > 0 && <span className="c-add">+{d.added}</span>}
+      {d.removed > 0 && <span className="c-del">−{d.removed}</span>}
+      {d.changed > 0 && <span className="c-chg">~{d.changed}</span>}
+    </span>
+  );
+}
+
+function Bar({ d }: { d: BoxData }) {
+  const total = d.added + d.removed + d.changed;
+  if (!total) return null;
+  return (
+    <span className="bar" aria-hidden="true">
+      {d.added > 0 && <i className="b-add" style={{ flexGrow: d.added }} />}
+      {d.removed > 0 && <i className="b-del" style={{ flexGrow: d.removed }} />}
+      {d.changed > 0 && <i className="b-chg" style={{ flexGrow: d.changed }} />}
+    </span>
+  );
+}
+
+function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
+  const cls = `k-${d.kind} st-${d.status}${d.dim ? " dim" : ""}${d.picked ? " picked" : ""}`;
+  const handles = (
+    <>
       <Handle type="target" position={Position.Left} isConnectable={false} />
-      <div className="box-name">
-        {label}
-        {seen && <span className="seen" aria-label="looked at">✓</span>}
-      </div>
-      {mod.fns.length > 0 && (
-        <div className="box-counts">
-          {c.added > 0 && <span className="c-add">+{c.added}</span>}
-          {c.removed > 0 && <span className="c-del">−{c.removed}</span>}
-          {c.changed > 0 && <span className="c-chg">~{c.changed}</span>}
-        </div>
-      )}
       <Handle type="source" position={Position.Right} isConnectable={false} />
-    </div>
+    </>
   );
-}
-
-function GroupNode({ data }: NodeProps<Node<{ label: string; dim: boolean }>>) {
+  const badge = d.badge && <span className={`step-no s-${d.badge.side}`}>{d.badge.n}</span>;
+  if (d.open)
+    return (
+      <div className={`shell ${cls}`}>
+        {handles}
+        <div className="shell-head" title="Click to close">
+          <ChevronDown size={15} aria-hidden="true" />
+          <span className="box-name">{d.label}</span>
+          <Counts d={d} />
+          <span className="shell-line">{d.line}</span>
+        </div>
+        {badge}
+      </div>
+    );
   return (
-    <div className={`group${data.dim ? " dim" : ""}`}>
-      <div className="group-name">{data.label}</div>
+    <div className={`box ${cls}`} title={d.line || undefined}>
+      {handles}
+      <span className="box-top">
+        {d.canOpen && <ChevronRight size={14} aria-hidden="true" className="chev" />}
+        <span className="box-name">{d.label}</span>
+        {d.seen && <Check size={12} aria-label="looked at" className="seen" />}
+        <Counts d={d} />
+      </span>
+      {d.kind === "pkg" && <span className="box-line">{d.line}</span>}
+      {d.kind === "pkg" && <Bar d={d} />}
+      {badge}
     </div>
   );
 }
 
-const nodeTypes = { mod: ModNode, pkg: GroupNode };
-
-export function hiddenIn(mode: Mode, status: string) {
-  return (mode === "before" && status === "new") || (mode === "now" && status === "gone");
-}
+const nodeTypes = { box: BoxNode };
 
 interface Props {
   data: Data;
   layout: Layout;
+  open: Set<string>;
   mode: Mode;
-  /** ids of boxes and arrows to keep lit; null lights everything */
+  /** ids of boxes to keep lit; null lights everything */
   focus: Set<string> | null;
   picked: string | null;
+  badges: Map<string, Badge>;
   seen: Set<string>;
   /** changes when the map should bring the lit boxes into view */
   fitKey: number;
-  onPick: (id: string | null) => void;
+  onBox: (id: string) => void;
+  onArrow: (id: string) => void;
+  onNothing: () => void;
 }
 
-export function MapView({ data, layout, mode, focus, picked, seen, fitKey, onPick }: Props) {
+export function MapView({ data, layout, open, mode, focus, picked, badges, seen, fitKey, onBox, onArrow, onNothing }: Props) {
   const flow = useReactFlow();
 
-  const nodes = useMemo<Node[]>(() => {
-    const out: Node[] = [];
-    for (const [id, g] of Object.entries(layout.groups)) {
-      const kids = Object.keys(layout.mods).filter((k) => layout.mods[k].parent === id);
-      const shown = kids.filter((k) => !hiddenIn(mode, data.mods[k].status));
-      out.push({
-        id,
-        type: "pkg",
-        position: { x: g.x, y: g.y },
-        width: g.w,
-        height: g.h,
-        data: { label: g.label, dim: !!focus && !shown.some((k) => focus.has(k)) },
-        hidden: shown.length === 0,
-        selectable: false,
-        draggable: false,
-        zIndex: -1,
-      });
-    }
-    for (const [id, b] of Object.entries(layout.mods)) {
-      const mod = data.mods[id];
-      out.push({
-        id,
-        type: "mod",
+  const { nodes, lit } = useMemo(() => {
+    const nodes: Node<BoxData>[] = [];
+    const lit = new Set<string>();
+    const add = (n: VNode, parent?: string): boolean => {
+      const b = layout[n.id];
+      if (!b) return false;
+      let d: Omit<BoxData, "dim" | "picked" | "seen" | "badge" | "kind" | "label" | "open">;
+      let hidden = false;
+      if (n.kind === "pkg") {
+        const ids = Object.keys(data.mods).filter((k) => data.mods[k].group === n.label);
+        const mods = ids.map((k) => data.mods[k]);
+        const t = tally(mods);
+        const all = (s: Status) => mods.every((m) => m.status === s);
+        d = { status: all("new") ? "new" : all("gone") ? "gone" : "other", canOpen: true, line: pkgLine(data, ids), ...t };
+        hidden = mods.every((m) => modHidden(mode, m.status));
+      } else if (n.kind === "mod") {
+        const m = data.mods[n.id];
+        const t = tally([m]);
+        const fns = fnsOf(data, n.id).length;
+        d = { status: quiet(m) ? "other" : m.status, canOpen: fns > 0, line: m.status === "other" ? "not edited" : m.status === "new" ? "new module" : m.status === "gone" ? "deleted module" : quiet(m) ? "only comments changed" : "changed module", ...t };
+        hidden = modHidden(mode, m.status);
+      } else {
+        const { mod, fn } = parseFn(n.id);
+        const f = fnsOf(data, mod).find((x) => x.name === fn)!;
+        const status: Status = f.kind === "same" || f.docs ? "other" : f.kind === "new" ? "new" : f.kind === "gone" ? "gone" : "changed";
+        d = { status, canOpen: false, line: f.docs ? "only comments changed" : f.kind === "same" ? "not edited" : "", added: 0, removed: 0, changed: 0 };
+        hidden = fnHidden(mode, f.kind) || modHidden(mode, data.mods[mod].status);
+      }
+      const at = nodes.length;
+      nodes.push({
+        id: n.id,
+        type: "box",
         position: { x: b.x, y: b.y },
-        parentId: b.parent,
+        parentId: parent,
         width: b.w,
         height: b.h,
-        data: {
-          mod,
-          label: boxLabel(data, id),
-          dim: !!focus && !focus.has(id),
-          picked: picked === id,
-          seen: seen.has(id),
-        },
-        hidden: hiddenIn(mode, mod.status),
+        hidden,
         draggable: false,
+        zIndex: n.kind === "pkg" ? 0 : n.kind === "mod" ? 1 : 2,
+        data: { ...d, kind: n.kind, label: n.label, open: n.open, dim: false, picked: picked === n.id, seen: seen.has(n.id), badge: badges.get(n.id) },
       });
-    }
-    return out;
-  }, [data, layout, mode, focus, picked, seen]);
+      // a box is lit when it, or anything inside it, is in focus
+      let on = !focus || focus.has(n.id);
+      for (const c of n.children) on = add(c, n.id) || on;
+      nodes[at].data.dim = !on;
+      if (on && !hidden) lit.add(n.id);
+      return on;
+    };
+    tree(data, open).forEach((n) => add(n));
+    return { nodes, lit };
+  }, [data, layout, open, mode, focus, picked, badges, seen]);
 
-  const edges = useMemo<Edge[]>(
-    () =>
-      Object.entries(data.edges).map(([id, e]) => {
-        const color = EDGE_COLOR[e.when];
-        const dim = !!focus && !focus.has(id);
-        const strong = e.when !== "both";
+  const edges = useMemo<Edge[]>(() => {
+    return arrows(data, open, mode)
+      .filter((a) => layout[a.s] && layout[a.t])
+      .map((a) => {
+        const kind = a.added && a.gone ? "mixed" : a.added ? "now" : a.gone ? "before" : "both";
+        const color = { mixed: "var(--amber-line)", now: "var(--green)", before: "var(--red)", both: "var(--edge)" }[kind];
+        const on = !focus || (focus.has(a.s) && focus.has(a.t)) || (lit.has(a.s) && lit.has(a.t));
+        const words = [a.added && `${a.added} new`, a.gone && `${a.gone} gone`].filter(Boolean).join(" · ");
+        const both = !isFn(a.s) && !isFn(a.t);
         return {
-          id,
-          source: e.a,
-          target: e.b,
-          hidden: (mode === "before" && e.when === "now") || (mode === "now" && e.when === "before"),
+          id: a.id,
+          source: a.s,
+          target: a.t,
           zIndex: 5,
           interactionWidth: 22,
+          label: both && words && mode === "change" ? words : undefined,
+          labelShowBg: true,
+          labelBgPadding: [7, 4] as [number, number],
+          labelBgBorderRadius: 9,
+          className: `arrow a-${kind}${on ? "" : " dim"}${picked === a.id ? " picked" : ""}`,
           style: {
             stroke: color,
-            strokeWidth: picked === id ? 4 : strong ? 2.2 : 1.3,
-            opacity: dim ? 0.08 : 1,
+            strokeWidth: picked === a.id ? 4 : kind === "both" ? 1.3 : 2.2,
+            strokeDasharray: kind === "before" && mode === "change" ? "6 5" : undefined,
           },
           markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
         };
-      }),
-    [data, mode, focus, picked],
-  );
+      });
+  }, [data, layout, open, mode, focus, picked, lit]);
 
   // Bring what is lit into view, but only when asked: a click on the map must not move it.
   useEffect(() => {
-    if (!fitKey) return;
-    const ids = focus ? [...focus].filter((id) => data.mods[id] && !hiddenIn(mode, data.mods[id].status)) : [];
+    const ids = focus ? [...focus].filter((id) => layout[id]) : [];
     const t = setTimeout(() => {
-      flow.fitView({
-        nodes: ids.length ? ids.map((id) => ({ id })) : undefined,
-        duration: 350,
-        padding: ids.length ? 0.3 : 0.08,
-        maxZoom: 1.1,
-      });
-    }, 30);
+      flow.fitView({ nodes: ids.length ? ids.map((id) => ({ id })) : undefined, duration: 350, padding: ids.length ? 0.3 : 0.12, maxZoom: 1.15 });
+    }, 60);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitKey]);
+  }, [fitKey, layout]);
 
   return (
     <ReactFlow
@@ -162,15 +221,16 @@ export function MapView({ data, layout, mode, focus, picked, seen, fitKey, onPic
       edges={edges}
       nodeTypes={nodeTypes}
       fitView
+      fitViewOptions={{ padding: 0.12, maxZoom: 1.15 }}
       minZoom={0.1}
       maxZoom={2.5}
       nodesDraggable={false}
       nodesConnectable={false}
       elementsSelectable={false}
       proOptions={{ hideAttribution: true }}
-      onNodeClick={(_, n) => n.type === "mod" && onPick(n.id)}
-      onEdgeClick={(_, e) => onPick(e.id)}
-      onPaneClick={() => onPick(null)}
+      onNodeClick={(_, n) => onBox(n.id)}
+      onEdgeClick={(_, e) => onArrow(e.id)}
+      onPaneClick={onNothing}
     >
       <Background gap={24} size={1} color="var(--dots)" />
       <Controls showInteractive={false} position="top-right" />
@@ -178,7 +238,10 @@ export function MapView({ data, layout, mode, focus, picked, seen, fitKey, onPic
         pannable
         zoomable
         position="bottom-right"
-        nodeColor={(n) => (n.type === "mod" ? MINI[(n.data as ModData).mod.status] : "transparent")}
+        nodeColor={(n) => {
+          const d = n.data as BoxData;
+          return d.open ? "transparent" : MINI[d.status];
+        }}
         nodeStrokeWidth={0}
         maskColor="var(--mask)"
       />

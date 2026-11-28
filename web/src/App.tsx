@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
+import { GitCompareArrows, Maximize2, Search } from "lucide-react";
 import { layout, type Layout } from "./layout";
-import { MapView } from "./MapView";
-import { firstLinks, namedMods, Panel, searchMods } from "./Panel";
-import { ROUTE_LIST, type Data, type Mode, type RouteKey, type View } from "./types";
+import { MapView, type Badge } from "./MapView";
+import { allCalls, arrows, fnId, fnsOf, isFn, isPkg, packages, parseFn, parts, pkgId, rep, reveal } from "./model";
+import { Panel, searchHits } from "./Panel";
+import type { Data, Mode, Step, View } from "./types";
 
 const MODES: [Mode, string][] = [
   ["before", "Before"],
@@ -16,20 +18,22 @@ interface Loc {
   view: View;
 }
 
-/** The address holds the whole state, so any view can be linked and Back works. */
+/** The address holds the view, so any view can be linked and Back works. */
 function toHash({ mode, view }: Loc) {
   const v = (() => {
     switch (view.kind) {
+      case "pkg":
+        return `pkg/${view.group}`;
       case "mod":
         return `mod/${view.id}`;
       case "fn":
         return `fn/${view.id}/${view.index}`;
       case "link":
-        return `link/${view.id}`;
-      case "routes":
-        return `routes/${view.key}`;
+        return `link/${encodeURIComponent(view.id)}`;
       case "flow":
-        return `flow/${view.key}/${view.index}`;
+        return `flow/${view.index}`;
+      case "part":
+        return `part/${view.index}`;
       case "search":
         return `q/${encodeURIComponent(view.q)}`;
       case "overview":
@@ -44,59 +48,93 @@ function toHash({ mode, view }: Loc) {
 function fromHash(hash: string, data: Data): Loc {
   const [m, kind, a, b] = hash.replace(/^#/, "").split("/");
   const mode: Mode = m === "before" || m === "now" ? m : "change";
-  const key = (a in ROUTE_LIST ? a : null) as RouteKey | null;
   let view: View = { kind: "overview" };
-  if (kind === "mod" && data.mods[a]) view = { kind, id: a };
+  if (kind === "pkg" && packages(data).has(a)) view = { kind, group: a };
+  else if (kind === "mod" && data.mods[a]) view = { kind, id: a };
   else if (kind === "fn" && data.mods[a]?.fns[+b]) view = { kind, id: a, index: +b };
-  else if (kind === "link" && data.edges[a]) view = { kind, id: a };
-  else if (kind === "routes" && key) view = { kind, key };
-  else if (kind === "flow" && key && data[ROUTE_LIST[key].field][+b]) view = { kind, key, index: +b };
-  else if (kind === "first" || kind === "names") view = { kind };
+  else if (kind === "link" && a) view = { kind, id: decodeURIComponent(a) };
+  else if (kind === "flows") view = { kind };
+  else if (kind === "flow" && data.flows?.[+a]) view = { kind, index: +a };
+  else if (kind === "part" && parts(data)[+a]) view = { kind, index: +a };
   else if (kind === "q" && a) view = { kind: "search", q: decodeURIComponent(a) };
   return { mode, view };
 }
 
-function shown(when: string, mode: Mode) {
-  return !((mode === "before" && when === "now") || (mode === "now" && when === "before"));
+/** Boxes that must be open for a view to be seen on the map. */
+function needs(data: Data, view: View): string[] {
+  switch (view.kind) {
+    case "pkg":
+      return [pkgId(view.group)];
+    case "mod":
+      return [...reveal(data, view.id, false), view.id];
+    case "fn":
+      return reveal(data, view.id, true);
+    case "flow": {
+      const f = data.flows![view.index];
+      return [...f.before, ...f.now].flatMap((s) => (s.m ? reveal(data, s.m, true) : []));
+    }
+    case "part":
+      return parts(data)[view.index].mods.flatMap((id) => reveal(data, id, false));
+    default:
+      return [];
+  }
+}
+
+function flowSteps(data: Data, view: View, mode: Mode): [Step, "before" | "now"][] {
+  if (view.kind !== "flow") return [];
+  const f = data.flows![view.index];
+  const now = f.now.map((s) => [s, "now"] as [Step, "now"]);
+  const before = f.before.map((s) => [s, "before"] as [Step, "before"]);
+  return mode === "before" ? before : mode === "now" ? now : [...now, ...before];
 }
 
 /** What stays lit on the map for a view. null lights everything. */
-function focusOf(data: Data, { view, mode }: Loc): Set<string> | null {
+function focusOf(data: Data, open: Set<string>, { view, mode }: Loc): Set<string> | null {
   const s = new Set<string>();
-  const addLink = (id: string) => {
-    const e = data.edges[id];
-    s.add(id).add(e.a).add(e.b);
+  const box = (id: string) => rep(data, open, id, "\u0000");
+  const modBox = (id: string) => {
+    const b = box(id);
+    return isFn(b) ? id : b;
+  };
+  const around = (hit: (mod: string, fn: string) => boolean) => {
+    for (const c of allCalls(data)) {
+      if ((mode === "before" && c.when === "now") || (mode === "now" && c.when === "before")) continue;
+      if (hit(c.a, c.fa) || hit(c.b, c.fb)) s.add(rep(data, open, c.a, c.fa)).add(rep(data, open, c.b, c.fb));
+    }
   };
   switch (view.kind) {
-    case "overview":
-      return null;
+    case "pkg":
+      s.add(pkgId(view.group));
+      around((m) => data.mods[m].group === view.group);
+      return s;
     case "mod":
-    case "fn":
-      s.add(view.id);
-      for (const [id, e] of Object.entries(data.edges))
-        if ((e.a === view.id || e.b === view.id) && shown(e.when, mode)) addLink(id);
+      s.add(modBox(view.id));
+      around((m) => m === view.id);
       return s;
-    case "link":
-      addLink(view.id);
-      return s;
-    case "routes":
-      for (const r of data[ROUTE_LIST[view.key].field]) if (r[2]) s.add(r[2]);
-      return s;
-    case "flow": {
-      const r = data[ROUTE_LIST[view.key].field][view.index][3];
-      for (const side of mode === "before" ? [r.before] : mode === "now" ? [r.now] : [r.before, r.now]) {
-        side.nodes.forEach((n) => s.add(n));
-        side.edges.forEach((e) => s.add(e));
-      }
+    case "fn": {
+      const name = data.mods[view.id].fns[view.index].name;
+      s.add(fnId(view.id, name));
+      around((m, f) => m === view.id && f === name);
       return s;
     }
-    case "first":
-      firstLinks(data).forEach(addLink);
+    case "link": {
+      const [a, b] = view.id.split(">");
+      return s.add(a).add(b);
+    }
+    case "flow":
+      for (const [st] of flowSteps(data, view, mode)) if (st.m) s.add(rep(data, open, st.m, st.fn));
       return s;
-    case "names":
-      return new Set(namedMods(data));
-    case "search":
-      return new Set(searchMods(data, view.q));
+    case "part":
+      for (const id of parts(data)[view.index].mods) s.add(modBox(id));
+      return s;
+    case "search": {
+      const hits = searchHits(data, view.q);
+      for (const id of hits.mods) s.add(modBox(id));
+      for (const f of hits.fns) s.add(rep(data, open, f.id, f.name));
+      return s;
+    }
+    default:
+      return null;
   }
 }
 
@@ -126,33 +164,61 @@ function useSeen(key: string) {
 }
 
 export function App({ data }: { data: Data }) {
-  const [lay, setLay] = useState<Layout | null>(null);
   const [loc, setLoc] = useState<Loc>(() => fromHash(location.hash, data));
+  const [open, setOpen] = useState<Set<string>>(() => new Set(needs(data, loc.view)));
+  const [lay, setLay] = useState<Layout | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [seen, markSeen] = useSeen(`changemap:${data.bsha}:${data.hsha}`);
   const search = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    layout(data).then(setLay);
-  }, [data]);
+    let live = true;
+    layout(data, open).then((l) => live && setLay(l));
+    return () => {
+      live = false;
+    };
+  }, [data, open]);
+
+  const show = useCallback(
+    (next: Loc) => {
+      setLoc(next);
+      const add = needs(data, next.view);
+      setOpen((old) => (add.every((id) => old.has(id)) ? old : new Set([...old, ...add])));
+      setFitKey((k) => k + 1);
+    },
+    [data],
+  );
 
   useEffect(() => {
-    const on = () => setLoc(fromHash(location.hash, data));
+    const on = () => show(fromHash(location.hash, data));
     window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
-  }, [data]);
+    window.addEventListener("popstate", on);
+    return () => {
+      window.removeEventListener("hashchange", on);
+      window.removeEventListener("popstate", on);
+    };
+  }, [data, show]);
 
-  const go = useCallback((next: Loc, fit: boolean) => {
-    const h = toHash(next);
-    if (next.view.kind === "search" && location.hash.startsWith(`#${next.mode}/q/`)) history.replaceState(null, "", h);
-    else if (h !== location.hash) history.pushState(null, "", h);
-    setLoc(next);
-    if (fit) setFitKey((k) => k + 1);
-  }, []);
+  const go = useCallback(
+    (next: Loc) => {
+      const h = toHash(next);
+      if (next.view.kind === "search" && location.hash.startsWith(`#${next.mode}/q/`)) history.replaceState(null, "", h);
+      else if (h !== location.hash) history.pushState(null, "", h);
+      show(next);
+    },
+    [show],
+  );
 
   useEffect(() => {
-    if (loc.view.kind === "mod" || loc.view.kind === "fn") markSeen(loc.view.id);
-  }, [loc, markSeen]);
+    const v = loc.view;
+    if (v.kind === "mod") markSeen(v.id);
+    if (v.kind === "fn") markSeen(fnId(v.id, data.mods[v.id].fns[v.index].name));
+  }, [loc, data, markSeen]);
+
+  const whole = useCallback(() => {
+    setOpen(new Set());
+    go({ mode: loc.mode, view: { kind: "overview" } });
+  }, [go, loc.mode]);
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -162,22 +228,57 @@ export function App({ data }: { data: Data }) {
         search.current?.focus();
       } else if (e.key === "Escape") {
         search.current?.blur();
-        go({ mode: loc.mode, view: { kind: "overview" } }, true);
+        go({ mode: loc.mode, view: { kind: "overview" } });
       }
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
   }, [go, loc.mode]);
 
-  const focus = useMemo(() => focusOf(data, loc), [data, loc]);
-  const picked = "id" in loc.view ? loc.view.id : null;
+  const onBox = (id: string) => {
+    const close = (drop: (x: string) => boolean) => setOpen((old) => new Set([...old].filter((x) => !drop(x))));
+    if (isPkg(id)) {
+      const group = id.slice(2);
+      if (open.has(id)) {
+        close((x) => x === id || data.mods[x]?.group === group);
+        go({ mode: loc.mode, view: { kind: "overview" } });
+      } else go({ mode: loc.mode, view: { kind: "pkg", group } });
+    } else if (isFn(id)) {
+      const { mod, fn } = parseFn(id);
+      const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
+      go({ mode: loc.mode, view: index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod } });
+    } else if (open.has(id) && fnsOf(data, id).length) {
+      close((x) => x === id);
+      const g = data.mods[id].group;
+      go({ mode: loc.mode, view: g ? { kind: "pkg", group: g } : { kind: "overview" } });
+    } else go({ mode: loc.mode, view: { kind: "mod", id } });
+  };
+
+  const focus = useMemo(() => focusOf(data, open, loc), [data, open, loc]);
+  const badges = useMemo(() => {
+    const out = new Map<string, Badge>();
+    const count = { before: 0, now: 0 };
+    for (const [s, side] of flowSteps(data, loc.view, loc.mode)) {
+      const n = ++count[side];
+      if (!s.m) continue;
+      const id = rep(data, open, s.m, s.fn);
+      if (!out.has(id)) out.set(id, { n, side });
+    }
+    return out;
+  }, [data, open, loc]);
+  const arrow = useMemo(() => (loc.view.kind === "link" ? (arrows(data, open, loc.mode).find((a) => a.id === (loc.view as { id: string }).id) ?? null) : null), [data, open, loc]);
+
+  const v = loc.view;
+  const picked = v.kind === "pkg" ? pkgId(v.group) : v.kind === "mod" ? v.id : v.kind === "fn" ? fnId(v.id, data.mods[v.id].fns[v.index].name) : v.kind === "link" ? v.id : null;
   const short = (s: string) => s.slice(0, 7);
-  const q = loc.view.kind === "search" ? loc.view.q : "";
+  const q = v.kind === "search" ? v.q : "";
 
   return (
     <div className="app">
       <header>
-        <div className="brand">changemap</div>
+        <div className="brand">
+          <GitCompareArrows size={18} aria-hidden="true" /> changemap
+        </div>
         <div className="what">
           {data.repo ? (
             <a href={`${data.repo}/compare/${data.bsha}...${data.hsha}`} target="_blank" rel="noreferrer">
@@ -192,21 +293,23 @@ export function App({ data }: { data: Data }) {
         </div>
         <div className="seg" role="group" aria-label="Which side to show">
           {MODES.map(([m, label]) => (
-            <button key={m} aria-pressed={loc.mode === m} onClick={() => go({ ...loc, mode: m }, false)}>
+            <button key={m} aria-pressed={loc.mode === m} onClick={() => go({ ...loc, mode: m })}>
               {label}
             </button>
           ))}
         </div>
-        <input
-          ref={search}
-          type="search"
-          placeholder="Find a module or function ( / )"
-          aria-label="Find a module or function"
-          value={q}
-          onChange={(e) =>
-            go({ mode: loc.mode, view: e.target.value ? { kind: "search", q: e.target.value } : { kind: "overview" } }, true)
-          }
-        />
+        <label className="find">
+          <Search size={15} aria-hidden="true" />
+          <input
+            ref={search}
+            type="search"
+            placeholder="Find a module or function"
+            aria-label="Find a module or function"
+            value={q}
+            onChange={(e) => go({ mode: loc.mode, view: e.target.value ? { kind: "search", q: e.target.value } : { kind: "overview" } })}
+          />
+          <kbd>/</kbd>
+        </label>
       </header>
       <main>
         <section className="map" aria-label="Map of the change">
@@ -215,25 +318,28 @@ export function App({ data }: { data: Data }) {
               <MapView
                 data={data}
                 layout={lay}
+                open={open}
                 mode={loc.mode}
                 focus={focus}
                 picked={picked}
+                badges={badges}
                 seen={seen}
                 fitKey={fitKey}
-                onPick={(id) =>
-                  go(
-                    {
-                      mode: loc.mode,
-                      view: !id ? { kind: "overview" } : data.mods[id] ? { kind: "mod", id } : { kind: "link", id },
-                    },
-                    false,
-                  )
-                }
+                onBox={onBox}
+                onArrow={(id) => go({ mode: loc.mode, view: { kind: "link", id } })}
+                onNothing={() => go({ mode: loc.mode, view: { kind: "overview" } })}
               />
             </ReactFlowProvider>
           ) : (
             <p className="mut wait">Drawing the map…</p>
           )}
+          <div className="map-top">
+            {(open.size > 0 || v.kind !== "overview") && (
+              <button className="pill" onClick={whole}>
+                <Maximize2 size={14} aria-hidden="true" /> Whole picture
+              </button>
+            )}
+          </div>
           <div className="legend">
             <span><i className="d-new" />new</span>
             <span><i className="d-gone" />deleted</span>
@@ -241,11 +347,12 @@ export function App({ data }: { data: Data }) {
             <span><i className="d-other" />not edited</span>
             <span><i className="ln l-now" />new call</span>
             <span><i className="ln l-before" />call removed</span>
-            <span className="mut">An arrow means “calls”. +3 −1 ~2 = functions added, removed, changed.</span>
+            <span className="mut">+3 −1 ~2 = functions added, removed, changed</span>
+            <span className="mut">Click a box to open it, its title to close it. An arrow means “calls”.</span>
           </div>
         </section>
-        <aside aria-label="Details" className={loc.view.kind === "fn" ? "wide" : ""}>
-          <Panel data={data} view={loc.view} mode={loc.mode} seen={seen} go={(view) => go({ mode: loc.mode, view }, true)} />
+        <aside aria-label="Details" className={v.kind === "fn" || v.kind === "flow" ? "wide" : ""}>
+          <Panel data={data} view={v} mode={loc.mode} seen={seen} arrow={arrow} go={(view) => go({ mode: loc.mode, view })} />
         </aside>
       </main>
     </div>
