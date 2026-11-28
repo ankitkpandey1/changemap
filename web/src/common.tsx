@@ -1,0 +1,174 @@
+import { createContext, useContext, useState, type ReactNode } from "react";
+import { ArrowRight, ChevronRight } from "lucide-react";
+import type { Flags } from "./flags";
+import type { PlanCtl } from "./plan";
+import type { Mark } from "./watch";
+import { fnId, quiet, tally, type Arrow, type Call } from "./model";
+import { WORD, type Data, type Mod, type Mode, type View } from "./types";
+
+export interface Props {
+  data: Data;
+  view: View;
+  mode: Mode;
+  seen: Set<string>;
+  /** the arrow that was clicked, when the view is a link */
+  arrow: Arrow | null;
+  flags: Flags;
+  /** answering and editing a plan; null on any other page */
+  plan: PlanCtl | null;
+  /** boxes just changed in a live session, by box id */
+  marks: Map<string, Mark>;
+  go: (view: View) => void;
+}
+
+export const MarksContext = createContext<Map<string, Mark>>(new Map());
+
+/** "just changed" next to a module or function in a list, on a live page. */
+export function Fresh({ id }: { id: string }) {
+  const m = useContext(MarksContext).get(id);
+  return m ? <span className={`tag t-${m}`}>{m === "fresh" ? "just changed" : "changed earlier"}</span> : null;
+}
+
+export const n = (k: number, one: string, many = one + "s") => `${k} ${k === 1 ? one : many}`;
+
+export function Counts({ mods }: { mods: Mod[] }) {
+  const c = tally(mods);
+  return (
+    <span className="row-right">
+      {c.added > 0 && <span className="c-add">+{c.added}</span>}
+      {c.removed > 0 && <span className="c-del">−{c.removed}</span>}
+      {c.changed > 0 && <span className="c-chg">~{c.changed}</span>}
+    </span>
+  );
+}
+
+export function Row({ onClick, children, right }: { onClick: () => void; children: ReactNode; right?: ReactNode }) {
+  return (
+    <button className="row" onClick={onClick}>
+      <span className="row-main">{children}</span>
+      {right}
+      <ChevronRight size={16} className="row-go" aria-hidden="true" />
+    </button>
+  );
+}
+
+export function Tag({ kind, children }: { kind: string; children: ReactNode }) {
+  return <span className={`tag t-${kind}`}>{children}</span>;
+}
+
+export function ModRow({ data, id, go }: { data: Data; id: string; go: Props["go"] }) {
+  const m = data.mods[id];
+  return (
+    <Row onClick={() => go({ kind: "mod", id })} right={<Counts mods={[m]} />}>
+      <i className={`dot d-${quiet(m) ? "other" : m.status}`} />
+      <code>{m.name}</code>
+      {m.status !== "changed" && m.status !== "other" && <span className="mut">{WORD[m.status]}</span>}
+      {quiet(m) && <span className="mut">only comments</span>}
+      <Fresh id={id} />
+    </Row>
+  );
+}
+
+export function Crumbs({ items, go }: { items: [string, View | null][]; go: Props["go"] }) {
+  return (
+    <nav className="crumbs" aria-label="Where you are">
+      {items.map(([label, view], i) => (
+        <span key={i}>
+          {i > 0 && <ChevronRight size={13} aria-hidden="true" />}
+          {view ? (
+            <button className="linkish" onClick={() => go(view)}>
+              {label}
+            </button>
+          ) : (
+            <b>{label}</b>
+          )}
+        </span>
+      ))}
+    </nav>
+  );
+}
+
+export function CallList({ data, calls, side, go, own }: { data: Data; calls: Call[]; side: "a" | "b"; go: Props["go"]; own?: boolean }) {
+  if (!calls.length) return <p className="mut">None found. The script follows direct calls and emitted events; a call through an object it cannot type is not seen.</p>;
+  const order = { now: 0, before: 1, both: 2 };
+  return (
+    <>
+      {[...calls]
+        .sort((x, y) => order[x.when] - order[y.when])
+        .map((c, i) => {
+          const mod = side === "a" ? c.a : c.b;
+          const fn = side === "a" ? c.fa : c.fb;
+          const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
+          return (
+            <Row
+              key={i}
+              onClick={() => go(index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod })}
+              right={<span className={`when w-${c.when}`}>{c.when === "now" ? "new call" : c.when === "before" ? "call removed" : "as before"}</span>}
+            >
+              {own && side === "b" && (
+                <>
+                  <code>{c.fa}</code>
+                  <ArrowRight size={13} aria-label="calls" />
+                </>
+              )}
+              <span className="mut">{data.mods[mod].name}</span>
+              <code>{fn}</code>
+              {c.guess && <span className="tag t-guess">matched by name</span>}
+              {own && side === "a" && (
+                <>
+                  <ArrowRight size={13} aria-label="calls" />
+                  <code>{c.fb}</code>
+                </>
+              )}
+            </Row>
+          );
+        })}
+    </>
+  );
+}
+
+export function FnRow({ data, id, index, go }: { data: Data; id: string; index: number; go: Props["go"] }) {
+  const f = data.mods[id].fns[index];
+  return (
+    <Row onClick={() => go({ kind: "fn", id, index })} right={<Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments" : WORD[f.kind]}</Tag>}>
+      <code>{f.name}</code>
+      {f.route && <span className="route">{f.route}</span>}
+      <Fresh id={fnId(id, f.name)} />
+    </Row>
+  );
+}
+
+export function Tabs<T extends string>({ items, value, onChange }: { items: [T, string][]; value: T; onChange: (v: T) => void }) {
+  return (
+    <div className="tabs" role="group" aria-label="Show">
+      {items.map(([k, label]) => (
+        <button key={k} aria-pressed={value === k} onClick={() => onChange(k)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A long list shows its first rows and a button for the rest, so a package of hundreds of modules stays quick. */
+export function Paged<T>({ items, show, step = 80 }: { items: T[]; show: (x: T, i: number) => ReactNode; step?: number }) {
+  const [limit, setLimit] = useState(step);
+  return (
+    <>
+      {items.slice(0, limit).map(show)}
+      {items.length > limit && (
+        <button className="more" onClick={() => setLimit(limit + step * 4)}>
+          Show {Math.min(items.length - limit, step * 4)} more of {items.length - limit} left <ChevronRight size={14} aria-hidden="true" />
+        </button>
+      )}
+    </>
+  );
+}
+
+/** Plan against built: whether a planned thing was found in the real code, or is real and was never planned. */
+export function Built({ x }: { x: { built?: "yes" | "no"; unplanned?: boolean } }) {
+  if (x.unplanned) return <Tag kind="extra">built, never planned</Tag>;
+  if (x.built === "yes") return <Tag kind="built">built</Tag>;
+  if (x.built === "no") return <Tag kind="missing">not found in the code</Tag>;
+  return null;
+}

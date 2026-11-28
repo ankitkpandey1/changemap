@@ -216,6 +216,44 @@ export function pkgLine(data: Data, ids: string[]) {
   return parts.filter(Boolean).join(", ") || "not edited";
 }
 
+/** A package with more modules than this draws only the most edited ones, and any the reader opened. */
+export const BIG_PKG = 40;
+const SHOWN = 30;
+
+/** How much of a module was edited: more means it is drawn first in a big package. */
+const weight = (m: Mod) => m.fns.filter((f) => !f.docs_only).length + (m.status === "other" ? 0 : 1);
+
+/** The modules of a package, the most edited first when the package is big. */
+export function ranked(data: Data, ids: string[]): string[] {
+  if (ids.length <= BIG_PKG) return ids;
+  return [...ids].sort((a, b) => weight(data.mods[b]) - weight(data.mods[a]) || data.mods[a].name.localeCompare(data.mods[b].name));
+}
+
+const shownCache = new WeakMap<Data, WeakMap<Set<string>, Set<string>>>();
+
+/** The modules that get a box of their own while their package is open. Every module of a small package does. */
+function shownMods(data: Data, open: Set<string>): Set<string> {
+  const per = shownCache.get(data) ?? new WeakMap<Set<string>, Set<string>>();
+  shownCache.set(data, per);
+  const hit = per.get(open);
+  if (hit) return hit;
+  const out = new Set<string>();
+  for (const ids of packages(data).values()) {
+    const top = ids.length <= BIG_PKG ? ids : ranked(data, ids).slice(0, SHOWN);
+    top.forEach((id) => out.add(id));
+    ids.filter((id) => open.has(id)).forEach((id) => out.add(id));
+  }
+  per.set(open, out);
+  return out;
+}
+
+/** How many modules of an open package are drawn, and how many it has. */
+export function drawnIn(data: Data, open: Set<string>, group: string) {
+  const ids = packages(data).get(group) ?? [];
+  const shown = shownMods(data, open);
+  return { drawn: ids.filter((id) => shown.has(id)).length, total: ids.length };
+}
+
 export interface VNode {
   id: string;
   kind: "pkg" | "mod" | "cls" | "fn";
@@ -255,8 +293,9 @@ export function tree(data: Data, open: Set<string>): VNode[] {
     else if (!seen.has(g)) {
       seen.add(g);
       const isOpen = open.has(pkgId(g));
+      const shown = shownMods(data, open);
       const kids = Object.keys(data.mods)
-        .filter((k) => data.mods[k].group === g)
+        .filter((k) => data.mods[k].group === g && shown.has(k))
         .sort();
       out.push({ id: pkgId(g), kind: "pkg", label: g, open: isOpen, children: isOpen ? kids.map(mod) : [] });
     }
@@ -267,7 +306,7 @@ export function tree(data: Data, open: Set<string>): VNode[] {
 /** The box that stands for a function right now: itself, its class, its module, or its package. */
 export function rep(data: Data, open: Set<string>, modId: string, fn: string) {
   const m = data.mods[modId];
-  if (m.group && !open.has(pkgId(m.group))) return pkgId(m.group);
+  if (m.group && (!open.has(pkgId(m.group)) || !shownMods(data, open).has(modId))) return pkgId(m.group);
   if (!open.has(modId) || fnsOf(data, modId).length === 0 || fn === WHOLE) return modId;
   const c = classOf(fn);
   if (c && classesOf(data, modId).has(c) && !open.has(clsId(modId, c))) return clsId(modId, c);
@@ -299,6 +338,12 @@ export interface Arrow {
   calls: Call[];
 }
 
+/** A package box and a box inside it. */
+const holds = (data: Data, box: string, inner: string) => {
+  const mod = isFn(inner) ? parseFn(inner).mod : isCls(inner) ? parseCls(inner).mod : inner;
+  return isPkg(box) && !isPkg(inner) && data.mods[mod]?.group === box.slice(2);
+};
+
 /** Calls rolled up to the boxes that are on the map. */
 export function arrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
   const out = new Map<string, Arrow>();
@@ -306,7 +351,8 @@ export function arrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
     if (callHidden(mode, c.when)) continue;
     const s = rep(data, open, c.a, c.fa);
     const t = rep(data, open, c.b, c.fb);
-    if (s === t) continue;
+    // a module that is not drawn stands for its package, which holds the boxes that are
+    if (s === t || holds(data, s, t) || holds(data, t, s)) continue;
     const id = `${s}>${t}`;
     const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, planned: 0, yes: 0, no: 0, extra: 0, inner: homeOf(s) !== null && homeOf(s) === homeOf(t), calls: [] };
     if (c.when === "now") a.added++;

@@ -1,6 +1,7 @@
 import { allCalls, classesOf, classOf, clsId, fnId, isFn, isPkg, isCls, packages, parseCls, parseFn, parts, pkgId, rep, reveal } from "./model";
 import { searchHits } from "./Panel";
 import { builtSets } from "./plan";
+import { decodeKey, encodeKey, idOf, stable } from "./watch";
 import type { Data, Mode, Step, View } from "./types";
 
 export interface Loc {
@@ -10,22 +11,29 @@ export interface Loc {
   panel?: boolean;
 }
 
-/** The address holds the view, so any view can be linked and Back works. */
-export function toHash({ mode, view, panel }: Loc) {
+/**
+ * The address holds the view, so any view can be linked and Back works. It names a module by its file
+ * and a function by its name, never by box id or position: ids change when a live page is rebuilt, and
+ * an address kept in the history must still point at the same thing afterwards.
+ */
+export function toHash({ mode, view, panel }: Loc, data: Data) {
+  const mod = (id: string) => (data.mods[id] ? stable(data.mods[id]) : null);
   const v = (() => {
     switch (view.kind) {
       case "pkg":
         return `pkg/${view.group}`;
       case "mod":
-        return `mod/${view.id}`;
+        return mod(view.id) && `mod/${mod(view.id)}`;
       case "cls":
-        return `cls/${view.id}/${encodeURIComponent(view.name)}`;
-      case "fn":
-        return `fn/${view.id}/${view.index}`;
+        return mod(view.id) && `cls/${mod(view.id)}/${encodeURIComponent(view.name)}`;
+      case "fn": {
+        const f = data.mods[view.id]?.fns[view.index];
+        return f && `fn/${mod(view.id)}/${encodeURIComponent(f.name)}`;
+      }
       case "link":
-        return `link/${encodeURIComponent(view.id)}`;
+        return `link/${encodeURIComponent(encodeKey(data, view.id))}`;
       case "flow":
-        return `flow/${view.index}`;
+        return data.flows?.[view.index] && `flow/${encodeURIComponent(data.flows[view.index].label)}`;
       case "part":
         return `part/${view.index}`;
       case "step":
@@ -49,18 +57,30 @@ export function fromHash(hash: string, data: Data): Loc {
   const [m, kind, a, b] = hash.replace(/^#/, "").split("/");
   const mode: Mode = m === "before" || m === "now" || (m === "built" && data.plan && data.built) ? m : "change";
   let view: View = { kind: "overview" };
+  // a module is named by its file; an older address names it by id
+  const id = a === undefined ? null : (idOf(data, a) ?? (data.mods[a] ? a : null));
+  const name = decodeURIComponent(b ?? "");
   if (kind === "pkg" && packages(data).has(a)) view = { kind, group: a };
-  else if (kind === "mod" && data.mods[a]) view = { kind, id: a };
-  else if (kind === "cls" && data.mods[a] && classesOf(data, a).has(decodeURIComponent(b ?? ""))) view = { kind, id: a, name: decodeURIComponent(b) };
-  else if (kind === "fn" && data.mods[a]?.fns[+b]) view = { kind, id: a, index: +b };
-  else if (kind === "link" && a) view = { kind, id: decodeURIComponent(a) };
-  else if (kind === "flows" || kind === "flags") view = { kind };
+  else if (kind === "mod" && id) view = { kind, id };
+  else if (kind === "cls" && id && classesOf(data, id).has(name)) view = { kind, id, name };
+  else if (kind === "fn" && id) {
+    const named = data.mods[id].fns.findIndex((f) => f.name === name);
+    const index = named >= 0 ? named : /^\d+$/.test(b ?? "") && data.mods[id].fns[+b] ? +b : -1;
+    if (index >= 0) view = { kind, id, index };
+  } else if (kind === "link" && a) {
+    const key = decodeKey(data, decodeURIComponent(a));
+    if (key) view = { kind, id: key };
+  } else if (kind === "flows" || kind === "flags") view = { kind };
   else if (kind === "answers" && data.plan) view = { kind };
   else if (kind === "step" && data.plan && data.plan.steps.includes(+a)) view = { kind, n: +a };
   else if (kind === "entry" && data.plan?.entries.some((e) => e.label === decodeURIComponent(a ?? ""))) view = { kind, label: decodeURIComponent(a) };
   else if (kind === "group" && data.built && (a === "built" || a === "missing" || a === "unplanned")) view = { kind, of: a };
-  else if (kind === "flow" && data.flows?.[+a]) view = { kind, index: +a };
-  else if (kind === "part" && parts(data)[+a]) view = { kind, index: +a };
+  else if (kind === "flow" && data.flows) {
+    const label = decodeURIComponent(a ?? "");
+    const index = data.flows.findIndex((f) => f.label === label);
+    if (index >= 0) view = { kind, index };
+    else if (/^\d+$/.test(a ?? "") && data.flows[+a]) view = { kind, index: +a };
+  } else if (kind === "part" && parts(data)[+a]) view = { kind, index: +a };
   else if (kind === "q" && a) view = { kind: "search", q: decodeURIComponent(a) };
   return { mode, view, panel: kind === "summary" };
 }
@@ -87,7 +107,7 @@ export function needs(data: Data, view: View): string[] {
     case "entry":
       return entryMod(data, view.label).flatMap((id) => reveal(data, id, false));
     case "group":
-      return builtSets(data)[view.of].flatMap((t) => reveal(data, t.mod, false));
+      return builtSets(data)[view.of].flatMap((t) => (t.mod ? reveal(data, t.mod, false) : []));
     case "link":
       // keep both ends of the arrow on the map
       return view.id
@@ -157,7 +177,7 @@ export function focusOf(data: Data, open: Set<string>, { view, mode }: Loc): Set
       return s;
     case "group":
       for (const t of builtSets(data)[view.of]) {
-        s.add(t.fn ? rep(data, open, t.mod, t.fn) : modBox(t.mod));
+        if (t.mod) s.add(t.fn ? rep(data, open, t.mod, t.fn) : modBox(t.mod));
         if (t.to) s.add(modBox(t.to));
       }
       return s;

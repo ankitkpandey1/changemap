@@ -44,6 +44,9 @@ interface Laid {
 
 /** Height of the title row of an open box. */
 export const HEAD = 38;
+/** More boxes than this in one package or class are laid out in a grid, not one column. */
+const GRID_AT = 10;
+const GRID = "grid:";
 /** Room kept at the right of an open box, where arrows between its own functions bend out. */
 const BEND = 40;
 
@@ -148,6 +151,19 @@ export async function layout(data: Data, open: Set<string>): Promise<Placed> {
   const find = (x: string): string => (root.get(x) === x ? x : find(root.get(x)!));
   for (const l of links) root.set(find(home.get(l.s)!), find(home.get(l.t)!));
 
+  // A list of many boxes would be one tall column. Edges that are never drawn, from each box to the one a row
+  // below, make the layered layout put it in a grid of columns instead.
+  const grid: { id: string; sources: string[]; targets: string[] }[] = [];
+  const spread = (n: VNode) => {
+    const kids = n.children.filter((c) => c.kind !== "fn");
+    if (n.open && kids.length > GRID_AT) {
+      const rows = Math.ceil(Math.sqrt(kids.length / 1.6));
+      kids.forEach((k, i) => i + rows < kids.length && grid.push({ id: `${GRID}${k.id}`, sources: [k.id], targets: [kids[i + rows].id] }));
+    }
+    n.children.forEach(spread);
+  };
+  top.forEach(spread);
+
   const elk = new ELK();
   const parts = await Promise.all(
     [...new Set(top.map((n) => find(n.id)))].map(
@@ -168,9 +184,13 @@ export async function layout(data: Data, open: Set<string>): Promise<Placed> {
             "elk.spacing.edgeEdge": "30",
             "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
             "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
+            "elk.layered.wrapping.strategy": "MULTI_EDGE",
+            "elk.aspectRatio": "1.7",
           },
           children: top.filter((n) => find(n.id) === r).map((n) => elkNode(n, data)),
-          edges: links.filter((l) => find(home.get(l.s)!) === r).map((l) => ({ id: l.id, sources: [l.s], targets: [l.t] })),
+          edges: [...links.map((l) => ({ id: l.id, sources: [l.s], targets: [l.t], home: l.s })), ...grid.map((g) => ({ ...g, home: g.sources[0] }))]
+            .filter((l) => find(home.get(l.home)!) === r)
+            .map(({ id, sources, targets }) => ({ id, sources, targets })),
         }) as unknown as Promise<Laid>,
     ),
   );
@@ -198,7 +218,7 @@ export async function layout(data: Data, open: Set<string>): Promise<Placed> {
     for (const c of p.children ?? []) place(c, x, y);
     for (const e of p.edges ?? []) {
       const s = e.sections?.[0];
-      if (!s) continue;
+      if (!s || e.id.startsWith(GRID)) continue;
       routes[e.id] = { points: [s.startPoint, ...(s.bendPoints ?? []), s.endPoint].map((q: Pt) => ({ x: q.x + x, y: q.y + y })) };
     }
     x += p.width + GAP;

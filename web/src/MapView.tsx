@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef } from "react";
 import { Background, BaseEdge, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, useReactFlow, useStoreApi, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import { ChevronDown, ChevronRight, Check, CircleCheck, CircleHelp, CircleX, Flag } from "lucide-react";
 import { absolute, arrowWords, type Placed, type Pt } from "./layout";
-import { arrows, classesOf, clsStatus, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, tree, type VNode } from "./model";
+import { arrows, boxName, classesOf, clsStatus, drawnIn, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, tree, type VNode } from "./model";
 import type { Verdict } from "./flags";
 import type { Mark } from "./watch";
-import type { Data, Mod, Mode, Status } from "./types";
+import { WORD, type Data, type Mod, type Mode, type Status } from "./types";
 
 /** What a box or arrow says about the plan against what was built. */
 type Drawn = "yes" | "no" | "extra" | "mixed";
@@ -200,6 +200,8 @@ function bend(a: Rect, b: Rect) {
 
 /** The smallest zoom at which a function name can still be read. */
 const READ = 0.8;
+/** The smallest zoom of the whole picture: a bigger picture is read by panning, not by shrinking it until nothing can be read. */
+const WHOLE = 0.55;
 /** Room kept free around what is brought into view: buttons at the top, the key at the bottom. */
 const INSET = { top: 56, right: 72, bottom: 96, left: 28 };
 
@@ -286,7 +288,13 @@ export function MapView({
           status,
           mini: calm ? "other" : pkgStatus(mods),
           canOpen: true,
-          line: mode === "built" ? builtLine(mods) : plan && mode === "before" ? `${mods.length} module${mods.length === 1 ? "" : "s"}` : pkgLine(data, ids),
+          line: [
+            mode === "built" ? builtLine(mods) : plan && mode === "before" ? `${mods.length} module${mods.length === 1 ? "" : "s"}` : pkgLine(data, ids),
+            // a package of hundreds of modules draws the most edited ones only
+            n.open && drawnIn(data, open, n.label).drawn < ids.length ? `${drawnIn(data, open, n.label).drawn} of ${ids.length} drawn` : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
           dashed: plan && status === "new" && mode !== "before",
           built: mode === "built" ? drawnAll(mods) : undefined,
           ...t,
@@ -346,6 +354,7 @@ export function MapView({
         width: b.w,
         height: b.h,
         hidden: gone,
+        ariaLabel: `${{ pkg: "Package", mod: "Module", cls: "Class", fn: "Function" }[n.kind]} ${n.label}, ${WORD[d.status]}${d.line ? `. ${d.line}` : ""}`,
         draggable: false,
         zIndex: { pkg: 0, mod: 1, cls: 2, fn: 3 }[n.kind],
         data: {
@@ -401,6 +410,7 @@ export function MapView({
         const words = plan ? (verdict ? GLYPH[verdict] : "") : mode === "change" ? arrowWords(a) : "";
         return {
           id: a.id,
+          ariaLabel: `Arrow: ${boxName(data, a.s)} calls ${boxName(data, a.t)}`,
           type: "route",
           source: a.s,
           target: a.t,
@@ -440,6 +450,7 @@ export function MapView({
       const most = focus ? 1.15 : 1.25;
       let zoom = zoomFor(r, most);
       let corner = false;
+      if (!focus && zoom < WHOLE) [zoom, corner] = [WHOLE, true];
       if (focus && zoom < READ) {
         r = (primary && around([primary])) || r;
         zoom = zoomFor(r, most);
@@ -447,7 +458,7 @@ export function MapView({
       }
       const x = INSET.left - r.x * zoom + (corner ? 24 : (room.w - r.w * zoom) / 2);
       const y = INSET.top - r.y * zoom + (corner ? 24 : (room.h - r.h * zoom) / 2);
-      flow.setViewport({ x, y, zoom }, { duration: first.current ? 0 : 350 });
+      flow.setViewport({ x, y, zoom }, { duration: first.current || matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 350 });
       first.current = false;
     }, 60);
     return () => clearTimeout(t);
@@ -463,10 +474,19 @@ export function MapView({
       minZoom={0.1}
       maxZoom={2.5}
       nodesDraggable={false}
+      aria-label="Map of the change"
       nodesConnectable={false}
       elementsSelectable={false}
       proOptions={{ hideAttribution: true }}
       onNodeClick={(_, n) => onBox(n.id)}
+      onKeyDown={(e) => {
+        // Tab reaches every box and arrow; Enter or Space on one does what a click does
+        const el = e.target instanceof Element ? e.target.closest<HTMLElement>(".react-flow__node, .react-flow__edge") : null;
+        if (!el || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        if (el.classList.contains("react-flow__node")) onBox(el.dataset.id!);
+        else onArrow(el.dataset.id!);
+      }}
       onEdgeClick={(_, e) => onArrow(e.id)}
       onPaneClick={onNothing}
     >

@@ -972,7 +972,66 @@
  "bsha": "d38f6c35cb6284c61d856df3691c66723778754b",
  "hsha": "b7c1e90",
  "hidden": 0,
- "flows": [],
+ "flows": [
+  {
+   "label": "main · changemap.cli",
+   "kind": "main",
+   "state": "added",
+   "before": [],
+   "now": [
+    {
+     "m": "n0",
+     "mod": "changemap.cli",
+     "fn": "main",
+     "d": 0,
+     "st": "only"
+    },
+    {
+     "m": "n0",
+     "mod": "changemap.cli",
+     "fn": "run",
+     "d": 1,
+     "st": "only"
+    },
+    {
+     "m": "n1",
+     "mod": "changemap.delta",
+     "fn": "build_delta",
+     "d": 2,
+     "st": "only"
+    },
+    {
+     "m": "n9",
+     "mod": "changemap.git",
+     "fn": "list_files",
+     "d": 3,
+     "st": "only"
+    }
+   ]
+  },
+  {
+   "label": "changemap BASE HEAD",
+   "kind": "command",
+   "state": "added",
+   "before": [],
+   "now": [
+    {
+     "m": "n0",
+     "mod": "changemap.cli",
+     "fn": "resolve_commits",
+     "d": 0,
+     "st": "only"
+    },
+    {
+     "m": "n9",
+     "mod": "changemap.git",
+     "fn": "merge_base",
+     "d": 1,
+     "st": "only"
+    }
+   ]
+  }
+ ],
  "counts": {
   "new": 16,
   "gone": 2,
@@ -996,7 +1055,8 @@
     "status": "added",
     "module_id": "n0",
     "step": 1,
-    "why": "The one command. Compares two commits and writes one page."
+    "why": "The one command. Compares two commits and writes one page.",
+    "built": "yes"
    },
    {
     "label": "changemap pr 123",
@@ -1004,7 +1064,8 @@
     "status": "added",
     "module_id": "n0",
     "step": 1,
-    "why": "Same page for a pull request number, through the GitHub command-line tool."
+    "why": "Same page for a pull request number, through the GitHub command-line tool.",
+    "built": "yes"
    },
    {
     "label": "changemap --plan plan.json",
@@ -1012,7 +1073,26 @@
     "status": "added",
     "module_id": "n0",
     "step": 2,
-    "why": "Draws a plan file on top of the real code, before any code is written."
+    "why": "Draws a plan file on top of the real code, before any code is written.",
+    "built": "no"
+   },
+   {
+    "label": "main · changemap.cli",
+    "kind": "main",
+    "status": "added",
+    "module_id": "n0",
+    "step": null,
+    "why": "",
+    "unplanned": true
+   },
+   {
+    "label": "changemap --version",
+    "kind": "command",
+    "status": "added",
+    "module_id": "n0",
+    "step": null,
+    "why": "",
+    "unplanned": true
    }
   ]
  },

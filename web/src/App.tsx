@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
-import { ArrowLeft, ArrowRight, Flag, GitCompareArrows, ListChecks, Maximize2, Moon, Pencil, PanelRightOpen, Redo2, Search, Sun, Undo2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Flag, GitCompareArrows, Keyboard, ListChecks, Maximize2, Moon, Pencil, PanelRightOpen, Redo2, Search, Sun, Undo2, X } from "lucide-react";
 import { useFlags, useStored, storeKey, type Verdict } from "./flags";
 import { layout, type Placed } from "./layout";
 import { Legend } from "./Legend";
+import { KeyHelp } from "./KeyHelp";
 import { LiveLine } from "./LiveLine";
 import { MapView, type Badge } from "./MapView";
 import { arrows, clsId, fnId, fnsOf, isCls, isFn, isPkg, parseCls, parseFn, pkgId, rep, reveal } from "./model";
@@ -54,6 +55,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   const [trail, setTrail] = useState(() => addFresh(new Map(), source));
   const [edit, setEdit] = useState(false);
   const [linking, setLinking] = useState<string | null>(null);
+  const [help, setHelp] = useState(false);
 
   // A live page got new data: the reader stays where they are, with ids worked out again from file and function names.
   const [shown, setShown] = useState(source);
@@ -119,18 +121,13 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
 
   const go = useCallback(
     (next: Loc) => {
-      const h = toHash(next);
+      const h = toHash(next, data);
       if (next.view.kind === "search" && location.hash.startsWith(`#${next.mode}/q/`)) history.replaceState(null, "", h);
       else if (h !== location.hash) history.pushState(null, "", h);
       show(next);
     },
-    [show],
+    [show, data],
   );
-
-  // the address names boxes by id, so after a new build it is written again
-  useEffect(() => {
-    if (source.watch?.live && toHash(loc) !== location.hash) history.replaceState(null, "", toHash(loc));
-  }, [source, loc]);
 
   // opening a box clears its "just changed" mark
   const v0 = loc.view;
@@ -162,6 +159,9 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
       if (e.key === "/" && !typing()) {
         e.preventDefault();
         search.current?.focus();
+      } else if (e.key === "?" && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setHelp(true);
       } else if (e.key === "Escape") {
         search.current?.blur();
         if (linking) setLinking(null);
@@ -373,6 +373,9 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
               <Flag size={14} aria-hidden="true" /> Flags{flags.list.length ? ` · ${flags.list.length}` : ""}
             </button>
           )}
+          <button className="icon" onClick={() => setHelp(true)} aria-label="Keyboard keys" title="Keys (?)">
+            <Keyboard size={17} aria-hidden="true" />
+          </button>
           <button className="icon" onClick={flip} aria-label={theme === "dark" ? "Switch to light" : "Switch to dark"} title={theme === "dark" ? "Switch to light" : "Switch to dark"}>
             {theme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
           </button>
@@ -443,13 +446,16 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
         </section>
         {side && (
           <aside aria-label="Details" className={v.kind === "fn" || v.kind === "flow" ? "wide" : ""}>
-            <button className="icon close" onClick={() => go({ mode: loc.mode, view: { kind: "overview" } })} aria-label="Close this panel" title="Close (Esc)">
-              <X size={17} aria-hidden="true" />
-            </button>
+            <div className="panel-bar">
+              <button className="icon close" onClick={() => go({ mode: loc.mode, view: { kind: "overview" } })} aria-label="Close this panel" title="Close (Esc)">
+                <X size={17} aria-hidden="true" />
+              </button>
+            </div>
             <Panel data={data} view={v} mode={loc.mode} seen={seen} arrow={arrow} flags={flags} plan={ctl} marks={fresh} go={(view) => go({ mode: loc.mode, view, panel: true })} />
           </aside>
         )}
       </main>
+      {help && <KeyHelp onClose={() => setHelp(false)} />}
     </div>
   );
 }

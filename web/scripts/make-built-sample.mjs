@@ -17,6 +17,14 @@ for (const m of Object.values(d.mods)) {
 }
 for (const e of Object.values(d.edges)) e.built = d.mods[e.a].built === "yes" && d.mods[e.b].built === "yes" ? "yes" : "no";
 
+// entry points: the first two were built, the third was not found, and two real ones were never planned
+d.plan.entries.forEach((e, i) => (e.built = i < 2 ? "yes" : "no"));
+const cliId = Object.keys(d.mods).find((id) => d.mods[id].file === "changemap/cli.py");
+d.plan.entries.push(
+  { label: "main · changemap.cli", kind: "main", status: "added", module_id: cliId, step: null, why: "", unplanned: true },
+  { label: "changemap --version", kind: "command", status: "added", module_id: cliId, step: null, why: "", unplanned: true },
+);
+
 // real code that nobody planned: a new module, a new function in a planned module, and the links to them
 const fn = (name, src) => ({ name, kind: "new", route: null, main: false, before: null, now: null, bline: null, hline: 1, cb: [], ch: [], src_before: null, src_now: src, unplanned: true });
 const [cli] = Object.entries(d.mods).find(([, m]) => m.file === "changemap/cli.py");
@@ -35,6 +43,16 @@ d.mods.u0 = {
   unplanned: true,
 };
 d.edges.x0 = { a: py, b: "u0", when: "now", first: false, before: [], now: [["resolve_calls", "load"]], unplanned: true };
+
+// "How it runs" has real flows at the built commit: two entry points that reach the code that was built
+const mod = (id) => d.mods[id].name;
+const step = (id, fn, depth) => ({ m: id, mod: mod(id), fn, d: depth, st: "only" });
+const [delta] = Object.entries(d.mods).find(([, m]) => m.file === "changemap/delta.py");
+const [git] = Object.entries(d.mods).find(([, m]) => m.file === "changemap/git.py");
+d.flows = [
+  { label: "main · changemap.cli", kind: "main", state: "added", before: [], now: [step(cliId, "main", 0), step(cliId, "run", 1), step(delta, "build_delta", 2), step(git, "list_files", 3)] },
+  { label: "changemap BASE HEAD", kind: "command", state: "added", before: [], now: [step(cliId, "resolve_commits", 0), step(git, "merge_base", 1)] },
+];
 
 writeFileSync(join(here, "../sample/plan-built-data.json"), JSON.stringify(d, null, 1) + "\n");
 console.log("wrote sample/plan-built-data.json");

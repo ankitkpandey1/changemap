@@ -1,34 +1,37 @@
 # Examples
 
-Both pages are made from one public pull request:
-[litestar-org/litestar-fullstack #237](https://github.com/litestar-org/litestar-fullstack/pull/237),
-"feat: domain discovery and email event listeners" (about 1,900 changed lines of Python).
-That project is MIT licensed. The pages show names, signatures and the code of changed
-functions from it. Open either file in a browser. No server and no network are needed.
+Open either page in a browser. No server and no network are needed. On GitHub, use the Download
+button on the file's page, then open the downloaded file.
 
 ## `litestar-fullstack-react.html`
 
-The current page, drawn by the React page in `web/`. The map starts at packages; click one to
-open it into modules, a module into functions, a function to see its diff. "How it runs" lists
-routes and event listeners with their steps before and now.
+A page made from a public pull request:
+[litestar-org/litestar-fullstack #237](https://github.com/litestar-org/litestar-fullstack/pull/237),
+"feat: domain discovery and email event listeners" (about 1,900 changed lines of Python). That
+project is MIT licensed. The page shows names, signatures and the code of changed functions
+from it.
 
-To make it again, from a clone of this repository:
+The map starts at packages. Click one to open it into modules, a module into functions, a
+function to see its diff. "Summary" lists the parts of the change and "How it runs" lists the
+routes and event listeners with their steps, before and now. The reader totals on it are 243
+calls followed, 71 matched by name and 13 not followed.
 
-    cd web && npm ci && npm run build
+To make it again, from a clone of litestar-fullstack:
 
-Then put the contents of `web/sample/data.json` in place of `__CHANGEMAP_DATA__` in
-`web/dist/index.html` and save the result here. Once the `changemap` command exists, make it
-with the command instead:
+    changemap ce750ec^ ce750ec --repo path/to/litestar-fullstack --out litestar-fullstack-react.html
 
-    changemap ce750ec^ ce750ec --repo path/to/litestar-fullstack --out examples/litestar-fullstack-react.html
+(`ce750ec` is the last commit of the pull request.) Or with no clone, which reads the pull
+request's current head and so may differ:
 
-(`ce750ec` is the commit of the pull request.) Not built yet: that command.
+    changemap https://github.com/litestar-org/litestar-fullstack/pull/237
 
-## `litestar-fullstack-pr237.html`
+## `plan.html`
 
-The old page, made by the prototype's scripts. Kept for comparison; it is not the reference
-any more. It was made with:
+The plan view. It draws [`plan/plan.json`](../plan/plan.json), the plan this repository was
+built from, written before the code existed, on this repository's code at an early commit
+(`c010aae`). Dashed boxes are planned; green is to add, red to delete, amber to change. Open a
+box to accept, reject or ask a question about it, and turn on "Edit the plan" to change it.
 
-    prototype/run.sh <clone of litestar-fullstack> ce750ec^ ce750ec examples/litestar-fullstack-pr237.html https://github.com/litestar-org/litestar-fullstack
+    changemap --plan plan/plan.json
 
-The prototype needs `git`, Python 3.9+ and Graphviz (`dot`).
+(Run on today's code the plan draws differently, because much of it now exists.)

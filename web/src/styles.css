@@ -15,6 +15,7 @@
   --edge: #9aa3af;
   --group: #eceff3;
   --blue: #1a5fb4;
+  --blue-bg: #e1ecfa;
   --dots: #d3d8df;
   --mask: rgba(246, 247, 249, 0.7);
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
@@ -42,6 +43,7 @@
     --edge: #6b7482;
     --group: #1a1e24;
     --blue: #7db3f2;
+    --blue-bg: #1b2c44;
     --dots: #2a3038;
     --mask: rgba(20, 23, 28, 0.7);
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
@@ -66,6 +68,7 @@
   --edge: #6b7482;
   --group: #1a1e24;
   --blue: #7db3f2;
+  --blue-bg: #1b2c44;
   --dots: #2a3038;
   --mask: rgba(20, 23, 28, 0.7);
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
@@ -541,7 +544,7 @@ aside {
   bottom: 12px;
   right: 230px;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px 14px;
   align-items: center;
   padding: 8px 12px;
@@ -549,8 +552,20 @@ aside {
   border: 1px solid var(--line);
   border-radius: 10px;
   font-size: 12.5px;
-  pointer-events: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
   box-shadow: var(--shadow);
+}
+.legend > * {
+  flex: none;
+}
+@media (max-width: 800px) {
+  .legend {
+    right: 12px;
+  }
+  .react-flow__minimap {
+    display: none;
+  }
 }
 .legend span {
   display: inline-flex;
@@ -888,7 +903,7 @@ summary {
   cursor: pointer;
   color: var(--mut);
 }
-.tabs button[aria-selected="true"] {
+.tabs button[aria-pressed="true"] {
   background: var(--card);
   color: var(--ink);
   font-weight: 600;
@@ -1101,12 +1116,16 @@ header .pill {
 aside {
   position: relative;
 }
-.close {
+/* the close button has a row of its own, so nothing scrolls under it */
+.panel-bar {
   position: sticky;
-  top: 0;
-  float: right;
-  margin-left: 8px;
-  z-index: 2;
+  top: -16px;
+  z-index: 3;
+  display: flex;
+  justify-content: flex-end;
+  margin: -16px -18px 0;
+  padding: 8px 12px 4px;
+  background: var(--card);
 }
 .flagged {
   flex: none;
@@ -1608,4 +1627,170 @@ aside {
 .what .kind {
   flex: none;
   align-self: center;
+}
+
+/* the diff: how it is shown, moved lines, and the signature */
+.diff-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.diff-bar .diff-count {
+  margin: 0;
+}
+.small-seg button {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.c-mv {
+  color: var(--blue);
+}
+.dl-from {
+  background: var(--blue-bg);
+}
+.dl-to {
+  background: var(--blue-bg);
+}
+.dl-from .ln-sign,
+.dl-to .ln-sign {
+  color: var(--blue);
+}
+.mv-tag {
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+  padding: 0 8px;
+  border: 1px solid var(--blue);
+  border-radius: 999px;
+  color: var(--blue);
+  font:
+    11.5px Inter,
+    system-ui,
+    sans-serif;
+}
+.diff-split .dl {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dp {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.dp .dh:first-child {
+  border-right: 1px solid var(--line);
+}
+.dh-empty {
+  background: var(--group);
+}
+.diff-split .ln-no {
+  width: 38px;
+}
+.diff-split .dl-fold {
+  white-space: normal;
+}
+.diff:focus-visible,
+.legend:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+.label-tail {
+  color: var(--mut);
+  font-weight: 400;
+}
+.sig {
+  margin: 8px 0;
+}
+.sig div {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.sig dt {
+  flex: none;
+  width: 66px;
+}
+.sig dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* the list of keys */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 14, 20, 0.45);
+}
+.keys {
+  position: relative;
+  width: min(520px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 18px 22px 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.keys h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+}
+.keys dl {
+  margin: 0;
+}
+.keys dl div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.keys dt {
+  flex: 0 0 190px;
+}
+.keys dd {
+  flex: 1 1 200px;
+  margin: 0;
+}
+.keys-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+/* a box or arrow reached with the keyboard shows where the focus is */
+.react-flow__node:focus-visible,
+.react-flow__edge:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
+}
+.react-flow__edge:focus-visible path {
+  stroke-width: 4px;
+}
+summary:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }

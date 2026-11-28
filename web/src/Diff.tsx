@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useStored } from "./flags";
 
-type Kind = "same" | "add" | "del";
+/** `from` is a run of removed lines that reappears elsewhere, `to` is where it reappears. */
+type Kind = "same" | "add" | "del" | "from" | "to";
 /** a and b are real line numbers in the old and the new text; `mark` is the part of the line that differs from its partner */
-type Line = { kind: Kind; text: string; a: number | null; b: number | null; mark?: [number, number] };
+type Line = { kind: Kind; text: string; a: number | null; b: number | null; mark?: [number, number]; move?: { n: number; at: number } };
 
 /** Above this many table cells the middle of a diff is shown as removed, then added, instead of matched. */
 const TABLE_LIMIT = 25_000_000;
+/** A removed run this long, found again elsewhere, is a move. */
+const MOVE_AT = 3;
 
 /** Line diff. The common start and end are trimmed first, so only the part that differs needs the table. */
 export function diffLines(before: string, now: string, startA = 1, startB = 1): Line[] {
@@ -23,7 +27,8 @@ export function diffLines(before: string, now: string, startA = 1, startB = 1): 
   const add = (j: number) => out.push({ kind: "add", text: y[j], a: null, b: startB + head + j });
   const n = x.length;
   const m = y.length;
-  if ((n + 1) * (m + 1) > TABLE_LIMIT) {
+  const matched = (n + 1) * (m + 1) <= TABLE_LIMIT;
+  if (!matched) {
     for (let i = 0; i < n; i++) del(i);
     for (let j = 0; j < m; j++) add(j);
   } else {
@@ -41,8 +46,56 @@ export function diffLines(before: string, now: string, startA = 1, startB = 1): 
     }
   }
   for (let k = 0; k < tail; k++) out.push({ kind: "same", text: a[a.length - tail + k], a: startA + a.length - tail + k, b: startB + b.length - tail + k });
+  // when the table was too big, every line of the middle is removed and added: a "move" would be every line
+  if (matched) markMoves(out);
   markWords(out);
   return out;
+}
+
+const key = (l: Line) => l.text.trim();
+
+/**
+ * A removed run of three or more lines that is added again somewhere else, with something unchanged
+ * between the two places, is a move. A run that is added right where it was removed is only re-indented
+ * or edited, so it stays removed and added.
+ */
+function markMoves(lines: Line[]) {
+  const added = new Map<string, number[]>();
+  const sames = [0];
+  lines.forEach((l, i) => {
+    sames.push(sames[i] + (l.kind === "same" ? 1 : 0));
+    if (l.kind === "add") added.set(key(l), [...(added.get(key(l)) ?? []), i]);
+  });
+  const apart = (p: number, q: number) => sames[Math.max(p, q)] - sames[Math.min(p, q) + 1] > 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].kind !== "del") continue;
+    let end = i;
+    while (end < lines.length && lines[end].kind === "del") end++;
+    for (let p = i; p < end;) {
+      let best = { len: 0, at: -1 };
+      for (const q of added.get(key(lines[p])) ?? []) {
+        let len = 0;
+        while (p + len < end && lines[q + len]?.kind === "add" && key(lines[p + len]) === key(lines[q + len])) len++;
+        if (len > best.len && apart(p + len - 1, q)) best = { len, at: q };
+      }
+      const real = lines.slice(p, p + best.len).filter((l) => key(l).length > 2).length;
+      if (best.len >= MOVE_AT && real >= 2) {
+        for (let k = 0; k < best.len; k++) {
+          const [from, to] = [lines[p + k], lines[best.at + k]];
+          from.kind = "from";
+          to.kind = "to";
+          // only the first line of a block says where it went
+          if (k === 0)
+            [from.move, to.move] = [
+              { n: best.len, at: to.b! },
+              { n: best.len, at: from.a! },
+            ];
+        }
+        p += best.len;
+      } else p++;
+    }
+    i = end - 1;
+  }
 }
 
 /** A removed run followed by an added run: pair the lines in order and mark what sits between the shared start and end. */
@@ -72,34 +125,69 @@ function markWords(lines: Line[]) {
   }
 }
 
+/** Lines that bring in names from elsewhere, in the languages the page reads. */
+const IMPORT = /^\s*(import\b|from\s+\S+\s+import\b|use\s|#\s*(include|import)\b|using\s|export\s.*\sfrom\b|(const|let|var)\s.*=\s*require\()/;
+
+/** Why a run of changed lines may be folded into one line, or null when it must be read. */
+function trivial(run: Line[]): string | null {
+  const [gone, came] = [run.filter((l) => l.kind === "del"), run.filter((l) => l.kind === "add")];
+  const flat = (ls: Line[]) => ls.map((l) => l.text.replace(/\s+/g, "")).join("");
+  if (flat(gone) === flat(came)) return "in spacing";
+  if (run.every((l) => !l.text.trim() || IMPORT.test(l.text))) return "in imports";
+  return null;
+}
+
 const KEEP = 3;
 
-type Item = Line | { fold: Line[] };
+type Item = { lines: Line[] } | { fold: Line[] } | { quiet: Line[]; why: string };
 
-/** Unchanged runs longer than a few lines fold into one row that opens on click. */
-function fold(lines: Line[]): Item[] {
+/** Unchanged runs fold into one row, and so do changed runs that are only spacing or only imports. Each opens on click. */
+function items(lines: Line[]): Item[] {
   const near = new Array<boolean>(lines.length).fill(false);
   lines.forEach((l, i) => {
     if (l.kind === "same") return;
     for (let k = Math.max(0, i - KEEP); k <= Math.min(lines.length - 1, i + KEEP); k++) near[k] = true;
   });
   const out: Item[] = [];
+  // lines that are shown as they are join the one before, so side by side can pair them
+  const show = (ls: Line[]) => {
+    const prev = out[out.length - 1];
+    if (prev && "lines" in prev) prev.lines.push(...ls);
+    else out.push({ lines: [...ls] });
+  };
   for (let i = 0; i < lines.length; i++) {
-    if (near[i]) {
-      out.push(lines[i]);
-      continue;
+    const kind = lines[i].kind;
+    if (kind === "add" || kind === "del") {
+      let j = i;
+      while (j < lines.length && (lines[j].kind === "add" || lines[j].kind === "del")) j++;
+      const run = lines.slice(i, j);
+      const why = trivial(run);
+      if (why) out.push({ quiet: run, why });
+      else show(run);
+      i = j - 1;
+    } else if (kind !== "same" || near[i]) show([lines[i]]);
+    else {
+      const run: Line[] = [];
+      while (i < lines.length && lines[i].kind === "same" && !near[i]) run.push(lines[i++]);
+      i--;
+      if (run.length > 2) out.push({ fold: run });
+      else show(run);
     }
-    const run: Line[] = [];
-    while (i < lines.length && !near[i]) run.push(lines[i++]);
-    i--;
-    if (run.length > 2) out.push({ fold: run });
-    else out.push(...run);
   }
   return out;
 }
 
+const SIGN: Record<Kind, string> = { add: "+", del: "−", same: " ", from: "»", to: "»" };
+
 function Text({ l }: { l: Line }) {
-  if (!l.mark || l.mark[0] === l.mark[1]) return <span className="ln-text">{l.text || " "}</span>;
+  const tag = l.move && <span className="mv-tag">{l.kind === "from" ? `moved to line ${l.move.at}` : `moved from line ${l.move.at}`}</span>;
+  if (!l.mark || l.mark[0] === l.mark[1])
+    return (
+      <>
+        <span className="ln-text">{l.text || " "}</span>
+        {tag}
+      </>
+    );
   const [s, e] = l.mark;
   return (
     <span className="ln-text">
@@ -110,30 +198,92 @@ function Text({ l }: { l: Line }) {
   );
 }
 
-function Rows({ lines, first }: { lines: Line[]; first?: Line | null }) {
+function Row({ l, first }: { l: Line; first: boolean }) {
+  return (
+    <div className={`dl dl-${l.kind}`} data-first={first || undefined}>
+      <span className="ln-no">{l.a ?? ""}</span>
+      <span className="ln-no">{l.b ?? ""}</span>
+      <span className="ln-sign">{SIGN[l.kind]}</span>
+      <Text l={l} />
+    </div>
+  );
+}
+
+/** One side of a side-by-side row. */
+function Half({ l, side, first }: { l: Line | null; side: "a" | "b"; first: boolean }) {
+  if (!l) return <div className="dl dh dh-empty" />;
+  return (
+    <div className={`dl dh dl-${l.kind}`} data-first={first || undefined}>
+      <span className="ln-no">{l[side] ?? ""}</span>
+      <span className="ln-sign">{SIGN[l.kind]}</span>
+      <Text l={l} />
+    </div>
+  );
+}
+
+function Quiet({ run, why, split, first }: { run: Line[]; why: string; split: boolean; first: Line | null }) {
+  const [open, setOpen] = useState(false);
+  const n = Math.max(run.filter((l) => l.kind === "del").length, run.filter((l) => l.kind === "add").length);
+  if (!open)
+    return (
+      <button className="dl dl-fold" onClick={() => setOpen(true)} aria-expanded="false">
+        {n} line{n === 1 ? "" : "s"} changed only {why}. Show them.
+      </button>
+    );
+  return split ? <Pairs lines={run} first={first} /> : <Rows lines={run} first={first} />;
+}
+
+function Rows({ lines, first }: { lines: Line[]; first: Line | null }) {
   return (
     <>
       {lines.map((l, i) => (
-        <div key={i} className={`dl dl-${l.kind}`} data-first={l === first || undefined}>
-          <span className="ln-no">{l.a ?? ""}</span>
-          <span className="ln-no">{l.b ?? ""}</span>
-          <span className="ln-sign">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
-          <Text l={l} />
+        <Row key={i} l={l} first={l === first} />
+      ))}
+    </>
+  );
+}
+
+/** Changed lines side by side: removed on the left, added on the right, in order; unchanged lines on both. */
+function Pairs({ lines, first }: { lines: Line[]; first: Line | null }) {
+  const rows: [Line | null, Line | null][] = [];
+  let left: Line[] = [];
+  let right: Line[] = [];
+  const flush = () => {
+    for (let i = 0; i < Math.max(left.length, right.length); i++) rows.push([left[i] ?? null, right[i] ?? null]);
+    [left, right] = [[], []];
+  };
+  for (const l of lines) {
+    if (l.kind === "same") {
+      flush();
+      rows.push([l, l]);
+    } else (l.kind === "del" || l.kind === "from" ? left : right).push(l);
+  }
+  flush();
+  return (
+    <>
+      {rows.map(([l, r], i) => (
+        <div key={i} className="dp">
+          <Half l={l} side="a" first={l === first} />
+          <Half l={r} side="b" first={r === first} />
         </div>
       ))}
     </>
   );
 }
 
-function Folded({ lines }: { lines: Line[] }) {
+function Folded({ lines, split, first }: { lines: Line[]; split: boolean; first: Line | null }) {
   const [open, setOpen] = useState(false);
-  if (open) return <Rows lines={lines} />;
+  if (open) return split ? <Pairs lines={lines} first={first} /> : <Rows lines={lines} first={first} />;
   return (
-    <button className="dl dl-fold" onClick={() => setOpen(true)}>
+    <button className="dl dl-fold" onClick={() => setOpen(true)} aria-expanded="false">
       Show {lines.length} lines that did not change
     </button>
   );
 }
+
+type Style = "unified" | "split";
+/** A panel narrower than this has no room for two columns of code. */
+const ROOM = 700;
 
 interface DiffProps {
   before: string;
@@ -148,32 +298,64 @@ interface DiffProps {
 
 export function Diff({ before, now, startBefore = 1, startNow = 1, scrollA = null, scrollB = null }: DiffProps) {
   const lines = useMemo(() => diffLines(before, now, startBefore, startNow), [before, now, startBefore, startNow]);
-  const items = useMemo(() => fold(lines), [lines]);
+  const list = useMemo(() => items(lines), [lines]);
   const first = useMemo(() => {
     if (scrollA === null && scrollB === null) return null;
     return lines.find((l) => l.kind !== "same" && (l.b !== null ? scrollB !== null && l.b >= scrollB : scrollA !== null && l.a! >= scrollA)) ?? null;
   }, [lines, scrollA, scrollB]);
   const box = useRef<HTMLDivElement>(null);
+  const [chosen, choose] = useStored<Style | null>("changemap:diff", null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current?.parentElement;
+    if (!el) return;
+    const read = () => setWidth(el.clientWidth);
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  const style: Style = chosen ?? (width >= ROOM ? "split" : "unified");
+  const split = style === "split";
   useEffect(() => {
     box.current?.querySelector("[data-first]")?.scrollIntoView({ block: "center" });
-  }, [first]);
-  const added = lines.filter((l) => l.kind === "add").length;
-  const removed = lines.filter((l) => l.kind === "del").length;
+  }, [first, style]);
+  const count = (k: Kind) => lines.filter((l) => l.kind === k).length;
+  const moved = count("from");
   return (
     <>
-      <p className="mut diff-count">
-        <span className="c-add">+{added}</span> <span className="c-del">−{removed}</span> lines
-      </p>
-      <div className="diff" role="group" aria-label="Code before and now" ref={box}>
-        {items.map((x, i) => ("fold" in x ? <Folded key={i} lines={x.fold} /> : <Rows key={i} lines={[x]} first={first} />))}
+      <div className="diff-bar">
+        <p className="mut diff-count">
+          <span className="c-add">+{count("add")}</span> <span className="c-del">−{count("del")}</span> lines{moved > 0 && <span className="c-mv"> · {moved} moved</span>}
+        </p>
+        <div className="seg small-seg" role="group" aria-label="How to show the code">
+          {(["unified", "split"] as const).map((s) => (
+            <button key={s} aria-pressed={style === s} onClick={() => choose(s)}>
+              {s === "unified" ? "One column" : "Side by side"}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className={`diff${split ? " diff-split" : ""}`} role="group" aria-label="Code before and now" ref={box} tabIndex={0}>
+        {list.map((x, i) =>
+          "fold" in x ? (
+            <Folded key={i} lines={x.fold} split={split} first={first} />
+          ) : "quiet" in x ? (
+            <Quiet key={i} run={x.quiet} why={x.why} split={split} first={first} />
+          ) : split ? (
+            <Pairs key={i} lines={x.lines} first={first} />
+          ) : (
+            <Rows key={i} lines={x.lines} first={first} />
+          ),
+        )}
       </div>
     </>
   );
 }
 
-export function Code({ text, kind, start = 1 }: { text: string; kind: Kind; start?: number }) {
+export function Code({ text, kind, start = 1 }: { text: string; kind: "same" | "add" | "del"; start?: number }) {
   return (
-    <div className="diff">
+    <div className="diff" tabIndex={0} role="group" aria-label="Code">
       {text.split("\n").map((t, i) => (
         <div key={i} className={`dl dl-${kind}`}>
           <span className="ln-no">{start + i}</span>
@@ -182,23 +364,4 @@ export function Code({ text, kind, start = 1 }: { text: string; kind: Kind; star
       ))}
     </div>
   );
-}
-
-/** The real first line of a function's text: the text may start with decorators above the `def` line. */
-export function startLine(file: string | null | undefined, src: string | null | undefined, defLine: number | null): number {
-  if (!src) return defLine ?? 1;
-  const lines = src.split("\n");
-  const guess =
-    defLine === null
-      ? null
-      : defLine -
-        Math.max(
-          lines.findIndex((l) => !l.trimStart().startsWith("@")),
-          0,
-        );
-  if (!file) return guess ?? 1;
-  const own = file.split("\n");
-  if (guess !== null && own[guess - 1] === lines[0]) return guess;
-  const at = file.indexOf(src);
-  return at >= 0 ? file.slice(0, at).split("\n").length : (guess ?? 1);
 }

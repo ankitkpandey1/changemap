@@ -1,8 +1,12 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ArrowRight, CircleCheck, CircleHelp, CircleX, Link2, Pencil, Plus, Trash2 } from "lucide-react";
 import type { Flags, Verdict } from "./flags";
-import { Body, Crumbs, FileDiff, Fresh, FnCode, ModRow, Row, Tabs, Tag, n, type Props } from "./Panel";
+import { Built, Crumbs, Fresh, ModRow, Row, Tabs, Tag, n, type Props } from "./common";
+import { FileDiff, FnCode } from "./FnPanel";
+import { kindWord, Label } from "./FlowPanel";
+import { Body } from "./Panel";
 import { Code } from "./Diff";
+import { fnSource } from "./source";
 import { AnswersView, PlanOverview, tallyThings } from "./PlanSummary";
 import { BUILT_WORD, builtSets, entryKey, flagOf, freshId, linkKey, say, type Item, type PlanCtl } from "./plan";
 import { fnId, pkgId } from "./model";
@@ -99,13 +103,6 @@ function Why({ text }: { text?: string }) {
       {text}
     </p>
   ) : null;
-}
-
-function Built({ x }: { x: { built?: "yes" | "no"; unplanned?: boolean } }) {
-  if (x.unplanned) return <Tag kind="extra">built, never planned</Tag>;
-  if (x.built === "yes") return <Tag kind="built">built</Tag>;
-  if (x.built === "no") return <Tag kind="missing">not found in the code</Tag>;
-  return null;
 }
 
 /** The links of a module, in both directions, each with its answer and, when editing, a way to remove it. */
@@ -255,10 +252,10 @@ function PlanMod({ p, id }: { p: P; id: string }) {
           <Links p={p} id={id} />
           {entries.length > 0 && (
             <>
-              <h3>Commands and routes it handles</h3>
+              <h3>Entry points it handles</h3>
               {entries.map((e) => (
-                <Row key={e.label} onClick={() => go({ kind: "entry", label: e.label })}>
-                  <code>{e.label}</code>
+                <Row key={e.label} onClick={() => go({ kind: "entry", label: e.label })} right={<Built x={e} />}>
+                  <Label text={e.label} />
                 </Row>
               ))}
             </>
@@ -273,7 +270,7 @@ function PlanFn({ p, id, index }: { p: P; id: string; index: number }) {
   const { data, plan, flags, go } = p;
   const m = data.mods[id];
   const f = m.fns[index];
-  const code = f.src_now != null || f.src_before != null;
+  const code = fnSource(m, f, "now") != null || fnSource(m, f, "before") != null;
   return (
     <>
       <Crumbs go={go} items={[["Summary", { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, { kind: "mod", id }], [f.name, null]]} />
@@ -429,12 +426,18 @@ function EntryView({ p, label }: { p: P; label: string }) {
         ]}
       />
       <h2>
-        <span className="route big">{label}</span>
+        <Label text={label} className="route big" />
       </h2>
       <p>
-        <Tag kind="other">{e.kind}</Tag>{" "}
-        <Tag kind={e.status === "removed" ? "gone" : e.status === "changed" ? "changed" : "new"}>{{ added: "to add", removed: "to remove", changed: "to change" }[e.status]}</Tag>{" "}
-        {e.step != null && <Tag kind="other">Step {e.step}</Tag>}
+        <Tag kind="other">{kindWord(e.kind)}</Tag>{" "}
+        {e.unplanned ? (
+          <Built x={e} />
+        ) : (
+          <>
+            <Tag kind={e.status === "removed" ? "gone" : e.status === "changed" ? "changed" : "new"}>{{ added: "to add", removed: "to remove", changed: "to change" }[e.status]}</Tag>{" "}
+            {e.step != null && <Tag kind="other">Step {e.step}</Tag>} <Built x={e} />
+          </>
+        )}
       </p>
       <Why text={e.why} />
       {entryMod(data, label).map((id) => (
@@ -445,7 +448,7 @@ function EntryView({ p, label }: { p: P; label: string }) {
           </button>
         </p>
       ))}
-      <Answer key={label} item={itemOf(p, entryKey(label))} flags={flags} />
+      {!e.unplanned && <Answer key={label} item={itemOf(p, entryKey(label))} flags={flags} />}
     </>
   );
 }

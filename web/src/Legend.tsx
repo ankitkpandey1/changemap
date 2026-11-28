@@ -21,7 +21,7 @@ export function Legend({ plan, mode, live }: { plan: boolean; mode: Mode; live: 
   };
   const Chev = shut ? ChevronUp : ChevronDown;
   return (
-    <div className="legend">
+    <div className="legend" role="group" aria-label="Key" tabIndex={0}>
       <button className="linkish" onClick={flip} aria-expanded={!shut} title={shut ? "Show the key" : "Hide the key"}>
         <Chev size={14} aria-hidden="true" /> Key
       </button>

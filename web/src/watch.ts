@@ -7,8 +7,8 @@ import type { Data, Mod, View } from "./types";
  * under the module's file (or "~name" for a box without one) and the function's name.
  */
 
-const stable = (m: Mod) => encodeURIComponent(m.file ?? `~${m.name}`);
-const idOf = (data: Data, token: string) => Object.keys(data.mods).find((id) => stable(data.mods[id]) === token) ?? null;
+export const stable = (m: Mod) => encodeURIComponent(m.file ?? `~${m.name}`);
+export const idOf = (data: Data, token: string) => Object.keys(data.mods).find((id) => stable(data.mods[id]) === token) ?? null;
 
 /** The parts of a key that are box ids: "p:group" and "flow:label" name no module. */
 function mapKey(key: string, one: (id: string) => string | null): string | null {

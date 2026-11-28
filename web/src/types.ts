@@ -9,15 +9,24 @@ export interface Fn {
   kind: FnKind;
   route: string | null;
   main: boolean;
+  /** the signature as the language writes it, such as "f(a: A): R" or "bool f(int a) const"; shown as given */
   before: string | null;
   now: string | null;
   bline: number | null;
   hline: number | null;
   cb: string[];
   ch: string[];
-  /** the function's code on each side; absent in data made by older versions */
+  /**
+   * the function's code on each side. Data made by older versions has it here; newer data leaves it out
+   * and the page cuts it from the module's whole file by the line numbers below.
+   */
   src_before?: string | null;
   src_now?: string | null;
+  /** first and last line of the function in the whole file of each side, 1 based; `bline` and `hline` are the fallback for the first */
+  bstart?: number | null;
+  bend?: number | null;
+  hstart?: number | null;
+  hend?: number | null;
   /** only docstrings or comments differ */
   docs_only?: boolean;
   /** calls in this function the script could not follow, as written in the code */
@@ -83,6 +92,10 @@ export interface PlanEntry {
   module_id: string | null;
   step: number | null;
   why: string;
+  /** plan against built: found in the real code ("yes") or not ("no") */
+  built?: Built;
+  /** plan against built: a real entry point the plan never listed; `status` is "added" and `step` null */
+  unplanned?: boolean;
 }
 
 export interface Plan {
@@ -122,7 +135,8 @@ export interface Data {
   /** source files the script could not read: a count, or each file with the reason */
   skipped?: number | { path: string; why: string }[];
   watch?: Watch;
-  reader?: { followed: number; guessed: number; missed: number };
+  /** `languages` lists every language that was read, such as ["Python", "TypeScript"]; `language` is the older single name */
+  reader?: { followed: number; guessed: number; missed: number; languages?: string[]; language?: string };
 }
 
 export interface Step {

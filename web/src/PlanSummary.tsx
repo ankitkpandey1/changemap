@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { CircleCheck, ClipboardCopy, Download } from "lucide-react";
-import { Crumbs, Row, Skipped, n } from "./Panel";
+import { ArrowRight, CircleCheck, ClipboardCopy, Download } from "lucide-react";
+import { Built, Crumbs, Row, n } from "./common";
+import { FlowRow, Label } from "./FlowPanel";
+import { Skipped } from "./Panel";
 import type { P } from "./PlanPanel";
 import { BUILT_WORD, answerCounts, builtSets, flagOf, planFile, planMarkdown, VERDICT, type Thing } from "./plan";
 import { entryMod } from "./nav";
@@ -87,7 +89,9 @@ export function AnswersView({ p }: { p: P }) {
 }
 
 export const tallyThings = (things: Thing[]) =>
-  (["module", "function", "link"] as const).flatMap((k) => (things.some((t) => t.kind === k) ? [n(things.filter((t) => t.kind === k).length, k)] : [])).join(", ") || "nothing";
+  (["module", "function", "link", "entry"] as const)
+    .flatMap((k) => (things.some((t) => t.kind === k) ? [k === "entry" ? n(things.filter((t) => t.kind === k).length, "entry point") : n(things.filter((t) => t.kind === k).length, k)] : []))
+    .join(", ") || "nothing";
 
 export function PlanOverview({ p, add }: { p: P; add: ReactNode }) {
   const { data, plan, go } = p;
@@ -148,12 +152,33 @@ export function PlanOverview({ p, add }: { p: P; add: ReactNode }) {
       </div>
       {plan_.entries.length > 0 && (
         <>
-          <h3>Commands and routes the plan adds</h3>
+          <h3>{data.built ? "Commands, routes and other entry points" : "Commands and routes the plan adds"}</h3>
           {plan_.entries.map((e) => (
-            <Row key={e.label} onClick={() => go({ kind: "entry", label: e.label })} right={<span className="when">{entryMod(data, e.label).map((id) => data.mods[id].leaf)}</span>}>
-              <code>{e.label}</code>
+            <Row
+              key={e.label}
+              onClick={() => go({ kind: "entry", label: e.label })}
+              right={
+                <span className="when">
+                  <Built x={e} /> {entryMod(data, e.label).map((id) => data.mods[id].leaf)}
+                </span>
+              }
+            >
+              <Label text={e.label} />
             </Row>
           ))}
+        </>
+      )}
+      {data.built && !!data.flows?.length && (
+        <>
+          <h3>How it runs · in the code as built</h3>
+          {data.flows.slice(0, 8).map((_, i) => (
+            <FlowRow key={i} data={data} index={i} go={go} />
+          ))}
+          {data.flows.length > 8 && (
+            <button className="more" onClick={() => go({ kind: "flows" })}>
+              All {data.flows.length} entry points <ArrowRight size={14} aria-hidden="true" />
+            </button>
+          )}
         </>
       )}
       <Skipped data={data} />

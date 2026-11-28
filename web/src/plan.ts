@@ -198,7 +198,7 @@ export function planItems(d: Data): Item[] {
       m.fns.flatMap((f, index): Item[] => (f.unplanned ? [] : [{ key: fnId(id, f.name), kind: "function", title: `${f.name} in ${file(m)}`, view: { kind: "fn", id, index } }])),
     ),
     ...Object.entries(d.edges).flatMap(([id, l]): Item[] => (l.planned && !l.unplanned ? [{ key: linkKey(l.a, l.b), kind: "link", title: linkWords(d, id), view: { kind: "mod", id: l.a } }] : [])),
-    ...d.plan!.entries.map((e): Item => ({ key: entryKey(e.label), kind: "entry", title: e.label, view: { kind: "entry", label: e.label } })),
+    ...d.plan!.entries.filter((e) => !e.unplanned).map((e): Item => ({ key: entryKey(e.label), kind: "entry", title: e.label, view: { kind: "entry", label: e.label } })),
   ];
 }
 
@@ -226,7 +226,9 @@ export function planFile(d: Data) {
     title: p.title,
     base_sha: p.base_sha,
     note: p.note,
-    entries: p.entries.flatMap((e) => (e.module_id && d.mods[e.module_id] ? [{ label: e.label, kind: e.kind, status: e.status, module: file(d.mods[e.module_id]), step: e.step, why: e.why }] : [])),
+    entries: p.entries.flatMap((e) =>
+      !e.unplanned && e.module_id && d.mods[e.module_id] ? [{ label: e.label, kind: e.kind, status: e.status, module: file(d.mods[e.module_id]), step: e.step, why: e.why }] : [],
+    ),
     modules: Object.values(d.mods)
       .filter((m) => m.planned && !m.unplanned)
       .map((m) => ({
@@ -281,11 +283,11 @@ export function planMarkdown(d: Data, items: Item[], flags: Flags, edits: Edit[]
 /* Plan against built */
 
 export interface Thing {
-  kind: "module" | "function" | "link";
+  kind: "module" | "function" | "link" | "entry";
   title: string;
   view: View;
-  /** the module it is in, or where the link starts */
-  mod: string;
+  /** the module it is in, where the link starts, or the module that handles the entry point; null when an entry point has none */
+  mod: string | null;
   fn?: string;
   /** where a link ends */
   to?: string;
@@ -303,6 +305,7 @@ export function builtSets(d: Data): Record<BuiltGroup, Thing[]> {
     sort(m, { kind: "module", title: file(m), view: { kind: "mod", id }, mod: id });
     m.fns.forEach((f, index) => sort(f, { kind: "function", title: `${f.name} in ${file(m)}`, view: { kind: "fn", id, index }, mod: id, fn: f.name }));
   }
+  for (const e of d.plan?.entries ?? []) sort(e, { kind: "entry", title: e.label, view: { kind: "entry", label: e.label }, mod: e.module_id && d.mods[e.module_id] ? e.module_id : null });
   for (const [id, l] of Object.entries(d.edges)) sort(l, { kind: "link", title: linkWords(d, id).replace(/ \(today and after\)/, ""), view: { kind: "mod", id: l.a }, mod: l.a, to: l.b });
   return out;
 }
