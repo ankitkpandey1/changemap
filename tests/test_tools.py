@@ -105,7 +105,9 @@ def test_the_draft_holds_no_paths_from_the_machine() -> None:
     text, _ = feedback.draft("idea", None)
     import os
 
-    assert os.path.expanduser("~") not in text
+    from changemap.cache import cache_dir
+
+    assert os.path.expanduser("~") not in text and str(cache_dir()) not in text
 
 
 def test_names_drop_a_nested_source_folder() -> None:

@@ -100,10 +100,10 @@ def report(paths: bool = True) -> tuple[str, bool]:
         ("gh", gh or NO_GH),
         ("page", f"found ({size / 1_000_000:.1f} MB)" if size else "NOT FOUND inside the package"),
         ("languages", "all installed" if not missing else f"MISSING: {', '.join(missing)}"),
-        ("cache", f"{cache_dir()}" + (" (NOT WRITABLE)" if unwritable else "")),
+        ("cache", (str(cache_dir()) if paths else "folder") + (" (NOT WRITABLE)" if unwritable else " (writable)")),
         (
             "remotes",
-            f"{count} kept, {used / 1_000_000:.1f} MB in {folder} (deleted after {remote.CACHE_DAYS} days unused)",
+            f"{count} kept, {used / 1_000_000:.1f} MB{f' in {folder}' if paths else ''}, deleted after {remote.CACHE_DAYS} days unused",
         ),
     ]
     text = "\n".join(f"{name:<10}{value}" for name, value in rows)
