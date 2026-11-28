@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Needs the changemap command (uv tool install changemap) and git. The GitHub command-line tool gh is optional; it is needed only for pull request numbers and for filing feedback.
 metadata:
   author: changemap authors
-  version: "0.1.0"
+  version: "1.0.0"
   homepage: https://github.com/ankitkpandey1/changemap
 allowed-tools: Bash(changemap:*)
 ---
