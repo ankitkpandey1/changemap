@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -15,9 +17,27 @@ from conftest import Project, RunCli
 FILTER = ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant")
 
 
+@pytest.fixture(autouse=True)
+def _hermetic_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No user or system git settings, no password prompt, no helper program: the same on every machine."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
+    for name in ("GIT_ASKPASS", "SSH_ASKPASS", "GIT_DIR", "GIT_WORK_TREE"):
+        monkeypatch.delenv(name, raising=False)
+
+
+class Server(NamedTuple):
+    project: Project
+    bare: Path
+    url: str
+    base: str
+    head: str
+
+
 @pytest.fixture
-def server(project: Project, tmp_path: Path) -> tuple[Project, str, str, str]:
-    """A project with a base and a pull-request head, and a bare copy of it, as (project, url, base, head)."""
+def server(project: Project, tmp_path: Path) -> Server:
+    """A project with a base and a pull-request head, and a bare copy of it that git reads over file://."""
     base = project.commit({"a.py": "def f():\n    return 1\n", "b.py": "def g():\n    return 2\n", "n.txt": "x\n"})
     project.commit({"main_only.py": "def m():\n    pass\n"}, message="main moves on")
     project.git("checkout", "-q", "-b", "topic", base)
@@ -28,7 +48,7 @@ def server(project: Project, tmp_path: Path) -> tuple[Project, str, str, str]:
     subprocess.run(["git", "update-ref", "refs/pull/7/head", head], cwd=bare, check=True)
     for key in FILTER:
         _config(bare, key, "true")
-    return project, bare.as_uri(), base, head
+    return Server(project, bare, bare.as_uri(), base, head)
 
 
 def _config(bare: Path, key: str, value: str) -> None:
@@ -44,16 +64,16 @@ def _page(run_cli: RunCli, tmp_path: Path, *args: str) -> dict[str, object]:
 
 
 def test_pull_request_refs_give_the_same_page_data_as_a_local_run(
-    server: tuple[Project, str, str, str], tmp_path: Path, run_cli: RunCli
+    server: Server, tmp_path: Path, run_cli: RunCli
 ) -> None:
-    project, url, base, head = server
+    project, _, url, base, head = server
     local = _page(run_cli, tmp_path, base, head, "--repo", str(project.path), "--no-cache")
     far = _page(run_cli, tmp_path, "--remote", url, base, "refs/pull/7/head", "--no-cache")
     assert far == local
 
 
-def test_only_the_files_a_reader_reads_are_fetched(server: tuple[Project, str, str, str]) -> None:
-    _, url, base, head = server
+def test_only_the_files_a_reader_reads_are_fetched(server: Server) -> None:
+    url, base, head = server.url, server.base, server.head
     target = remote.parse([base, head], url)
     assert target is not None
     repo = remote.bare_repo(target)
@@ -64,12 +84,9 @@ def test_only_the_files_a_reader_reads_are_fetched(server: tuple[Project, str, s
     assert len(absent) == 1  # n.txt, still on the server
 
 
-def test_a_server_without_filter_support_still_works(
-    server: tuple[Project, str, str, str], tmp_path: Path, run_cli: RunCli
-) -> None:
-    project, url, base, head = server
-    for key in FILTER[:1]:
-        _config(Path(url.removeprefix("file://")), key, "false")
+def test_a_server_without_filter_support_still_works(server: Server, tmp_path: Path, run_cli: RunCli) -> None:
+    project, bare, url, base, head = server
+    _config(bare, FILTER[0], "false")
     local = _page(run_cli, tmp_path, base, head, "--repo", str(project.path), "--no-cache")
     far = _page(run_cli, tmp_path, "--remote", url, base, head, "--no-cache")
     assert far == local
@@ -98,10 +115,8 @@ def test_web_addresses_are_understood() -> None:
     assert remote.parse(["main", "topic"], None) is None
 
 
-def test_a_pull_request_uses_the_servers_answers(
-    server: tuple[Project, str, str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, url, base, head = server
+def test_a_pull_request_uses_the_servers_answers(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    url, base, head = server.url, server.base, server.head
     monkeypatch.setattr(remote, "_api", lambda host, path: {"title": "Make f call g", "base": {"sha": base}})
     target = remote.Target(url=url, kind="github", number=7, host="github.com", path="o/r")
     repo = remote.bare_repo(target)

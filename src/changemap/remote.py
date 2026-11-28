@@ -157,7 +157,7 @@ def fetch(repo: Repo, target: Target, cache: Cache) -> tuple[str, str, str, str,
         head = repo.commit(HEAD_REF)
         base = repo.commit(BASE_REF)
         if target.since_fork:
-            base = _fork_point(repo, target, base, head)
+            base = _fork_point(repo, target, base, head, [f"+{head_spec}:{HEAD_REF}", f"+{base_spec}:{BASE_REF}"])
         said = f"Compared {target.base} ({base[:7]}) with {target.head} ({head[:7]}) on {shown}."
     else:
         head_ref = (
@@ -174,7 +174,7 @@ def fetch(repo: Repo, target: Target, cache: Cache) -> tuple[str, str, str, str,
         head = repo.commit(HEAD_REF)
         base = repo.commit(BASE_REF)
         if not info.get("is_fork_point"):
-            base = _fork_point(repo, target, base, head)
+            base = _fork_point(repo, target, base, head, [f"+{head_ref}:{HEAD_REF}", f"+{base_sha}:{BASE_REF}"])
         said = f"Compared pull request {target.number} ({base[:7]} to {head[:7]}) on {shown}, with no clone."
     _blobs(repo, [base, head], cache)
     return base, head, title or repo.subject(head), repo.remote_url(), said
@@ -226,12 +226,12 @@ def _fetch_error(message: str, target: Target, specs: Sequence[str]) -> Changema
     return ChangemapError(f"Git could not fetch from {shown}.")
 
 
-def _fork_point(repo: Repo, target: Target, base: str, head: str) -> str:
+def _fork_point(repo: Repo, target: Target, base: str, head: str, specs: Sequence[str]) -> str:
     """The commit where HEAD left BASE: asked of the web API, else found by deepening both a little at a time."""
     found = _api_fork_point(target, base, head) or _local_fork_point(repo, base, head)
     if not found:
         for depth in DEEPEN:
-            _deepen(repo, target, depth)
+            _deepen(repo, target, depth, specs)
             found = _local_fork_point(repo, base, head)
             if found:
                 break
@@ -245,12 +245,9 @@ def _fork_point(repo: Repo, target: Target, base: str, head: str) -> str:
     return found
 
 
-def _deepen(repo: Repo, target: Target, depth: int) -> None:
-    done = repo.git(
-        "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", f"--deepen={depth}", "origin"
-    )
-    if done.returncode != 0:
-        raise _fetch_error(done.stderr.decode("utf-8", "replace"), target, [])
+def _deepen(repo: Repo, target: Target, depth: int, specs: Sequence[str]) -> None:
+    """Deepen the two shallow commits. Their names are given again: a bare fetch has no default branch to deepen."""
+    _fetch(repo, target, *specs, options=["--filter=blob:none", f"--deepen={depth}"])
 
 
 def _local_fork_point(repo: Repo, a: str, b: str) -> str:
