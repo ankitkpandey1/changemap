@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from changemap import delta, snapshot
+from changemap import delta, plan, snapshot
 from changemap.cache import Cache
 from changemap.git import Repo
 
@@ -35,4 +35,19 @@ def build(
         return data
     finally:
         if own:
+            store.close()
+
+
+def build_against_plan(
+    repo: Repo, plan_file: dict[str, Any], base: str, head: str, *, cache: Cache | None = None, url: str | None = None
+) -> dict[str, Any]:
+    """The plan judged against what was built from `base` to `head`: built, not found, never planned."""
+    store = Cache(enabled=False) if cache is None else cache
+    try:
+        base_sha, head_sha = repo.commit(base), repo.commit(head)
+        snaps, _ = snapshot.load(repo, [base_sha, head_sha], store)
+        data: dict[str, Any] = plan.against_built(plan_file, snaps[0], snaps[1], "", url or repo.remote_url())
+        return data
+    finally:
+        if cache is None:
             store.close()

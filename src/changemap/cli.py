@@ -9,7 +9,7 @@ import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
 
-from changemap import __version__, doctor, feedback, page, pipeline, plan, snapshot, watch
+from changemap import __version__, doctor, feedback, page, pipeline, plan, remote, snapshot, watch
 from changemap.cache import Cache
 from changemap.errors import ChangemapError
 from changemap.git import Repo, run
@@ -20,8 +20,20 @@ commands:
   changemap BASE HEAD        two commits or refs
   changemap pr NUMBER        a GitHub pull request (needs gh)
   changemap --plan FILE      a plan file drawn on the code at HEAD
+  changemap --plan FILE BASE HEAD
+                             the plan against what was built from BASE to HEAD
+  changemap URL              a GitHub pull request or compare link, or a GitLab merge request,
+                             read from the server with no clone
+  changemap --remote URL BASE HEAD
+                             two commits or refs on any git server, with no clone
   changemap doctor           check git, Python and gh
   changemap feedback         draft an issue about changemap itself
+
+With no clone, changemap keeps a small throwaway repository in your cache folder and fetches into it
+only the two commits and the source files it reads, in one request. It contacts only the git server
+(with your own git login, so private repositories work) and, for a GitHub or GitLab link, that site's
+web API once or twice for the title and the base (through gh if installed). Nothing else leaves
+the machine.
 """
 
 
@@ -45,6 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--repo", type=Path, default=Path(), metavar="DIR", help="a repository other than the current folder"
     )
+    parser.add_argument("--remote", metavar="URL", help="read BASE HEAD from this git server, with no clone")
     parser.add_argument("--plan", type=Path, metavar="FILE", help="draw a plan file on the code at HEAD")
     parser.add_argument("--no-cache", action="store_true", help="do not keep or reuse parsed files between runs")
     parser.add_argument(
@@ -79,7 +92,10 @@ def _doctor() -> int:
 
 
 def _compare(args: argparse.Namespace) -> int:
-    repo = Repo.open(args.repo)
+    target = remote.parse(args.refs, args.remote)
+    if target and (args.watch or args.plan):
+        raise ChangemapError("--watch and --plan need a local repository, not a web address or --remote.")
+    repo = remote.bare_repo(target) if target else Repo.open(args.repo)
     if args.watch:
         if args.plan or len(args.refs) > 1:
             raise ChangemapError("--watch takes at most one commit: changemap --watch [BASE].")
@@ -88,13 +104,16 @@ def _compare(args: argparse.Namespace) -> int:
     cache = Cache(enabled=not args.no_cache)
     try:
         if args.plan:
-            if args.refs:
+            if len(args.refs) not in (0, 2):
                 raise ChangemapError(
-                    "--plan takes no commits; it draws the plan on HEAD. Remove the commits and try again."
+                    "--plan takes no commits (it draws the plan on HEAD) or two: --plan FILE BASE HEAD."
                 )
-            data, said = _plan(repo, cache, args.plan)
+            data, said = _plan(repo, cache, args.plan, args.refs)
         else:
-            base, head, title, url, said = _commits(repo, args.refs)
+            if target:
+                base, head, title, url, said = remote.fetch(repo, target, cache)
+            else:
+                base, head, title, url, said = _commits(repo, args.refs)
             data = pipeline.build(repo, base, head, cache=cache, title=title, url=url)
     finally:
         cache.close()
@@ -116,8 +135,11 @@ def _compare(args: argparse.Namespace) -> int:
     return 0
 
 
-def _plan(repo: Repo, cache: Cache, path: Path) -> tuple[dict[str, object], str]:
+def _plan(repo: Repo, cache: Cache, path: Path, refs: list[str]) -> tuple[dict[str, object], str]:
     plan_file = plan.load(path)
+    if refs:
+        data = pipeline.build_against_plan(repo, plan_file, refs[0], refs[1], cache=cache)
+        return data, f"Judged the plan '{data['title']}' against what was built from {refs[0]} to {refs[1]}."
     head = repo.commit("HEAD")
     snaps, _ = snapshot.load(repo, [head], cache)
     data = plan.build(plan_file, snaps[0], "", repo.remote_url())
