@@ -111,13 +111,13 @@ def test_unreadable_files_are_mentioned_not_fatal(project: Project, tmp_path: Pa
     assert code == 0 and "Skipped 1 source file" in err
 
 
-def test_pull_request_without_gh_is_a_plain_sentence(
+def test_pull_request_without_gh_or_origin_is_a_plain_sentence(
     project: Project, monkeypatch: pytest.MonkeyPatch, run_cli: RunCli
 ) -> None:
     project.commit({"a.py": "x = 1\n"})
     monkeypatch.setattr(cli, "_has_gh", lambda: False)
     code, _, err = run_cli("pr", "5", "--repo", str(project.path))
-    assert code == 2 and "needs the GitHub command-line tool" in err
+    assert code == 2 and "no `origin`" in err
 
 
 def test_pull_request_needs_a_number(project: Project, run_cli: RunCli) -> None:

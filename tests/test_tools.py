@@ -26,6 +26,17 @@ def test_doctor_fails_when_git_is_missing(monkeypatch: pytest.MonkeyPatch, run_c
     assert "NOT FOUND" in out
 
 
+def test_doctor_gives_one_fix_for_each_problem(monkeypatch: pytest.MonkeyPatch, run_cli: RunCli) -> None:
+    monkeypatch.setattr("changemap.doctor._version", lambda command: "git version 2.20.1" if command == "git" else None)
+    monkeypatch.setattr("changemap.doctor._missing_grammars", lambda: ["Rust"])
+    monkeypatch.setattr("changemap.doctor._cache_problem", lambda: "/nowhere/cache")
+    code, out, _ = run_cli("doctor")
+    fixes = out.split("To fix:\n")[1].splitlines()
+    assert code == 1 and len(fixes) == 3
+    assert "Update git" in fixes[0] and "Rust" in fixes[1] and "/nowhere/cache" in fixes[2]
+    assert "remotes" in out
+
+
 def test_doctor_says_when_gh_is_missing(monkeypatch: pytest.MonkeyPatch, run_cli: RunCli) -> None:
     monkeypatch.setattr("changemap.doctor._version", lambda command: "git version 9" if command == "git" else None)
     code, out, _ = run_cli("doctor")

@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from changemap.errors import ChangemapError
@@ -18,8 +18,15 @@ from changemap.errors import ChangemapError
 BATCH = 400
 
 
-def run(args: Sequence[str], cwd: Path | None = None, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-    """Run a command and capture its output. Raises ChangemapError if the program is missing."""
+def run(
+    args: Sequence[str],
+    cwd: Path | None = None,
+    data: bytes | None = None,
+    env: Mapping[str, str | None] | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run a command and capture its output. Raises ChangemapError if the program is missing.
+
+    `env` changes the environment for this one call: a name set to None is removed."""
     try:
         return subprocess.run(
             list(args),
@@ -27,14 +34,20 @@ def run(args: Sequence[str], cwd: Path | None = None, data: bytes | None = None)
             input=data,
             capture_output=True,
             check=False,
-            env=_env(),
+            env=_env(env),
         )
     except FileNotFoundError:
         raise ChangemapError(f"Could not run `{args[0]}`. Install it and try again.") from None
 
 
-def _env() -> dict[str, str]:
-    return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+def _env(extra: Mapping[str, str | None] | None = None) -> dict[str, str]:
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+    for name, value in (extra or {}).items():
+        if value is None:
+            env.pop(name, None)
+        else:
+            env[name] = value
+    return env
 
 
 class Repo:
