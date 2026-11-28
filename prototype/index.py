@@ -61,7 +61,7 @@ class Tree:
                     q = f"{mod}:{prefix}{n.name}"
                     h = hashlib.sha1(ast.dump(n).encode()).hexdigest()[:10]
                     sig = ast.unparse(n.args)
-                    self.defs[q] = (rel, n.lineno, h, sig)
+                    self.defs[q] = (rel, n.lineno, h, sig, min([n.lineno] + [d.lineno for d in n.decorator_list]), n.end_lineno)
                     for d in n.decorator_list:
                         kind = self._entry(d)
                         if kind:

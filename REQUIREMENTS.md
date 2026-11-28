@@ -101,13 +101,39 @@ All four, from the same map:
 
 Python, TypeScript and JavaScript, C and C++, Java, Rust, HTML.
 
+### Install and run anywhere
+
+- Runs on Linux, macOS and Windows. No Node, JVM, compiler or Graphviz on the user's machine.
+- The page is one HTML file that opens offline in any current browser.
+- Install like the best agent tools: point any coding agent at the README and it can install
+  and use the tool with no other help. The README must be good enough for that, and for a
+  person: what it is, one picture, one install command, one run command.
+
 ## Decisions the owner left to the builder
+
+All UI and design choices are the builder's. ("UI design is up on you.") The owner said the map
+is the product; if research shows a better form for some part, the builder may use it.
+
+- **Flow view.** Decision: an ordered list of steps, grouped by module, before and now side by
+  side with added, removed and changed steps marked; the same path lights up on the map; each
+  step opens its diff. Call-path tools of this kind beat plain browsing in studies (Reacher,
+  Stacksplorer). No study compares this with a sequence diagram, so this is a judgement.
+- **Before and now.** Decision: one merged map with added, removed and changed drawn
+  differently, plus the switch to either side (Gleicher's "explicit encoding").
+- **Drill-down.** Decision: open in place inside the map, neighbours keep their positions,
+  breadcrumb and minimap always there; long code shows beside the map so the map stays in view.
+- **Code diff.** Decision: one column (unified), per function, unchanged runs folded;
+  side-by-side on request.
+- **Plan check.** People over-trust a plan that only looks plausible (Plan-Then-Execute, CHI
+  2025). So the plan view must show the plan against the real code and, later, against what
+  was built.
+- Check before public release: "CG-Diff" (arXiv 2609.32057) organises a change around the call
+  graph and is the closest published work found; it has not been read yet.
 
 - **What a box is at the top zoom level.** Decision: packages, the code's own structure,
   because that is the picture developers already carry in their heads and it is always true.
   The separate jobs inside one pull request are shown as a way to light up part of that same
   map, not as a second layout.
-- **The form of the flow view.** Open until the research is done.
 
 ## Quality bar
 
@@ -120,10 +146,10 @@ Python, TypeScript and JavaScript, C and C++, Java, Rust, HTML.
 
 ## Known gaps between this file and what exists (2026-11-28)
 
-- No code diff anywhere on the page.
+- Code diff per function exists (2026-11-28); no whole-file view, no diff on arrows yet.
+- No installable command yet, so no install section in the README.
 - Drill-down happens in the side panel, not inside the map; the map stops at modules.
 - Flow shows what is reached, with no order.
 - No folding of noise; no moved-code detection.
 - No plan view in the real page, no comments, no editing, no `--watch`.
-- No computed one-line summary per module.
 - Only Python is read.

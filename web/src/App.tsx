@@ -244,7 +244,7 @@ export function App({ data }: { data: Data }) {
             <span className="mut">An arrow means “calls”. +3 −1 ~2 = functions added, removed, changed.</span>
           </div>
         </section>
-        <aside aria-label="Details">
+        <aside aria-label="Details" className={loc.view.kind === "fn" ? "wide" : ""}>
           <Panel data={data} view={loc.view} mode={loc.mode} seen={seen} go={(view) => go({ mode: loc.mode, view }, true)} />
         </aside>
       </main>

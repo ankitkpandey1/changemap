@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Code, Diff } from "./Diff";
 import { hiddenIn } from "./MapView";
 import { counts, ROUTE_LIST, WORD, type Data, type Fn, type Mod, type Mode, type Route, type RouteKey, type View } from "./types";
 
@@ -156,12 +157,42 @@ function Overview({ data, seen, go }: Props) {
   );
 }
 
+/** One computed line: what happened to this module. */
+function summary(data: Data, id: string) {
+  const m = data.mods[id];
+  const n = (k: number, one: string, many = one + "s") => `${k} ${k === 1 ? one : many}`;
+  const parts: string[] = [];
+  const real = m.fns.filter((f) => !f.docs_only);
+  const docs = m.fns.length - real.length;
+  const by = (k: string) => real.filter((f) => f.kind === k).length;
+  if (m.status === "new") parts.push(`New file with ${n(m.fns.length, "function")}`);
+  else if (m.status === "gone") parts.push(`File deleted, with its ${n(m.fns.length, "function")}`);
+  else {
+    if (by("new")) parts.push(`${n(by("new"), "function")} added`);
+    if (by("gone")) parts.push(`${n(by("gone"), "function")} removed`);
+    if (by("sig")) parts.push(`${n(by("sig"), "signature")} changed`);
+    if (by("body")) parts.push(`${n(by("body"), "function")} edited inside`);
+    if (docs) parts.push(`${n(docs, "function")} with only comments changed`);
+    if (!m.fns.length && m.status === "changed") parts.push("Changed outside any function (imports, settings or class fields)");
+  }
+  const inc = Object.values(data.edges).filter((e) => e.b === id);
+  const out = Object.values(data.edges).filter((e) => e.a === id);
+  const w = (list: typeof inc, when: string) => list.filter((e) => e.when === when).length;
+  if (m.status === "changed") {
+    if (w(inc, "now")) parts.push(`${n(w(inc, "now"), "new caller")}`);
+    if (w(inc, "before")) parts.push(`${n(w(inc, "before"), "caller")} gone`);
+    if (w(out, "now")) parts.push(`calls ${n(w(out, "now"), "module")} it did not call before`);
+    if (w(out, "before")) parts.push(`stopped calling ${n(w(out, "before"), "module")}`);
+  }
+  return parts.join(" · ") + ".";
+}
+
 function FnRow({ f, onClick }: { f: Fn; onClick: () => void }) {
   return (
     <Row onClick={onClick}>
       <code className="fn-name">{f.name}</code>
       {f.route && <span className="route">{f.route}</span>}
-      <Tag kind={f.kind} />
+      {f.docs_only ? <span className="tag">only comments changed</span> : <Tag kind={f.kind} />}
     </Row>
   );
 }
@@ -196,6 +227,7 @@ function ModView({ data, view, mode, seen, go }: Props & { view: { kind: "mod"; 
       <p>
         <Tag kind={m.status} /> <span className="mut">{m.file}</span>
       </p>
+      <p className="sum">{summary(data, view.id)}</p>
       {hiddenIn(mode, m.status) && (
         <p className="note">This module is not on the map in this view. Switch to “What changed” to see it.</p>
       )}
@@ -255,8 +287,25 @@ function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; in
         <code>{f.name}</code>
       </h2>
       <p>
-        <Tag kind={f.kind} /> {f.route && <span className="route">{f.route}</span>}
+        {f.docs_only ? <span className="tag">only comments changed</span> : <Tag kind={f.kind} />}{" "}
+        {f.route && <span className="route">{f.route}</span>}
       </p>
+      {f.src_before && f.src_now ? (
+        <>
+          <h3>What changed inside</h3>
+          <Diff before={f.src_before} now={f.src_now} />
+        </>
+      ) : f.src_now ? (
+        <>
+          <h3>The new code</h3>
+          <Code text={f.src_now} kind="add" />
+        </>
+      ) : f.src_before ? (
+        <>
+          <h3>The deleted code</h3>
+          <Code text={f.src_before} kind="del" />
+        </>
+      ) : null}
       {f.before && (
         <>
           <h3>{same ? "Signature (not changed)" : "Signature before"}</h3>

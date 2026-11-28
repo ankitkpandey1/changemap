@@ -13,6 +13,11 @@ export interface Fn {
   hline: number | null;
   cb: string[];
   ch: string[];
+  /** the function's code on each side; absent in data made by older versions */
+  src_before?: string | null;
+  src_now?: string | null;
+  /** only docstrings or comments differ */
+  docs_only?: boolean;
 }
 
 export interface Mod {

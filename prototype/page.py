@@ -83,6 +83,33 @@ def calls_of(tree, q):
     return sorted(short(c.split(":")[0]) + " · " + c.split(":")[1] for c in tree.calls.get(q, ()))
 
 
+def same_but_docs(a, b):
+    """True when two versions of a function differ only in docstrings and comments."""
+    import textwrap
+
+    def bare(src):
+        tree = ast.parse(textwrap.dedent(src))
+        for n in ast.walk(tree):
+            body = getattr(n, "body", None)
+            if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) \
+                    and isinstance(body[0].value.value, str):
+                body[0] = ast.Pass()
+        return ast.dump(tree)
+    try:
+        return bool(a and b) and bare(a) == bare(b)
+    except SyntaxError:
+        return False
+
+
+def source(side, d):
+    """The text of one function, decorators included, as it is on that side."""
+    try:
+        lines = Path(side, d[0]).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    return "\n".join(lines[d[4] - 1:d[5]])
+
+
 ext_called = {b for t in (base, head) for a, bs in t.calls.items() for b in bs if a.split(":")[0] != b.split(":")[0]}
 mods = {}
 for m, st in status.items():
@@ -99,7 +126,10 @@ for m, st in status.items():
         fns.append(dict(name=name, kind=kind, route=route, main=bool(route) or (b in ext_called) or (h in ext_called) or not name.split('.')[-1].startswith('_'),
                         before=f"{name}({base.defs[b][3]})" if b else None, now=f"{name}({head.defs[h][3]})" if h else None,
                         bline=base.defs[b][1] if b else None, hline=head.defs[h][1] if h else None,
-                        cb=calls_of(base, b) if b else [], ch=calls_of(head, h) if h else []))
+                        cb=calls_of(base, b) if b else [], ch=calls_of(head, h) if h else [],
+                        src_before=source("base", base.defs[b]) if b else None, src_now=source("head", head.defs[h]) if h else None))
+    for f in fns:
+        f["docs_only"] = same_but_docs(f["src_before"], f["src_now"])
     cb, ch = consts("base", rel), consts("head", rel)
     mods[nid[m]] = dict(name=short(m), leaf=strip(m)[-1], group=group(m), file=rel, status=st, fns=fns,
                         consts=[[k, ch[k]] for k in sorted(set(ch) - set(cb))] if cb else [])
@@ -211,6 +241,9 @@ svg = r.stdout[r.stdout.index("<svg"):]
 DATA = dict(mods=mods, edges=edges, gone_routes=gone_routes, new_routes=new_routes, touched_routes=touched_routes,
             repo=REPO, bsha=BSHA, hsha=HSHA, hidden=hidden,
             counts={k: sum(1 for v in status.values() if v == k) for k in ("new", "gone", "changed")})
+if os.environ.get("CHANGEMAP_JSON"):  # the data alone, for the React page in web/
+    DATA["title"] = sys.argv[2] if len(sys.argv) > 2 else ""
+    Path(os.environ["CHANGEMAP_JSON"]).write_text(json.dumps(DATA))
 page = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>changemap prototype</title><style>
 *{box-sizing:border-box} html,body{height:100%;margin:0}
