@@ -93,6 +93,12 @@ class Index:
                 self._included_by[target].append(mod)
         self._closures: dict[str, frozenset[str]] = {}
         self._sights: dict[str, frozenset[str]] = {}
+        self._home_cache: dict[tuple[str, str], list[tuple[str, str]] | None] = {}
+        self._declared: dict[tuple[str, str], list[str]] = {}
+        self._reaches: dict[str, frozenset[str]] = {}
+        self._children: dict[str, list[tuple[str, str, str]]] | None = (
+            None  # parent -> (module, child, parent as written)
+        )
         self._routes: dict[tuple[str, str], list[str]] = defaultdict(list)
         self._link()
 
@@ -221,6 +227,12 @@ class Index:
 
     def _homes(self, mod: str, cls: str) -> list[tuple[str, str]] | None:
         """(module, class there) for each place the class `cls` is meant in `mod`; None for a library class."""
+        key = (mod, cls)
+        if key not in self._home_cache:
+            self._home_cache[key] = self._find_homes(mod, cls)
+        return self._home_cache[key]
+
+    def _find_homes(self, mod: str, cls: str) -> list[tuple[str, str]] | None:
         if mod in self._classes.get(cls, ()):  # and the files it is declared or defined in beside this one
             return [(mod, cls), *((m, cls) for m in self._classes[cls] if m != mod and m in self._sight(mod))]
         imported = self._imports[mod].get(cls)
@@ -229,12 +241,31 @@ class Index:
             found = self._modules(module, mod)
             if not found:
                 return None
-            return [(m, name if name and name != "default" else cls) for m in found]
+            want = name if name and name != "default" else cls
+            return [(m, want) for found_in in found for m in self._declaring(found_in, want)]
         sight = self._sight(mod)
         homes = [(m, cls) for m in self._classes.get(cls, ()) if m in sight]
         return homes or (
             None if self._exact[mod] else []
         )  # a type nobody here declares: a library's, if it is written exactly
+
+    def _declaring(self, mod: str, cls: str, depth: int = 0) -> list[str]:
+        """Where `cls` is declared when `mod` is where it was imported from: `mod` itself, or the file that a barrel
+        (`export * from "./x"`, `export { A } from "./x"`) passes it on from."""
+        if mod in self._classes.get(cls, ()) or depth >= MAX_DEPTH:
+            return [mod]
+        key = (mod, cls)
+        found = self._declared.get(key)
+        if found is None:
+            self._declared[key] = [mod]  # a cycle of barrels ends here
+            forwarded = self._imports[mod].get(cls)
+            if forwarded:
+                module, _, name = forwarded.rpartition(":")
+                via = [d for m in self._modules(module, mod) for d in self._declaring(m, name or cls, depth + 1)]
+            else:
+                via = [m for m in self._closure(mod) if m != mod and m in self._classes.get(cls, ())]
+            found = self._declared[key] = list(dict.fromkeys(via)) or [mod]
+        return found
 
     def _method(self, mod: str, cls: str, name: str, depth: int = 0) -> str | None:
         """The method `cls.name` as `mod` sees the class: where the class is, then its parents."""
@@ -249,6 +280,40 @@ class Index:
                 if (qual := self._method(m, parent, name, depth + 1)) is not None:
                     return qual
         return None
+
+    def _overridden(self, mod: str, cls: str, name: str) -> tuple[str | None, bool] | None:
+        """A call on a value of the declared class `cls` that has no method `name` itself: the one subclass or
+        implementation that has it; missed when there are several; None when none has it."""
+        homes = self._homes(mod, cls) or []
+        if self._children is None:
+            self._children = defaultdict(list)
+            for m, classes in self._bases.items():
+                for child, parents in classes.items():
+                    for parent in parents:
+                        self._children[parent.rsplit(".", 1)[-1]].append((m, child, parent))
+        found: set[str] = set()
+        todo, seen = [(m, c) for m, c in homes], set(homes)
+        while todo:
+            m, c = todo.pop()
+            for child_mod, child, parent in self._children.get(c.rsplit(".", 1)[-1], ()):
+                if not set(self._homes(child_mod, parent) or ()) & {(m, c)}:
+                    continue
+                if (qual := self._named.get(f"{child_mod}:{child}.{name}")) is not None:
+                    found.add(qual)
+                elif (child_mod, child) not in seen:
+                    seen.add((child_mod, child))
+                    todo.append((child_mod, child))
+        if not found:
+            return None
+        return (next(iter(found)), False) if len(found) == 1 else (None, False)
+
+    def _opaque(self, mod: str, cls: str, depth: int = 0) -> bool:
+        """Does `cls` extend a class of a library, so that it may have methods no file of the project says?"""
+        for m, c in self._homes(mod, cls) or []:
+            for parent in self._bases.get(m, {}).get(c, ()):
+                if depth >= MAX_DEPTH or self._homes(m, parent) is None or self._opaque(m, parent, depth + 1):
+                    return True
+        return False
 
     def _member(self, mod: str, cls: str, member: str, depth: int = 0) -> str | None:
         """The class of `cls`'s member, from any file that says, or from its parents: "" for a library object."""
@@ -409,13 +474,45 @@ class Index:
             if typed == LIBRARY:
                 return None  # an object of a library class: its methods are not the project's
             target = self._method(*typed, name) if typed else self._method(mod, base, name)
+            if not target and typed and self._exact[mod]:  # a type the code states: where else can the method be?
+                if self._opaque(*typed):
+                    return None  # it may be inherited from a library class
+                if (over := self._overridden(*typed, name)) is not None:
+                    return over
+                return None  # the type is the project's and nothing of it has the method: not the project's call
         if target:
             return target, False
-        # Receiver of unknown type: go by the method name if only one class has it.
+        # Receiver of unknown type: go by the method name, among the classes the caller could be holding.
         candidates = [] if name in self._builtins[mod] else methods.get((self._lang[mod], name), [])
+        candidates = [c for c in candidates if self._plausible(mod, base, c, cls)]
         if not candidates:
             return None
         return (candidates[0], True) if len(candidates) == 1 else (None, False)
+
+    def _plausible(self, mod: str, base: str | None, qual: str, cls: str | None) -> bool:
+        """Could a receiver called `base` in `mod` be an object of the class that has method `qual`? Yes when
+        that class is in the module itself or in one it imports, or is named like the receiver (`res` for `res`).
+        Not when the receiver is another object than `self` and the class is the caller's own: `this.router.param()`
+        in a class with a `param` method hands the work to another object, it does not recurse."""
+        there, _, name = qual.partition(":")
+        owner = name.rsplit(".", 1)[0]
+        if cls and owner == cls and there == mod and not _alike(owner, base):
+            return False
+        if there == mod or there in self._reach(mod):
+            return True
+        return _alike(owner, base)
+
+    def _reach(self, mod: str) -> frozenset[str]:
+        """The modules `mod` imports, and what its star imports make visible."""
+        found = self._reaches.get(mod)
+        if found is None:
+            reach = set(self._sight(mod))
+            for value in self._imports[mod].values():
+                module, _, member = value.rpartition(":")
+                named = self._modules(self._join(module, member), mod) if member else []
+                reach.update(named or self._modules(module, mod))
+            found = self._reaches[mod] = frozenset(reach)
+        return found
 
     def _by_name(self, mod: str, name: str) -> tuple[str | None, bool] | None:
         """A call `f()` or `new F()`: in the module, in what it imports, or in what it sees through star imports."""
@@ -435,13 +532,41 @@ class Index:
         return (seen[0], False) if len(set(seen)) == 1 else (None, False)
 
     def _by_route(self, label: str) -> tuple[str | None, bool] | None:
-        """A request to a route: the function whose entry is that route, if there is exactly one."""
+        """A request to a route: the function whose entry is that route, if there is exactly one. A route written
+        without the prefix of its router (`/items/{}` for `/api/v1/items/{}`) is a guess."""
         method, _, path = label.partition(" ")
         key = _route_path(path)
         found = self._routes.get((method, key)) or self._routes.get((ANY_METHOD, key))
-        if not found:
-            return None
-        return (found[0], False) if len(found) == 1 else (None, False)
+        if found:
+            return (found[0], False) if len(found) == 1 else (None, False)
+        tails = {
+            qual
+            for (verb, tail), quals in self._routes.items()
+            if verb in (method, ANY_METHOD) and _is_tail(tail, key)
+            for qual in quals
+        }
+        return (next(iter(tails)), True) if len(tails) == 1 else None
+
+
+def _is_tail(tail: str, path: str) -> bool:
+    """Is `tail` the end of `path` on whole segments, with two or more segments and a name among them?"""
+    parts = tail.strip("/").split("/")
+    return len(parts) >= 2 and any(p != "{}" for p in parts) and path.endswith(tail) and path != tail
+
+
+def _alike(owner: str, base: str | None) -> bool:
+    """Is the receiver named like the class: the same word, or the class name starting or ending with it (`app`,
+    `client` for `GrpcClient`)?"""
+    receiver, name = _letters((base or "").rsplit(".", 1)[-1]), _letters(owner.rsplit(".", 1)[-1])
+    return (
+        len(receiver) >= 3
+        and len(name) >= 3
+        and (name.startswith(receiver) or name.endswith(receiver) or receiver.endswith(name))
+    )
+
+
+def _letters(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
 def _route_path(path: str) -> str:

@@ -92,7 +92,7 @@ def test_call_through_a_typed_parameter(project: Project) -> None:
 
 def test_call_guessed_by_a_unique_method_name(project: Project) -> None:
     base = project.commit({B: "class Svc:\n    def unique_name(self):\n        pass\n", A: "def run(s):\n    pass\n"})
-    head = project.commit({A: "def run(s):\n    s.unique_name()\n"})
+    head = project.commit({A: "from pkg.b import Svc\n\ndef run(s):\n    s.unique_name()\n"})
     data = compare(project, base, head)
     fn = function(data, A, "run")
     assert fn["ch"] == ["pkg.b · Svc.unique_name"]
@@ -101,10 +101,19 @@ def test_call_guessed_by_a_unique_method_name(project: Project) -> None:
     assert next(iter(data["edges"].values()))["guessed"] == [["run", "Svc.unique_name"]]
 
 
+def test_name_guess_needs_a_class_the_caller_could_hold(project: Project) -> None:
+    classes = "class Svc:\n    def work(self):\n        pass\n\nclass Other:\n    def work(self):\n        pass\n"
+    base = project.commit({B: classes + "def unique_name():\n    pass\n", A: "def run(s):\n    pass\n"})
+    head = project.commit({A: "def run(s, svc, other):\n    s.work()\n    svc.work()\n    other.work()\n"})
+    fn = function(compare(project, base, head), A, "run")
+    # `s` could be anything and the module is not imported; a receiver named like a class is a guess for it
+    assert fn["guessed"] == ["pkg.b · Other.work", "pkg.b · Svc.work"] and fn["missed"] == []
+
+
 def test_call_that_cannot_be_followed_is_counted_as_missed(project: Project) -> None:
     classes = "class One:\n    def work(self):\n        pass\n\nclass Two:\n    def work(self):\n        pass\n"
     base = project.commit({B: classes, A: "def run(s):\n    pass\n"})
-    head = project.commit({A: "def run(s):\n    s.work()\n"})
+    head = project.commit({A: "from pkg.b import One, Two\n\ndef run(s):\n    s.work()\n"})
     data = compare(project, base, head)
     fn = function(data, A, "run")
     assert fn["missed"] == ["s.work()"]
@@ -243,3 +252,36 @@ def test_same_input_gives_the_same_data(project: Project) -> None:
     base = project.commit({A: "def f():\n    pass\n", B: "def g():\n    pass\n"})
     head = project.commit({A: "from pkg.b import g\n\ndef f():\n    g()\n"})
     assert compare(project, base, head) == compare(project, base, head)
+
+
+def test_typed_receiver_follows_the_one_class_that_implements_the_method(project: Project) -> None:
+    repo = "export interface Repo { find(): void }\nexport class Mem implements Repo { find() {} }\n"
+    other = "export class Lib2 { go() {} }\nexport class Mine extends Parent {}\n"
+    base = project.commit({"src/repo.ts": repo, "src/other.ts": other, "src/run.ts": "export function run() {}\n"})
+    head = project.commit(
+        {
+            "src/run.ts": 'import { Repo } from "./repo";\nimport { Mine } from "./other";\n'
+            "export function run(r: Repo, m: Mine) { r.find(); m.go(); }\n"
+        }
+    )
+    counts = compare(project, base, head)["reader"]
+    # `find` is defined by the one class that implements `Repo`; `Mine` may inherit `go` from a library parent
+    assert (counts["followed"], counts["guessed"], counts["missed"]) == (1, 0, 0)
+
+
+def test_a_field_that_shares_a_method_name_with_its_own_class_is_not_a_recursion(project: Project) -> None:
+    base = project.commit({A: "class App:\n    def param(self, x):\n        pass\n"})
+    head = project.commit({A: "class App:\n    def param(self, x):\n        self.router.param(x)\n"})
+    assert compare(project, base, head)["reader"] == {"followed": 0, "guessed": 0, "missed": 0, "languages": ["Python"]}
+
+
+def test_a_class_imported_through_a_barrel_is_found_where_it_is_declared(project: Project) -> None:
+    files = {
+        "src/svc/impl.ts": "export class Svc { work() {} }\n",
+        "src/svc/index.ts": 'export * from "./impl";\n',
+        "src/run.ts": "export function run() {}\n",
+    }
+    base = project.commit(files)
+    head = project.commit({"src/run.ts": 'import { Svc } from "./svc";\nexport function run(s: Svc) { s.work(); }\n'})
+    counts = compare(project, base, head)["reader"]
+    assert (counts["followed"], counts["guessed"], counts["missed"]) == (1, 0, 0)
