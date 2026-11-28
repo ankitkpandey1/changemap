@@ -239,9 +239,11 @@ def _module(specifier: str) -> str:
     """What an import specifier says: a relative one as written, for `finish`; another as the end of a module name."""
     if specifier.startswith("."):
         return specifier.replace(":", ".")
-    parts = specifier.split("/")
+    parts = specifier.lstrip("#").split("/")
     while parts and parts[0] in ("@", "~"):
         parts.pop(0)
+    if len(parts) > 1 and parts[0].startswith("@") and len(parts[0]) > 1:
+        parts.pop(0)  # `@scope/pkg`: a package of this repository (a workspace) is found by its folder
     return _dotted(parts)
 
 
