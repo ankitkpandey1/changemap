@@ -396,7 +396,7 @@ class _Scan:
             if kind in ("class_body", "enum_body") and (
                 node.parent is None or node.parent.type != "object_creation_expression"
             ):
-                continue  # a local class or enum-constant body has its own `this`; an anonymous class's calls are the method's
+                continue  # a local class or enum-constant body has its own `this`; an anonymous one is the method's
             stack.extend(reversed(node.children))
             if kind == "method_invocation":
                 self._invocation(node)
