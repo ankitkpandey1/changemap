@@ -9,11 +9,12 @@ and which planned links already exist as calls. The result has the page's data s
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from changemap import naming, readers
+from changemap import delta, naming, readers
 from changemap.errors import ChangemapError
 from changemap.readers import is_package, module_name
 from changemap.snapshot import Snapshot
@@ -66,7 +67,7 @@ def build(plan: Data, today: Snapshot, title: str, repo_url: str) -> Data:
         mods[nid[path]] = {
             "name": naming.short(mod),
             "leaf": naming.leaf(mod),
-            "group": label if label and size[label] > 1 else None,
+            "group": label if label and (size[label] > 1 or (item and item.get("group"))) else None,
             "file": path,
             "status": status,
             "fns": _functions(item, status, today.text(path)) if item else [],
@@ -138,6 +139,149 @@ def build(plan: Data, today: Snapshot, title: str, repo_url: str) -> Data:
     }
 
 
+def against_built(plan: Data, base: Snapshot, head: Snapshot, title: str, repo_url: str) -> Data:
+    """The plan drawn on `base`, judged against what really changed from `base` to `head`."""
+    data = build(plan, base, title, repo_url)
+    real = delta.build(base, head, title, repo_url)
+    data.update(built=True, hsha=head.sha)
+    where = _merge_modules(data["mods"], real["mods"])
+    _judge_links(data, _existing_links(head))
+    edge_where = _add_unplanned_links(data, real["edges"], where)
+    _judge_entries(data, base, head, where)
+    _carry_routes(data, real, where, edge_where)
+    return data
+
+
+def _normal(label: str) -> str:
+    """An entry's label with path parameters written one way: `/a/{id}`, `/a/<id>` and `/a/:id` match."""
+    return re.sub(r"\{[^}/]*\}|<[^>/]*>|(?<=/):[\w]+", "{}", " ".join(label.split())).lower()
+
+
+def _judge_entries(data: Data, base: Snapshot, head: Snapshot, where: dict[str, str]) -> None:
+    """A planned entry is built when HEAD has an entry with its label (gone, if the plan removes it).
+
+    Entries that are new at HEAD and not in the plan are added with `unplanned: true`.
+    """
+    entries = data["plan"]["entries"]
+    now = {_normal(label) for _, label in head.index.entries.values()}
+    for entry in entries:
+        entry["built"] = "yes" if (_normal(entry["label"]) in now) != (entry["status"] == "removed") else "no"
+    named = {_normal(e["label"]) for e in entries}
+    before = {_normal(label) for _, label in base.index.entries.values()}
+    by_file = {m["file"]: i for i, m in data["mods"].items()}
+    for qual, (kind, label) in sorted(head.index.entries.items(), key=lambda x: x[1][1]):
+        if _normal(label) not in named | before:
+            named.add(_normal(label))
+            file = head.index.paths.get(qual.split(":")[0])
+            entries.append(
+                {
+                    "label": label,
+                    "kind": kind,
+                    "status": "added",
+                    "module_id": by_file.get(file),
+                    "step": None,
+                    "why": "",
+                    "unplanned": True,
+                }
+            )
+
+
+def _carry_routes(data: Data, real: Data, where: dict[str, str], edge_where: dict[str, str]) -> None:
+    """The real routes and flows at HEAD, with their box and arrow ids changed to this page's ids."""
+
+    def reach(r: Data) -> Data:
+        return {
+            "nodes": [where[n] for n in r["nodes"] if n in where],
+            "edges": [edge_where[e] for e in r["edges"] if e in edge_where],
+        }
+
+    for key in ("gone_routes", "new_routes", "touched_routes"):
+        data[key] = [
+            [label, fn, where.get(mod or ""), {side: reach(r) for side, r in span.items()}]
+            for label, fn, mod, span in real[key]
+        ]
+
+    def steps(rows: list[Data]) -> list[Data]:
+        return [{**s, "m": where.get(s["m"])} for s in rows]
+
+    data["flows"] = [{**f, "before": steps(f["before"]), "now": steps(f["now"])} for f in real["flows"]]
+
+
+def _merge_modules(mods: Data, real: Data) -> dict[str, str]:
+    """Judge every planned module against the real one with the same file; add what the plan never named.
+
+    Returns where each real module sits in `mods`.
+    """
+    by_file = {m["file"]: i for i, m in mods.items()}
+    where: dict[str, str] = {}
+    for rid, r in real.items():
+        mine = by_file.get(r["file"]) if r["file"] else None
+        if mine is None or not mods[mine]["planned"]:
+            # real code the plan did not list; a box for untouched code (no file) is only copied
+            mine = mine or f"u{len(where)}"
+            mods[mine] = {**r, "unplanned": True} if r["file"] else dict(r)
+        else:
+            _judge_module(mods[mine], r)
+        where[rid] = mine
+    for mod in mods.values():
+        if mod.get("planned") and "built" not in mod:
+            _mark(mod, "no")
+    return where
+
+
+def _judge_module(mod: Data, real: Data) -> None:
+    """A planned module is built when its file is deleted if planned so, and not deleted if not."""
+    if (real["status"] == "gone") != (mod["status"] == "gone"):
+        return
+    fns = _judge_functions(mod["fns"], real["fns"])
+    keep = {k: mod[k] for k in ("name", "leaf", "group", "planned", "why", "step")}
+    mod.update({**real, **keep, "fns": fns, "built": "yes"})
+
+
+def _judge_functions(planned: list[Data], real: list[Data]) -> list[Data]:
+    """Planned functions found by name in the real change are built; real ones left over were never planned."""
+    unused = {f["name"]: f for f in real}
+    out: list[Data] = []
+    for fn in planned:
+        found = unused.get(fn["name"])
+        if found and (found["kind"] == "gone") == (fn["kind"] == "gone"):
+            del unused[fn["name"]]
+            out.append({**found, **({"sig": fn["sig"]} if "sig" in fn else {}), "built": "yes"})
+        else:
+            out.append({**fn, "built": "no"})
+    return out + [{**f, "unplanned": True} for f in unused.values()]
+
+
+def _mark(mod: Data, built: str) -> None:
+    mod["built"] = built
+    for fn in mod["fns"]:
+        fn["built"] = built
+
+
+def _judge_links(data: Data, calls: set[tuple[str, str]]) -> None:
+    """A planned link is built when the call is there now; a link to remove is built when the call is gone."""
+    for edge in data["edges"].values():
+        pair = (module_name(data["mods"][edge["a"]]["file"]), module_name(data["mods"][edge["b"]]["file"]))
+        edge["built"] = "yes" if (pair in calls) != (edge["when"] == "before") else "no"
+
+
+def _add_unplanned_links(data: Data, real: Data, where: dict[str, str]) -> dict[str, str]:
+    """Real calls added or removed between modules, where the plan has no link for the pair.
+
+    Returns where each real link sits in `data["edges"]`; calls that did not change are left out.
+    """
+    planned = {(e["a"], e["b"]): i for i, e in data["edges"].items()}
+    placed: dict[str, str] = {}
+    for rid, edge in real.items():
+        pair = (where[edge["a"]], where[edge["b"]])
+        if pair in planned:
+            placed[rid] = planned[pair]
+        elif edge["when"] != "both":
+            placed[rid] = f"x{len(data['edges'])}"
+            data["edges"][placed[rid]] = {**edge, "a": pair[0], "b": pair[1], "unplanned": True}
+    return placed
+
+
 def _display(path: str) -> str:
     """A file's module name as the box shows it: `pkg.__init__` for a package's __init__.py."""
     return module_name(path) + (".__init__" if is_package(path) else "")
@@ -162,6 +306,7 @@ def _functions(item: Data, status: str, text: str | None) -> list[Data]:
         out.append(
             {
                 "name": name,
+                "sig": written.strip(),  # as written, so an exported plan reads back unchanged
                 "kind": kind,
                 "route": None,
                 "main": True,

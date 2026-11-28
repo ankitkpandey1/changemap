@@ -43,6 +43,23 @@ missing or refused, say so and give the user the plan as a short list instead.
 - `links[]`: `from` and `to` are module paths. One link means "calls".
 - `note`: keep the sentence that says the plan is a claim.
 
+## After the code is written
+
+`changemap --plan plan.json BASE HEAD` compares the plan with what was really built from BASE to
+HEAD (two commits or refs; BASE is usually the plan's `base_sha`). The page gets a "Plan against
+built" view with three groups:
+
+- Planned and built: a module whose file now exists (or is gone, if the plan deleted it), a function
+  with that name whose code changed (or is gone, if planned for deletion), a link with a real call
+  between the two modules (or no call left, if the plan removed it).
+- Planned, not found in the code: the same items when the code does not show them.
+- Built, never planned: modules, functions and calls that really changed and appear nowhere in the
+  plan.
+
+Modules match by file path; functions match by name inside the module, so write `name()` or
+`Class.name` as the code spells it. A plan exported from the page keeps each function's signature,
+a module's `group`, and `links[].status` (`removed` or `kept`; no status means a link to add).
+
 ## Rules
 
 - One plain sentence of `why` for every module and entry. No marketing words.

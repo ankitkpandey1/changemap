@@ -124,7 +124,9 @@ def test_planned_functions(project: Project, tmp_path: Path, run_cli: RunCli) ->
     mods = by_file(draw(project, tmp_path, run_cli))
     blank: dict[str, Any] = {"route": None, "main": True, "before": None, "now": None, "bline": None, "hline": None}
     blank.update({"cb": [], "ch": [], "src_before": None, "src_now": None})
-    assert mods["billing/api.py"]["fns"] == [{"name": "create_invoice", "kind": "new", **blank}]
+    assert mods["billing/api.py"]["fns"] == [
+        {"name": "create_invoice", "sig": "create_invoice(request)", "kind": "new", **blank}
+    ]
     assert [(f["name"], f["kind"]) for f in mods["billing/service.py"]["fns"]] == [
         ("total", "body"),
         ("brand_new", "new"),
@@ -173,7 +175,7 @@ def test_a_plan_does_not_take_commits(project: Project, tmp_path: Path, run_cli:
     project.commit(TODAY)
     plan_file = tmp_path / "plan.json"
     plan_file.write_text(json.dumps(PLAN), encoding="utf-8")
-    code, _, err = run_cli("--plan", str(plan_file), "a", "b", "--repo", str(project.path))
+    code, _, err = run_cli("--plan", str(plan_file), "a", "--repo", str(project.path))
     assert code == 2 and "takes no commits" in err
 
 
