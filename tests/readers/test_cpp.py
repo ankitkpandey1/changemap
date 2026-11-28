@@ -84,7 +84,7 @@ void Box::next() {}
     assert ("name", "go2", None) in got  # `util` is a namespace: lower case, no class of that name
     assert ("attr", "make", "Other") in got
     assert ("attr", "f", "a") in got
-    assert ("attr", "g", "p") in got
+    assert ("attr", "g", "p->") in got  # `->` is kept: the linker may look through a smart pointer
     assert ("attr", "h", "self") in got
     assert ("attr", "next", "self") in got  # `next()` names a method of the class: it is `this->next()`
     assert ("name", "go", None) in got
@@ -295,3 +295,36 @@ def test_linker_follows_a_call_to_a_method_declared_in_a_header(project) -> None
         }
     )
     assert index.tally["app.main:main"].followed >= 1
+
+
+def test_linker_does_not_follow_a_static_function_of_another_file(project) -> None:  # type: ignore[no-untyped-def]
+    index = project(
+        {
+            "common.h": "static inline int twice(int x) { return 2 * x; }\n",
+            "a.c": '#include "common.h"\nstatic void on_connect(void) {}\n'
+            "int a(void) { on_connect(); return twice(1); }\n",
+            "b.c": '#include "common.h"\nint b(void) { on_connect(); return twice(2); }\n',
+        }
+    )
+    assert index.calls["a:a"] == {"a:on_connect", "common_h:twice"}  # its own file's static, and a header's
+    assert index.calls["b:b"] == {"common_h:twice"}  # `on_connect` there is something else
+
+
+def test_linker_follows_chains_and_return_types(project) -> None:  # type: ignore[no-untyped-def]
+    index = project(
+        {
+            "a.cpp": "class Cfg { public: Cfg& set(int v); int build(); };\n"
+            "Cfg make();\nCfg make() { return Cfg(); }\n"
+            "template <class T> class Ptr { public: T* operator->(); int get() { return 0; } };\n"
+            "class Node { public: int size(); Ptr<Node> next() const; Ptr<Node> head_; };\n"
+            "int Cfg::build() { return 1; }\nCfg& Cfg::set(int v) { return *this; }\n"
+            "int Node::size() { return 0; }\nPtr<Node> Node::next() const { return head_; }\n"
+            "int run(Node& n) { auto c = make(); n.next()->size(); n.head_->size(); n.head_.get();"
+            " return c.set(1).set(2).build(); }\n"
+            "using Alias = Cfg;\nint viaAlias(Alias a) { return a.build(); }\n"
+            "template <class D> int fromBase(D* d) { d->go(); return 0; }\n"
+        }
+    )
+    assert index.calls["a:run"] >= {"a:Cfg.set", "a:Cfg.build", "a:Node.size", "a:Ptr.get"}
+    assert index.calls["a:viaAlias"] == {"a:Cfg.build"}
+    assert index.tally["a:fromBase"].total == 0  # `D` is a template parameter, not a library class

@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 HEADERS = {"h", "hpp", "hh", "hxx", "ipp", "inl"}
 SMART = {"unique_ptr", "shared_ptr", "weak_ptr", "scoped_ptr", "intrusive_ptr", "optional"}
-MAKE = {"make_unique", "make_shared", "allocate_shared"}
+MAKE = {"make_unique", "make_shared", "allocate_shared", "MakeRefCounted", "MakeOrphanable", "MakeUnique", "MakeShared"}
 MAINS = {"main", "wmain", "WinMain", "wWinMain"}
 # function name -> (index of the callback argument, label)
 CALLBACKS = {"signal": (1, "signal"), "atexit": (0, "exit"), "pthread_create": (2, "thread"), "thread": (0, "thread")}
@@ -91,6 +91,27 @@ BUILTINS = frozenset(
         "second",
         "compare",
         "length",
+        "ok",
+        "status",
+        "value",
+        "value_or",
+        "has_value",
+        "code",
+        "message",
+        "error_message",
+        "contains",
+        "assign",
+        "starts_with",
+        "ends_with",
+        "remove_prefix",
+        "remove_suffix",
+        "exchange",
+        "fetch_add",
+        "fetch_sub",
+        "detach",
+        "joinable",
+        "notify_one",
+        "notify_all",
     }
 )
 
@@ -145,6 +166,8 @@ class _Scan:
         self.consts: dict[str, str] = {}
         self.imports: dict[str, str] = {}
         self.registered: dict[str, tuple[str, str]] = {}  # function qual -> entry
+        self.tparams: set[str] = set()  # the names of the template parameters in the file
+        self.own: set[str] = set()  # the methods of the class of the function being scanned
         self._walk()
 
     def text(self, node: Node) -> str:
@@ -181,9 +204,16 @@ class _Scan:
                 self._include(node)
             elif kind == "preproc_def":
                 self._define(node)
+            elif kind == "alias_declaration":
+                self._alias(node.child_by_field_name("name"), node.child_by_field_name("type"))
             elif kind in CONTAINERS:
                 if kind == "namespace_definition":
                     self._namespace(node)
+                elif kind == "template_declaration":
+                    self._template(node)
+                elif kind == "type_definition":
+                    for declarator in node.children_by_field_name("declarator"):
+                        self._alias(declarator, node.child_by_field_name("type"))
                 elif kind == "declaration" and not path:
                     self._const(node)
                 stack.extend((child, path) for child in reversed(node.children))
@@ -208,6 +238,25 @@ class _Scan:
                 self.bases[".".join(path)] = parents
         stack.append((body, path))
 
+    def _template(self, node: Node) -> None:
+        """The names of the type parameters: `T` is not a class anyone could find."""
+        stack = [c for c in node.children if c.type == "template_parameter_list"]
+        while stack:
+            for child in stack.pop().children:
+                if child.type.endswith("parameter_declaration") or child.type == "template_parameter_list":
+                    stack.append(child)
+                if child.type == "type_identifier":
+                    self.tparams.add(self.text(child))
+
+    def _alias(self, name: Node | None, written: Node | None) -> None:
+        """`using A = B<...>;` and `typedef struct b A;`: A has what B has, so it is B's child."""
+        if name is None or written is None:
+            return
+        alias = self.declarator_name(name) if name.type != "type_identifier" else self.text(name)
+        target = self.type_info(written.child_by_field_name("type") if written.type == "type_descriptor" else written)
+        if alias and target[0] and target[0] != alias and not target[1]:
+            self.bases.setdefault(alias, [target[0]])
+
     def _namespace(self, node: Node) -> None:
         name = node.child_by_field_name("name")
         if name:
@@ -217,6 +266,7 @@ class _Scan:
         """A data member (its type) or a declared method (its name), in the body of the class at `path`."""
         cls = ".".join(path)
         info = self.type_info(node.child_by_field_name("type"))
+        wrapped = self.pointee(node.child_by_field_name("type"))
         for declarator in node.children_by_field_name("declarator"):
             if declarator.type == "init_declarator":
                 declarator = declarator.child_by_field_name("declarator") or declarator
@@ -226,6 +276,8 @@ class _Scan:
                     self.members.setdefault(cls, {})[name] = ""
                 elif info[0]:
                     self.members.setdefault(cls, {})[name] = info[0]
+                    if wrapped and not self.is_pointer(declarator):
+                        self.members[cls][name + "->"] = wrapped
             elif declarator.type == "function_declarator":
                 inner = declarator.child_by_field_name("declarator")
                 method = self.parts(inner)[-1] if inner else ""
@@ -294,7 +346,8 @@ class _Scan:
             return None, False, False
         kind = node.type
         if kind == "type_identifier":
-            return self.text(node), False, True
+            written = self.text(node)
+            return (None, False, False) if written in self.tparams else (written, False, True)
         if kind in CLASSES | {"enum_specifier"}:
             name = node.child_by_field_name("name")
             return (self.parts(name)[-1] if name else None), False, True
@@ -311,8 +364,31 @@ class _Scan:
             return names[-1], False, True
         return None, False, False
 
+    def pointee(self, node: Node | None) -> str | None:
+        """Foo for a type like `RefCountedPtr<Foo>`: a project's class with one class argument, which `->` reaches."""
+        if node is None:
+            return None
+        names = self.parts(node)
+        template = node if node.type == "template_type" else node.child_by_field_name("name")
+        if template is None or template.type != "template_type" or names[0] == "std" or names[-1] in SMART:
+            return None
+        args = template.child_by_field_name("arguments")
+        types = [c for c in args.named_children if c.type == "type_descriptor"] if args else []
+        if len(types) != 1:
+            return None
+        inner = self.type_info(types[0].child_by_field_name("type"))
+        return inner[0] if inner[0] and inner[2] else None
+
+    @staticmethod
+    def is_pointer(declarator: Node | None) -> bool:
+        while declarator is not None and declarator.type in WRAPPERS | {"array_declarator", "init_declarator"}:
+            if declarator.type == "pointer_declarator":
+                return True
+            declarator = declarator.child_by_field_name("declarator") or next(iter(declarator.named_children), None)
+        return False
+
     def value_type(self, value: Node) -> str | None:
-        """The class of `auto x = Foo(...)`, `new Foo`, `std::make_unique<Foo>(...)`."""
+        """The class of `auto x = Foo(...)`, `new Foo`, `std::make_unique<Foo>(...)`; else the chain that gives it."""
         if value.type == "new_expression":
             return self.type_info(value.child_by_field_name("type"))[0]
         if value.type == "call_expression":
@@ -322,6 +398,49 @@ class _Scan:
                 return made
             if fn is not None and fn.type == "identifier" and self.class_like(self.text(fn)):
                 return self.text(fn)
+        chain = self.chain(value)
+        return chain if chain and ("." in chain or chain.endswith(")")) else None
+
+    def arrow(self, node: Node) -> str:
+        """ "->" when the field expression is written with an arrow: the object may be a pointer-like wrapper."""
+        op = node.child_by_field_name("operator")
+        return "->" if op is not None and self.text(op) == "->" else ""
+
+    def chain(self, node: Node | None, depth: int = 0) -> str | None:
+        """An expression as the linker reads a receiver: `a`, `self`, `a.b`, `f()`, `a.f()`, `Class.f()`.
+        None for anything else (an index, a cast, an operator)."""
+        if node is None or depth > 12:
+            return None
+        kind = node.type
+        if kind == "identifier":
+            return self.text(node)
+        if kind == "this":
+            return "self"
+        if kind in ("parenthesized_expression", "pointer_expression"):
+            return self.chain(node.named_children[0] if node.named_children else None, depth + 1)
+        if kind == "field_expression":
+            field = node.child_by_field_name("field")
+            obj = self.chain(node.child_by_field_name("argument"), depth + 1)
+            return (
+                f"{obj}.{self.text(field)}" if obj and field is not None and field.type == "field_identifier" else None
+            )
+        if kind != "call_expression":
+            return None
+        fn = node.child_by_field_name("function")
+        if fn is None:
+            return None
+        if fn.type == "identifier":
+            name = self.text(fn)
+            return f"self.{name}()" if name in self.own else f"{name}()"
+        if fn.type == "field_expression":
+            head = self.chain(fn)
+            return f"{head}()" if head else None
+        if fn.type in ("qualified_identifier", "template_function"):
+            names = self.parts(fn)
+            if names[0] == "std" or names[-1] in MAKE:
+                return None
+            scope = names[-2] if len(names) > 1 and self.class_like(names[-2]) else None
+            return f"{scope}.{names[-1]}()" if scope else f"{names[-1]}()"
         return None
 
     def make_type(self, fn: Node | None) -> str | None:
@@ -379,6 +498,9 @@ class _Scan:
         while start.parent is not None and start.parent.type == "template_declaration":
             start = start.parent
         entry = ("main", "main") if name in MAINS and not cls else None
+        written = node.child_by_field_name("type") or self.trailing(decl)
+        returned = self.type_info(written)
+        wrapped = self.pointee(written)
         return Func(
             qual=qual,
             cls=cls,
@@ -392,7 +514,28 @@ class _Scan:
             types=types,
             shown=shown,
             ctor=ctor,
+            ret=None
+            if ctor
+            else (f"{returned[0]}<{wrapped}>" if wrapped else returned[0]) or ("" if returned[1] else None),
+            local=not cls and self.is_local(node),
         )
+
+    @staticmethod
+    def trailing(decl: Node) -> Node | None:
+        """The type after `->` in `auto f() -> T`."""
+        found = next((c for c in decl.children if c.type == "trailing_return_type"), None)
+        return found.named_children[0].child_by_field_name("type") if found and found.named_children else None
+
+    def is_local(self, node: Node) -> bool:
+        """True for a function only its own file can call: `static`, or in an unnamed namespace."""
+        if any(c.type == "storage_class_specifier" and self.text(c) == "static" for c in node.children):
+            return True
+        parent = node.parent
+        while parent is not None:
+            if parent.type == "namespace_definition" and parent.child_by_field_name("name") is None:
+                return True
+            parent = parent.parent
+        return False
 
     def sig(self, node: Node, decl: Node, pointers: str, name: str) -> tuple[str, str]:
         """The comparable signature: parameters, `-> return type`, then the qualifiers (static, const, ...).
@@ -415,7 +558,7 @@ class _Scan:
         """The calls in a function and the names whose class the code states."""
         owner = cls.split(".")[-1] if cls else ""
         types: dict[str, str] = {}
-        own = self.methods.get(owner, set())
+        own = self.own = self.methods.get(owner, set())
         calls: list[Call] = []
         parts = [func.child_by_field_name("body"), decl.child_by_field_name("parameters")]
         init = next((c for c in func.children if c.type == "field_initializer_list"), None)
@@ -455,6 +598,8 @@ class _Scan:
             made = held or (self.value_type(value) if value is not None and not lib else None)
             if made or lib:
                 types[name] = made or ""
+                if held and (wrapped := self.pointee(kind_node)) and not self.is_pointer(declarator):
+                    types[name + "->"] = wrapped
             if value is not None and value.type == "argument_list" and self.parts(kind_node)[-1] in CALLBACKS:
                 self._callback(self.parts(kind_node)[-1], value, calls, line)  # std::thread t(worker);
             if node.type != "declaration" or not direct or not held:
@@ -482,15 +627,9 @@ class _Scan:
             obj, field = fn.child_by_field_name("argument"), fn.child_by_field_name("field")
             if field is not None:
                 name = self.parts(field.named_children[0] if field.type == "dependent_name" else field)[-1]
-                base = None
-                if obj is not None and obj.type == "this":
-                    base = "self"
-                elif obj is not None and obj.type == "identifier":
-                    base = self.text(obj)
-                elif obj is not None and obj.type == "field_expression":  # this->conn_->read()
-                    inner = obj.child_by_field_name("argument")
-                    if inner is not None and inner.type == "this":
-                        base = "self." + self.text(obj.child_by_field_name("field") or obj)
+                base = self.chain(obj)
+                if base and base != "self":
+                    base += self.arrow(fn)
                 calls.append(Call("attr", name, base, line))
         elif kind in ("qualified_identifier", "template_function"):
             names = self.parts(fn)

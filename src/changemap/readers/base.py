@@ -19,7 +19,8 @@ class Call(NamedTuple):
     """A call, as the language writes it. The linker decides what it runs.
 
     kind "name" is `f()` and `new F()`. kind "attr" is `x.f()`, `X::f()` and `X.f()`; the base is the
-    receiver when it is one plain name: a variable, a class, "self" for `this`, or "self.field".
+    receiver when it is a plain name (a variable, a class, "self" for `this`) or a chain of fields and calls
+    written with dots: "self.field", "a.b.c", "make().f()" (what the call gives), "Class.make()".
     kind "route" is a request to another program: name "POST /x", run by whatever has that route.
     kind "module" is a file loaded as a whole (`<script src>`): the name is the module's dotted name.
     """
@@ -43,6 +44,8 @@ class Func(NamedTuple):
     types: dict[str, str]  # local name -> class name, where the code says so
     shown: str = ""  # the declaration as its language writes it, "f(a: A): R"; "" means "qual(sig)"
     ctor: bool = False  # the constructor of `cls`, whatever its language calls it
+    ret: str | None = None  # the class it returns, "" for a library's class, None when it does not say
+    local: bool = False  # visible only in its own module (C `static`), so no other module's code can call it
 
     def display(self) -> str:
         return self.shown or f"{self.qual}({self.sig})"
@@ -139,4 +142,5 @@ def _func(row: list[Any]) -> Func:
         row[9],
         row[10],
         row[11],
+        *row[12:14],  # a record cached before these fields existed has fewer
     )
