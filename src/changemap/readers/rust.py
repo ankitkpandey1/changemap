@@ -38,6 +38,7 @@ How names are given to the linker in `changemap/reader.py`:
 from __future__ import annotations
 
 import functools
+import hashlib
 import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
@@ -114,6 +115,11 @@ SELECTS = {"select", "select_biased"}
 NO_PARSE = {"stringify", "concat", "env", "option_env", "include_str", "include_bytes", "include", "cfg", "line"}
 NO_PARSE |= {"file", "column", "module_path", "macro_rules", "compile_error", "thread_local", "lazy_static"}
 NO_PARSE |= {"bitflags", "quote", "parse_quote", "json", "sqlx", "diesel", "table", "define_rule", "paste"}
+# What a function's digest keeps: strings and chars whole, a run of blanks as one, no comments.
+SOURCE = re.compile(
+    r"""\s*(?://[^\n]*|/\*.*?\*/)\s*|(?P<s>b?r(?P<h>\#*)".*?"(?P=h)|b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']*|[^\\'])')|\s+""",
+    re.S,
+)
 CAMEL = re.compile(r"(?<!^)(?=[A-Z])")
 
 
@@ -581,7 +587,7 @@ class _Scan:
             qual=qual,
             cls=cls or scope or None,
             line=ts.line(node.child_by_field_name("name") or node) + self.base,
-            digest=ts.digest(*attrs, node),
+            digest=_digest(*attrs, node),
             sig=self._sig(node),
             start=ts.line(first) + self.base,
             end=int(node.end_point[0]) + 1 + self.base,
@@ -1060,6 +1066,12 @@ def _calls(node: Node | None) -> Iterator[Node]:
         if item.type == "call_expression":
             yield item
         stack.extend(reversed(item.named_children))
+
+
+def _digest(*nodes: Node) -> str:
+    """A hash of the code of some nodes that ignores comments and layout; the text is read, not the tree, for speed."""
+    text = " ".join(SOURCE.sub(lambda m: m.group("s") or " ", ts.text(node)) for node in nodes)
+    return hashlib.sha1(text.strip().encode()).hexdigest()[:10]
 
 
 def _root(text: str) -> str:

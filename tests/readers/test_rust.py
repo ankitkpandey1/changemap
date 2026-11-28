@@ -267,3 +267,11 @@ def test_linker_follows_what_values_are_made_of() -> None:
         "app.db:Db.raw",  # a loop over a list of them, and a local that hides the module `raw`
     }
     assert not index.guessed
+
+
+def test_digest_ignores_comments_and_layout_but_not_strings() -> None:
+    def digest(source: str) -> str:
+        return funcs(source)["f"].digest
+
+    assert digest('fn f() { g("a // b"); /* x */ }') == digest('fn f() {\n    g("a // b");  // x\n}')
+    assert digest('fn f() { g("a  b"); }') != digest('fn f() { g("a b"); }')
