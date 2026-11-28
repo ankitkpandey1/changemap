@@ -362,10 +362,12 @@ class Delta:
         return total
 
 
-def build(base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: int = 0) -> Data:
+def build(
+    base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: list[dict[str, str]] | None = None
+) -> Data:
     """The data the page draws for the change from `base` to `head`.
 
-    `skipped` is how many source files could not be read; it is only added when not zero.
+    `skipped` lists the source files that were not read, each as {path, why}; it is only added when there are some.
     """
     delta = Delta(base, head)
     mods = delta.modules()

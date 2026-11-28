@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import time
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,22 @@ from changemap.readers.base import Func
 
 if TYPE_CHECKING:
     from tree_sitter import Node, Parser
+
+_deadline = 0.0  # time.monotonic() after which a parse gives up; 0 means no limit
+
+
+class TooSlow(BaseException):  # not an Exception: a reader's `except Exception` must not swallow it
+    """A file took longer than the time it was given."""
+
+
+def limit(seconds: float | None) -> None:
+    """From now on, a parse that runs longer than `seconds` raises TooSlow. None lifts the limit."""
+    global _deadline
+    _deadline = time.monotonic() + seconds if seconds else 0.0
+
+
+def _expired() -> bool:
+    return _deadline != 0.0 and time.monotonic() > _deadline
 
 
 def parser(language: str, package: str, entry: str = "language") -> Parser:
@@ -55,24 +72,25 @@ def leaves(node: Node) -> Iterator[Node]:
 
 def digest(*nodes: Node, layout: frozenset[str] = frozenset()) -> str:
     """A hash of the syntax trees that ignores comments, whitespace and the `layout` tokens."""
-    hasher = hashlib.sha1()
-    for node in nodes:
-        cursor = node.walk()
-        done = False
-        while not done:
-            current = cursor.node
-            skip = current is None or "comment" in current.type or (not current.is_named and current.type in layout)
-            if current is not None and not skip:
-                hasher.update(current.type.encode() + b"\0")
-                if current.child_count == 0:
-                    hasher.update((current.text or b"") + b"\0")
-            if not skip and cursor.goto_first_child():
-                continue
-            while not cursor.goto_next_sibling():
-                if not cursor.goto_parent():
-                    done = True
-                    break
-    return hasher.hexdigest()[:10]
+    parts: list[bytes] = []
+    add = parts.append
+    stack = list(reversed(nodes))
+    seen = 0
+    while stack:
+        node = stack.pop()
+        seen += 1
+        kind = node.type
+        if "comment" in kind or (kind in layout and not node.is_named):
+            continue
+        add(kind.encode())
+        kids = node.children
+        if kids:
+            stack.extend(reversed(kids))
+        else:
+            add(node.text or b"")
+        if not seen & 0xFFF and _expired():
+            raise TooSlow
+    return hashlib.sha1(b"\0".join(parts)).hexdigest()[:10]
 
 
 def merge(funcs: Iterable[Func]) -> list[Func]:

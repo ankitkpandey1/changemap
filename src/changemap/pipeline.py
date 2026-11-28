@@ -5,11 +5,18 @@
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 
 from changemap import delta, plan, snapshot
-from changemap.cache import Cache
+from changemap.cache import Cache, result_key
 from changemap.git import Repo
+
+
+def _is_commit(sha: str) -> bool:
+    """True for a commit id; false for the working tree, which changes between runs."""
+    return bool(re.fullmatch(r"[0-9a-f]{40,64}", sha))
 
 
 def build(
@@ -24,14 +31,17 @@ def build(
     store = Cache(enabled=False) if cache is None else cache
     try:
         base_sha, head_sha = repo.commit(base), repo.commit(head)
+        title = title if title is not None else repo.subject(head_sha)
+        url = url or repo.remote_url()
+        key = result_key(base_sha, head_sha, title, url) if _is_commit(base_sha) and _is_commit(head_sha) else ""
+        if key and (kept := store.result(key)) is not None:
+            return dict(json.loads(kept))  # the same two commits, read by the same code, as the last time
         snaps, skipped = snapshot.load(repo, [base_sha, head_sha], store)
-        data: dict[str, Any] = delta.build(
-            snaps[0],
-            snaps[1],
-            title if title is not None else repo.subject(head_sha),
-            url or repo.remote_url(),
-            skipped,
-        )
+        data: dict[str, Any] = delta.build(snaps[0], snaps[1], title, url, skipped)
+        if snaps[1].scope:
+            data["reader"]["scope"] = snaps[1].scope.data()
+        if key:
+            store.put_result(key, json.dumps(data))
         return data
     finally:
         if own:
