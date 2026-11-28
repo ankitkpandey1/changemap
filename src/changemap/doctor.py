@@ -92,6 +92,7 @@ def report(paths: bool = True) -> tuple[str, bool]:
     if unwritable:
         where = unwritable if paths else "the cache folder"
         fixes.append(f"Make {where} writable, or point CHANGEMAP_CACHE_DIR at a folder you can write.")
+    where_kept = f" in {folder}" if paths else ""
     rows = [
         ("changemap", __version__),
         ("python", platform.python_version()),
@@ -103,7 +104,7 @@ def report(paths: bool = True) -> tuple[str, bool]:
         ("cache", (str(cache_dir()) if paths else "folder") + (" (NOT WRITABLE)" if unwritable else " (writable)")),
         (
             "remotes",
-            f"{count} kept, {used / 1_000_000:.1f} MB{f' in {folder}' if paths else ''}, deleted after {remote.CACHE_DAYS} days unused",
+            f"{count} kept, {used / 1_000_000:.1f} MB{where_kept}, deleted after {remote.CACHE_DAYS} days unused",
         ),
     ]
     text = "\n".join(f"{name:<10}{value}" for name, value in rows)
