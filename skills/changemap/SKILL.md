@@ -18,5 +18,8 @@ The page is made by a script, not by you. Do not read the diff to describe the c
 4. For follow-up questions, answer from the JSON first. Read source code only when the user
    asks about how something works inside.
 
+5. When you propose a feature or a large change: write the plan as a plan file (SPEC.md
+   section 10), run `changemap --plan plan.json --open`, and let the user look before you code.
+
 Never give a verdict on the change. This skill is for understanding, not review.
 If the command reports blind spots (unresolved calls, unsupported files), pass them on.

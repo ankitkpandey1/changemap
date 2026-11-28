@@ -8,6 +8,9 @@ connected before and how it is connected now.
 
 It is a tool for understanding, not for review. It gives no verdict.
 
+It will read Python, TypeScript and JavaScript, C and C++, Java, Rust and HTML. It will also
+draw a plan before any code is written, so you can see what an AI intends to build.
+
 **It uses no AI model to make the page, so it costs no tokens.** A plain script reads the code
 at both commits and works out the difference.
 
@@ -35,6 +38,7 @@ This repo holds the design and a working prototype. The real tool is not built y
 | [`prototype/`](prototype/) | The throwaway scripts that made the example. Python only. |
 | [`skills/changemap/SKILL.md`](skills/changemap/SKILL.md) | Draft of the Claude Code skill. |
 | [`examples/`](examples/) | Output on a public pull request. |
+| [`plan/`](plan/) | The plan for building this tool, in the tool's own plan format. |
 
 ## Try the prototype
 
