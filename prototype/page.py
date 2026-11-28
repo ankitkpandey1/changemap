@@ -110,6 +110,14 @@ def source(side, d):
     return "\n".join(lines[d[4] - 1:d[5]])
 
 
+def whole(side, rel):
+    """The text of a whole file on one side, or None when it is not there."""
+    try:
+        return Path(side, rel).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
 ext_called = {b for t in (base, head) for a, bs in t.calls.items() for b in bs if a.split(":")[0] != b.split(":")[0]}
 mods = {}
 for m, st in status.items():
@@ -127,11 +135,14 @@ for m, st in status.items():
                         before=f"{name}({base.defs[b][3]})" if b else None, now=f"{name}({head.defs[h][3]})" if h else None,
                         bline=base.defs[b][1] if b else None, hline=head.defs[h][1] if h else None,
                         cb=calls_of(base, b) if b else [], ch=calls_of(head, h) if h else [],
+                        missed=sorted(set(head.missed.get(h, []))) if h else sorted(set(base.missed.get(b, []))),
+                        guessed=sorted(short(t.split(":")[0]) + " · " + t.split(":")[1] for t in (head.calls.get(h, ()) if h else base.calls.get(b, ())) if ((h or b), t) in (head if h else base).guessed),
                         src_before=source("base", base.defs[b]) if b else None, src_now=source("head", head.defs[h]) if h else None))
     for f in fns:
         f["docs_only"] = same_but_docs(f["src_before"], f["src_now"])
     cb, ch = consts("base", rel), consts("head", rel)
     mods[nid[m]] = dict(name=short(m), leaf=strip(m)[-1], group=group(m), file=rel, status=st, fns=fns,
+                        file_before=whole("base", rel), file_now=whole("head", rel),
                         consts=[[k, ch[k]] for k in sorted(set(ch) - set(cb))] if cb else [])
 for n in nodes:
     if n.startswith("pkg:"):
@@ -277,7 +288,7 @@ if "<svg" not in r.stdout:
 svg = r.stdout[r.stdout.index("<svg"):]
 
 DATA = dict(mods=mods, edges=edges, gone_routes=gone_routes, new_routes=new_routes, touched_routes=touched_routes,
-            repo=REPO, bsha=BSHA, hsha=HSHA, hidden=hidden, flows=flows(),
+            repo=REPO, bsha=BSHA, hsha=HSHA, hidden=hidden, flows=flows(), reader=dict(followed=head.total - head.unresolved - len(head.guessed), guessed=len(head.guessed), missed=head.unresolved),
             counts={k: sum(1 for v in status.values() if v == k) for k in ("new", "gone", "changed")})
 if os.environ.get("CHANGEMAP_JSON"):  # the data alone, for the React page in web/
     DATA["title"] = sys.argv[2] if len(sys.argv) > 2 else ""

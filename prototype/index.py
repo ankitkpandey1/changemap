@@ -7,6 +7,9 @@ import ast, hashlib, json, sys
 from collections import defaultdict, deque
 from pathlib import Path
 
+# Method names of the built-in containers. `x.get()` or `x.update()` on an unknown receiver is
+# far more likely a dict than a project class, so these are never linked by name.
+BUILTIN_METHODS = {n for t in (dict, list, str, set, bytes, tuple) for n in dir(t)}
 HTTP = {"get", "post", "put", "patch", "delete", "route", "websocket", "head"}
 
 
@@ -80,7 +83,21 @@ class Tree:
                                     ev = [k.value for k in c.keywords if k.arg == "event_id"] + c.args[:1]
                                     if ev and isinstance(ev[0], ast.Constant) and isinstance(ev[0].value, str):
                                         self.emits.append((q, ev[0].value, c.lineno))
-                    self.raw[q] = (mod, cls, imports, calls)
+                    types = {}  # local name -> class name, where the code says so
+                    for a in n.args.posonlyargs + n.args.args + n.args.kwonlyargs:
+                        t = a.annotation
+                        if isinstance(t, ast.Constant) and isinstance(t.value, str):
+                            types[a.arg] = t.value.split("[")[0].split(".")[-1].strip()
+                        elif isinstance(t, ast.Name):
+                            types[a.arg] = t.id
+                        elif isinstance(t, ast.Attribute):
+                            types[a.arg] = t.attr
+                    for c in ast.walk(n):
+                        if isinstance(c, ast.Assign) and isinstance(c.value, ast.Call) and isinstance(c.value.func, ast.Name) and c.value.func.id[:1].isupper():
+                            for tg in c.targets:
+                                if isinstance(tg, ast.Name):
+                                    types[tg.id] = c.value.func.id
+                    self.raw[q] = (mod, cls, imports, calls, types)
                     self.decos[q] = [ast.unparse(d) for d in n.decorator_list]
                     self.names_called[q] = {c[1] for c in calls}
 
@@ -107,15 +124,23 @@ class Tree:
                 return ("route", f"{name.upper()} {path or '(computed)'}")
         return None
 
-    def _find(self, dotted_mod, name):
-        """Resolve 'pkg.mod' + name against indexed modules by suffix match."""
+    def _find_mod(self, dotted_mod):
+        """Project modules a dotted import name can mean, by suffix match."""
         if not hasattr(self, "_suffix"):
             self._suffix = defaultdict(list)
             for m in self.mods:
                 parts = m.split(".")
                 for i in range(len(parts)):
                     self._suffix[".".join(parts[i:])].append(m)
-        for m in self._suffix.get(dotted_mod, ()):
+                # `from pkg import x` can name the package's __init__
+                if parts[-1] == "__init__":
+                    for i in range(len(parts) - 1):
+                        self._suffix[".".join(parts[i:-1])].append(m)
+        return self._suffix.get(dotted_mod, ())
+
+    def _find(self, dotted_mod, name):
+        """Resolve 'pkg.mod' + name against indexed modules by suffix match."""
+        for m in self._find_mod(dotted_mod):
             q = f"{m}:{name}"
             if q in self.defs:
                 return q
@@ -124,18 +149,39 @@ class Tree:
         return None
 
     def _resolve(self):
+        """Link each call to the function it runs.
+
+        A call is followed when its target is certain (a name in this file, an import, self.method,
+        or a method on a parameter whose type is written down). It is guessed when the receiver's
+        type is unknown but exactly one class in the project has a method of that name. It is missed
+        when several classes do. Calls into libraries are not counted at all.
+        """
         self.unresolved = 0
         self.total = 0
         self.ordered = defaultdict(list)  # qual -> resolved callees in the order the calls are written
-        for q, (mod, cls, imports, calls) in self.raw.items():
+        self.guessed = set()              # (caller, callee) pairs linked by method name only
+        self.missed = defaultdict(list)   # qual -> calls that may be project code but could not be linked
+        methods = defaultdict(list)
+        for d in self.defs:
+            fn = d.split(":")[1]
+            if "." in fn and not fn.endswith("__"):
+                methods[fn.rsplit(".", 1)[1]].append(d)
+        project = lambda m: bool(self._find_mod(m))
+        for q, (mod, cls, imports, calls, types) in self.raw.items():
             for kind, name, base, line in calls:
-                tgt = None
+                tgt, guess = None, False
                 if kind == "name":
                     if f"{mod}:{name}" in self.defs:
                         tgt = f"{mod}:{name}"
+                    elif f"{mod}:{name}.__init__" in self.defs:
+                        tgt = f"{mod}:{name}.__init__"
                     elif name in imports:
                         m, n = imports[name].split(":")
+                        if not project(m):
+                            continue  # a library
                         tgt = self._find(m, n) if n else None
+                        if tgt is None:
+                            continue  # a class with no __init__ of its own, or a re-export
                     else:
                         continue  # builtin or local variable call: not counted
                 else:
@@ -143,18 +189,38 @@ class Tree:
                         tgt = f"{mod}:{cls}.{name}"
                     elif base in imports:
                         m, n = imports[base].split(":")
-                        # `from pkg import mod` then mod.func()  /  `import pkg.mod`
+                        if not project(m):
+                            continue  # a library
+                        # `from pkg import mod` then mod.func()  /  `import pkg.mod`  /  Class.method()
                         tgt = self._find(f"{m}.{n}" if n else m, name) or (self._find(m, f"{n}.{name}") if n else None)
-                    elif base == "self":
-                        pass
-                    else:
-                        continue  # method on a variable: receiver unknown, not counted
+                    elif base in types:
+                        t = types[base]
+                        if f"{mod}:{t}.{name}" in self.defs:
+                            tgt = f"{mod}:{t}.{name}"
+                        elif t in imports:
+                            m, n = imports[t].split(":")
+                            tgt = self._find(m, f"{n}.{name}") if n else None
+                    if tgt is None:
+                        # receiver of unknown type: go by the method name if only one class has it
+                        cands = methods.get(name, ()) if name not in BUILTIN_METHODS else ()
+                        if not cands:
+                            continue  # no class in the project has this method: a library call
+                        if len(cands) == 1:
+                            tgt, guess = cands[0], True
+                        else:
+                            self.total += 1
+                            self.unresolved += 1
+                            self.missed[q].append(f"{base or '…'}.{name}()")
+                            continue
                 self.total += 1
                 if tgt:
                     self.calls[q].add(tgt)
                     self.ordered[q].append((line, tgt))
+                    if guess:
+                        self.guessed.add((q, tgt))
                 else:
                     self.unresolved += 1
+                    self.missed[q].append(f"{base}.{name}()" if kind == "attr" else f"{name}()")
         # emitting an event runs its listeners: draw that as a call
         listeners = defaultdict(list)
         for q, (kind, label) in self.entries.items():
