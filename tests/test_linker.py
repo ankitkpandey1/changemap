@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from changemap import readers
-from changemap.reader import Index
+from changemap.reader import Index, Tally
 from changemap.readers.base import Call, Func, Record
 from conftest import Project, compare
 
@@ -120,6 +120,17 @@ def test_a_parent_class_supplies_the_methods_of_its_child() -> None:
         }
     )
     assert index.calls["kid:Kid.run"] == {"base:Base.save"} and not index.guessed
+
+
+def test_a_function_that_is_only_named_is_a_reference_not_a_followed_call() -> None:
+    index = Index(
+        {
+            "a.c": record(func("run", (name("work"), Call("ref", "later", None, 2))), func("work"), func("later")),
+        }
+    )
+    assert index.calls["a:run"] == {"a:work", "a:later"}
+    assert index.refs == {("a:run", "a:later")}
+    assert index.tally["a:run"] == Tally(followed=1, refs=1) and index.tally["a:run"].total == 1
 
 
 def test_a_request_runs_the_function_with_that_route_whatever_its_language() -> None:

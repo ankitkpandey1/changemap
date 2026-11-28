@@ -70,7 +70,7 @@ def test_the_litestar_pull_request_matches_the_sample() -> None:
     total = ours["rest"].pop("reader")
     assert total.pop("languages") == ["Python", "TypeScript/JavaScript", "HTML"]
     assert theirs["rest"].pop("reader") == {"followed": 243, "guessed": 71, "missed": 13}
-    assert total == {"followed": 136, "guessed": 63, "missed": 10}
+    assert total == {"followed": 136, "guessed": 63, "missed": 10, "refs": 0}
     # 2. A package's __init__.py that existed before is "changed", not "new".
     assert theirs["mods"][PATH_INIT_EMAIL].pop("status") == "new"
     assert ours["mods"][PATH_INIT_EMAIL].pop("status") == "changed"

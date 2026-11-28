@@ -19,6 +19,7 @@ FLOW_ORDER = ["moved", "added", "removed", "touched"]
 LISTED_KINDS = ("route", "main", "command")  # entry points a person starts: listed when they reach changed code
 
 Data = dict[str, Any]
+Pairs = dict[tuple[str, str], set[tuple[str, str]]]
 
 
 def module_of(qual: str) -> str:
@@ -58,8 +59,8 @@ class Delta:
         files = [p for m in self.status for p in self._paths(m)]
         for snap in (base, head):
             snap.load_text(files)
-        (self.edges_before, self.guessed_before) = self._function_edges(self.b)
-        (self.edges_now, self.guessed_now) = self._function_edges(self.h)
+        (self.edges_before, self.guessed_before, self.refs_before) = self._function_edges(self.b)
+        (self.edges_now, self.guessed_now, self.refs_now) = self._function_edges(self.h)
         every = set(self.edges_before) | set(self.edges_now)
         self.keys = sorted(
             (
@@ -94,12 +95,12 @@ class Delta:
         """The box a module is drawn in: itself if it changed, else its top-level package."""
         return mod if mod in self.status else "pkg:" + naming.top(mod)
 
-    def _function_edges(
-        self, index: Index
-    ) -> tuple[dict[tuple[str, str], list[tuple[str, str]]], dict[tuple[str, str], set[tuple[str, str]]]]:
-        """Calls between boxes, with the (caller, callee) function pairs behind each arrow."""
+    def _function_edges(self, index: Index) -> tuple[dict[tuple[str, str], list[tuple[str, str]]], Pairs, Pairs]:
+        """Calls between boxes, with the (caller, callee) function pairs behind each arrow, and which of those
+        pairs were linked by method name only, and which only name the callee."""
         edges: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
         by_name: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+        named: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
         for caller, callees in index.calls.items():
             ma = module_of(caller)
             for callee in callees:
@@ -112,7 +113,9 @@ class Delta:
                     edges[(na, nb)].append(pair)
                     if (caller, callee) in index.guessed:
                         by_name[(na, nb)].add(pair)
-        return edges, by_name
+                    if (caller, callee) in index.refs:
+                        named[(na, nb)].add(pair)
+        return edges, by_name, named
 
     def _label(self, qual: str) -> str:
         return f"{naming.short(self._display(module_of(qual)))} · {func_of(qual)}"
@@ -158,6 +161,7 @@ class Delta:
                     "ch": self._calls_of(self.h, hq) if hq else [],
                     "missed": sorted(set(side.missed.get(qual, []))),
                     "guessed": sorted(self._label(t) for t in side.calls.get(qual, ()) if (qual, t) in side.guessed),
+                    "refs": sorted(self._label(t) for t in side.calls.get(qual, ()) if (qual, t) in side.refs),
                     "bstart": bf.start if bf and self.base.text(b_paths or "") is not None else None,
                     "bend": bf.end if bf and self.base.text(b_paths or "") is not None else None,
                     "hstart": hf.start if hf and self.head.text(h_paths or "") is not None else None,
@@ -218,6 +222,7 @@ class Delta:
                 "before": sorted(set(self.edges_before.get(key, []))),
                 "now": sorted(set(self.edges_now.get(key, []))),
                 "guessed": sorted(self.guessed_before.get(key, set()) | self.guessed_now.get(key, set())),
+                "refs": sorted(self.refs_before.get(key, set()) | self.refs_now.get(key, set())),
             }
         return edges
 
@@ -294,7 +299,7 @@ class Delta:
         out: list[Data] = []
         seen: set[str] = set()
 
-        def walk(qual: str, depth: int, guessed: bool = False) -> None:
+        def walk(qual: str, depth: int, guessed: bool = False, named: bool = False) -> None:
             if qual in seen or len(out) >= MAX_STEPS or depth > MAX_DEPTH:
                 return
             seen.add(qual)
@@ -314,9 +319,11 @@ class Delta:
             }
             if guessed:
                 step["g"] = True
+            if named:
+                step["r"] = True
             out.append(step)
             for _, callee in sorted(set(index.ordered.get(qual, ()))):
-                walk(callee, depth + 1, (qual, callee) in index.guessed)
+                walk(callee, depth + 1, (qual, callee) in index.guessed, (qual, callee) in index.refs)
 
         walk(start, 0)
         return out
@@ -386,6 +393,7 @@ def build(base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: in
             "followed": totals.followed,
             "guessed": totals.guessed,
             "missed": totals.missed,
+            "refs": totals.refs,
             "languages": [
                 r.language for r in readers.READERS if r.language in {*base.index.languages, *head.index.languages}
             ],

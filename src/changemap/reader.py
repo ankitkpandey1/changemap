@@ -43,18 +43,25 @@ LIBRARY = ("", "")  # what a chain gives when it ends in an object of a library'
 
 @dataclass(frozen=True)
 class Tally:
-    """How the calls inside some functions were linked."""
+    """How the calls inside some functions were linked. A reference (a function named, stored or passed but
+    not called) is none of these: it is counted apart, so that the three add up to the calls written."""
 
     followed: int = 0
     guessed: int = 0
     missed: int = 0
+    refs: int = 0
 
     @property
     def total(self) -> int:
         return self.followed + self.guessed + self.missed
 
     def plus(self, other: Tally) -> Tally:
-        return Tally(self.followed + other.followed, self.guessed + other.guessed, self.missed + other.missed)
+        return Tally(
+            self.followed + other.followed,
+            self.guessed + other.guessed,
+            self.missed + other.missed,
+            self.refs + other.refs,
+        )
 
 
 class Index:
@@ -71,6 +78,7 @@ class Index:
         self.calls: dict[str, set[str]] = defaultdict(set)
         self.ordered: dict[str, list[tuple[int, str]]] = defaultdict(list)  # callees in written order
         self.guessed: set[tuple[str, str]] = set()  # (caller, callee) linked by method name only
+        self.refs: set[tuple[str, str]] = set()  # (caller, callee) where the caller only names the callee
         self.missed: dict[str, list[str]] = defaultdict(list)
         self.tally: dict[str, Tally] = {}  # per function: how its calls were linked
         self._imports: dict[str, dict[str, str]] = {}
@@ -422,7 +430,7 @@ class Index:
         certain: set[tuple[str, str]] = set()
         for qual, func in self.defs.items():
             mod = qual.split(":")[0]
-            followed = guessed = missed = 0
+            followed = guessed = missed = refs = 0
             for call in func.calls:
                 found = self._target(mod, func.cls, func.types, call, methods)
                 if found is None:
@@ -435,14 +443,18 @@ class Index:
                     continue
                 self.calls[qual].add(target)
                 self.ordered[qual].append((call.line, target))
-                if guess:
+                if call.kind == "ref":
+                    refs += 1
+                    self.refs.add((qual, target))
+                elif guess:
                     guessed += 1
                     self.guessed.add((qual, target))
                 else:
                     followed += 1
                     certain.add((qual, target))
-            self.tally[qual] = Tally(followed, guessed, missed)
+            self.tally[qual] = Tally(followed, guessed, missed, refs)
         self.guessed -= certain  # a pair that is also called for certain is not a guess
+        self.refs -= certain | self.guessed  # nor is it a mere reference
         # Emitting an event runs its listeners: draw that as a call.
         listeners: dict[str, list[str]] = defaultdict(list)
         for qual, (kind, label) in self.entries.items():

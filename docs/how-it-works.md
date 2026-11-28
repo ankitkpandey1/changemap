@@ -35,8 +35,18 @@ Every call ends in one of three groups, and the page shows the totals:
 | Matched by name | Only the method name pointed to one class. | A dotted arrow, marked "matched by name". |
 | Not followed | It may be project code, and it could not be linked. | Counted, and listed under the function. |
 
-Calls into libraries are not counted at all. The same three numbers are in the data file as
-`reader: {followed, guessed, missed}`.
+A call on a value whose declared type is an interface or abstract class of the project, and
+that has no method of that name itself, is followed when exactly one class of the project
+implements the method. It is not followed when the type, or a parent of it, comes from a
+library, because the library may add implementers the project does not show. If several
+classes implement it, the call is not followed.
+
+A function that is only named, stored or passed (a callback, an entry of a table) is not a call.
+It is drawn as an arrow marked "refers to" and counted apart, so followed, matched by name and
+not followed add up to the calls written.
+
+Calls into libraries are not counted at all. The same numbers are in the data file as
+`reader: {followed, guessed, missed, refs}`.
 
 ## What "how it runs" means
 
