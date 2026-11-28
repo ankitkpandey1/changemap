@@ -37,6 +37,7 @@ This repo holds the design and a working prototype. The real tool is not built y
 | [`CLAUDE.md`](CLAUDE.md) | Rules for anyone (or any agent) building it. |
 | [`prototype/`](prototype/) | The throwaway scripts that made the example. Python only. |
 | [`skills/changemap/SKILL.md`](skills/changemap/SKILL.md) | Draft of the Claude Code skill. |
+| [`REQUIREMENTS.md`](REQUIREMENTS.md) | What the tool must do for its user. Read this first. |
 | [`examples/`](examples/) | Output on a public pull request. |
 | [`plan/`](plan/) | The plan for building this tool, in the tool's own plan format. |
 

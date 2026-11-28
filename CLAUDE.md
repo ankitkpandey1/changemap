@@ -23,3 +23,5 @@ Read `SPEC.md` first. These rules win when something is unclear.
    report the real result. Test clicks in a real browser, not only by loading the page.
 10. **The prototype is evidence, not a base.** Read it to see what works. Do not extend it; build
     from the spec.
+
+Read REQUIREMENTS.md before SPEC.md. Where they disagree, REQUIREMENTS.md wins.
