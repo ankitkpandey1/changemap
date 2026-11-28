@@ -368,6 +368,7 @@ class Index:
                     return None  # it may be inherited from a library class
                 if (over := self._overridden(mod, held, name)) is not None:
                     return over
+                return None  # the type is the project's and nothing of it has the method: not the project's call
         if target:
             return target, False
         # Receiver of unknown type: go by the method name, among the classes the caller could be holding.
@@ -380,11 +381,11 @@ class Index:
     def _plausible(self, mod: str, base: str | None, qual: str, cls: str | None) -> bool:
         """Could a receiver called `base` in `mod` be an object of the class that has method `qual`? Yes when
         that class is in the module itself or in one it imports, or is named like the receiver (`res` for `res`).
-        Not when the receiver is a field or a call result and the class is the caller's own: `this.router.param()`
+        Not when the receiver is another object than `self` and the class is the caller's own: `this.router.param()`
         in a class with a `param` method hands the work to another object, it does not recurse."""
         there, _, name = qual.partition(":")
         owner = name.rsplit(".", 1)[0]
-        if cls and owner == cls and there == mod and (base is None or base.startswith("self.")):
+        if cls and owner == cls and there == mod and not _alike(owner, base):
             return False
         if there == mod or there in self._reach(mod):
             return True
@@ -441,6 +442,12 @@ def _is_tail(tail: str, path: str) -> bool:
     """Is `tail` the end of `path` on whole segments, with two or more segments and a name among them?"""
     parts = tail.strip("/").split("/")
     return len(parts) >= 2 and any(p != "{}" for p in parts) and path.endswith(tail) and path != tail
+
+
+def _alike(owner: str, base: str | None) -> bool:
+    """Is the receiver named like the class (`app` for `app`)?"""
+    receiver, name = _letters((base or "").rsplit(".", 1)[-1]), _letters(owner.rsplit(".", 1)[-1])
+    return len(receiver) >= 3 and len(name) >= 3 and (receiver in name or name in receiver)
 
 
 def _letters(name: str) -> str:
