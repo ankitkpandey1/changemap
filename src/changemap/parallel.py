@@ -96,19 +96,22 @@ def _alarm(_signal: int, _frame: object) -> None:
 # ---- what the cache keeps
 
 # Field positions are looked up by name, so a field added to Func or Record needs no change here.
-_CALLS = Func._fields.index("calls")
+_CONSTS = Record._fields.index("consts")
 _FUNCS = Record._fields.index("funcs")
 _ROUTES = Record._fields.index("routes")
 
 
 def pack(record: Record) -> tuple[bytes, bytes, str]:
-    """(definitions, calls, the names called) of a record, as marshal data and text."""
-    bare = [tuple(f._replace(calls=[])) for f in record.funcs]
-    calls = [[tuple(c) for c in f.calls] for f in record.funcs]
+    """(definitions, what only linking needs, the names called) of a record, as marshal data and text. What
+    linking needs is the calls, the local types and the constants: the bulk of a file, and used only for the
+    files that are linked."""
+    bare = [tuple(f._replace(calls=[], types={})) for f in record.funcs]
+    linking = ([([tuple(c) for c in f.calls], f.types) for f in record.funcs], record.consts)
     fields: list[Any] = list(record)
     fields[_FUNCS] = bare
+    fields[_CONSTS] = {}
     fields[_ROUTES] = [(kind, label, tuple(call)) for kind, label, call in record.routes]
-    return marshal.dumps(_plain(fields), 4), marshal.dumps(calls, 4), _used(record)
+    return marshal.dumps(_plain(fields), 4), marshal.dumps(linking, 4), _used(record)
 
 
 def _plain(value: Any) -> Any:
@@ -144,11 +147,13 @@ def unpack(skeleton: bytes, calls: bytes | None = None) -> Record:
 
 
 def with_calls(record: Record, calls: bytes) -> Record:
-    """The record with the calls `pack` made of it."""
+    """The record with the calls, local types and constants `pack` set aside."""
+    each, consts = marshal.loads(calls)
     funcs = [
-        f._replace(calls=[Call(*c) for c in each]) for f, each in zip(record.funcs, marshal.loads(calls), strict=True)
+        f._replace(calls=[Call(*c) for c in found], types=types)
+        for f, (found, types) in zip(record.funcs, each, strict=True)
     ]
-    return record._replace(funcs=funcs)
+    return record._replace(funcs=funcs, consts=consts)
 
 
 def func_names(func: Func) -> set[str]:

@@ -23,7 +23,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
-FORMAT = 3  # the shape of a stored row; a new number starts a new file
+FORMAT = 4  # the shape of a stored row; a new number starts a new file
 CAP_MB = 1024  # the file is trimmed to this size; CHANGEMAP_CACHE_MAX_MB changes it
 TOUCH_AFTER = 3600  # seconds; a row read again within this time is not marked as used again
 CHUNK = 20_000 if sqlite3.sqlite_version_info >= (3, 32, 0) else 500  # how many `?` one statement may hold
