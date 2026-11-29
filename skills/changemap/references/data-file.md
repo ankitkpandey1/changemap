@@ -11,7 +11,10 @@ before you rely on them.
 
 | Key | Meaning |
 |---|---|
-| `title` | The pull request title, or the subject of the head commit; for a plan, its title. |
+| `title` | The pull request title when known; else for a range of one commit its subject, and for more than one "N commits"; for a plan, its title. |
+| `commits` | `[{id, subject}]`: the author's own commit subjects, oldest first, at most 200 (`commits_more`: how many more). Left out when git cannot list them (a shallow clone). Read these before the code: they are the author's own words. |
+| `about` | Only when the pull request description is known without extra requests: plain text, comments removed, at most 2,000 characters. |
+| `other` | `[{path, kind, lines: [added, removed], state, from?, names?, names_more?}]`: every changed file the map does not draw, sorted by kind then path (at most 1,000; `other_more` counts the rest). `kind` is `test`, `ci`, `migration`, `docs`, `dependencies`, `config`, `source` (source the map does not read) or `data`, chosen from the path and name. `state` is `new`, `changed`, `deleted` or `renamed` (`from` is the old path). Counts come from `git diff --numstat`. A `test` file in a language the readers know also has `names`: ids of changed functions (same language) whose name it uses as a word, at most 50 (`names_more` counts the rest). It is a fact about names, not a verdict. |
 | `repo` | The repository URL, when known (else an empty string). |
 | `bsha`, `hsha` | The two commits: before and now. For a plan drawn on the code, `hsha` is `"plan"`. |
 | `counts` | `{new, gone, changed}`: number of modules new, deleted and changed. |

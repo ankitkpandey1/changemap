@@ -12,6 +12,10 @@ All notable changes are listed here. The format follows
   become parts, group flows: a starting function and the changed code below it, with shared code as parts of its own. Every flow now carries `changed`,
   `lines` and `spans`; the data lists `loose` (changed functions on no flow). Steps carry `id`,
   functions carry `lines`, modules carry `module`.
+- Data: `commits` (the author's own subjects, oldest first), `about` (a pull request description when it is known
+  without extra requests), and `other` (changed files the map does not draw, by kind, with line counts and, for
+  tests, the changed functions they name). A range of more than one commit is titled "N commits".
+- An entry flow keeps the steps that run changed code when it is longer than sixteen steps.
 - `--outline FILE` (`-` for standard output): a short plain-text outline of the flows and changed
   functions, at most about 60 KB, for an agent to read in place of the data file.
 - `--flows FILE`: flows an agent wrote, checked against the map (unknown steps dropped, hops with

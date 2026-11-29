@@ -15,6 +15,7 @@ from changemap.snapshot import Snapshot
 
 MAX_STEPS = 16  # a flow lists at most this many steps ...
 MAX_DEPTH = 4  # ... and goes at most this deep into the calls
+MAX_WALK = 5000  # calls followed while looking for the changed ones
 FLOW_ORDER = ["moved", "added", "removed", "touched"]
 LISTED_KINDS = ("route", "main", "command")  # entry points a person starts: listed when they reach changed code
 
@@ -325,20 +326,39 @@ class Delta:
         return step
 
     def _steps(self, index: Index, other: Index, start: str) -> list[Data]:
-        """What an entry point runs, in the order its calls are written. Depth first, each once."""
-        out: list[Data] = []
-        seen: set[str] = set()
+        """What an entry point runs, in the order its calls are written. Depth first, each once.
 
-        def walk(qual: str, depth: int, guessed: bool = False, named: bool = False) -> None:
-            if qual in seen or len(out) >= MAX_STEPS or depth > MAX_DEPTH:
+        Past MAX_STEPS, the steps that are changed (and the calls that lead to them) are kept first,
+        then the rest in written order: a command's first branches do not use up the room.
+        """
+        seen: dict[str, tuple[int, bool, bool, str]] = {}  # in walk order: depth, guessed, named, caller
+
+        def walk(qual: str, depth: int, caller: str, guessed: bool = False, named: bool = False) -> None:
+            if qual in seen or len(seen) >= MAX_WALK or depth > MAX_DEPTH:
                 return
-            seen.add(qual)
+            seen[qual] = (depth, guessed, named, caller)
+            for _, callee in sorted(set(index.ordered.get(qual, ()))):
+                walk(callee, depth + 1, qual, (qual, callee) in index.guessed, (qual, callee) in index.refs)
+
+        walk(start, 0, "")
+        keep = list(seen)
+        if len(keep) > MAX_STEPS:
+            mine = {q for q in seen if q not in other.defs or other.defs[q].digest != index.defs[q].digest}
+            for q in sorted(mine):  # the calls that lead to a changed step
+                while q := seen[q][3]:
+                    mine.add(q)
+            wanted = [q for q in seen if q in mine][: 3 * MAX_STEPS]
+            for q in seen:
+                if len(wanted) >= MAX_STEPS:
+                    break
+                if q not in wanted and (not seen[q][3] or seen[q][3] in wanted):
+                    wanted.append(q)
+            keep = [q for q in seen if q in set(wanted)]
+        out = []
+        for qual in keep:
+            depth, guessed, named, _ = seen[qual]
             self.flow_functions.add(qual)
             out.append(self._step(index, other, qual, depth, guessed, named))
-            for _, callee in sorted(set(index.ordered.get(qual, ()))):
-                walk(callee, depth + 1, (qual, callee) in index.guessed, (qual, callee) in index.refs)
-
-        walk(start, 0)
         return out
 
     def _flow_keys(self, index: Index) -> dict[str, str]:

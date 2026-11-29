@@ -96,6 +96,8 @@ def test_pull_request_refs_give_the_same_page_data_as_a_local_run(
 ) -> None:
     local = _page(run_cli, tmp_path, server.base, server.head, "--repo", str(server.project.path), "--no-cache")
     far = _page(run_cli, tmp_path, "--remote", server.url, server.base, "refs/pull/7/head", "--no-cache")
+    for page in (local, far):
+        page.pop("commits", None)  # a remote read may be shallow: its history is not always listed
     assert far == local
 
 
@@ -113,6 +115,8 @@ def test_a_server_without_filter_support_still_works(server: Server, tmp_path: P
     _config(server.bare, FILTER[0], "false")
     local = _page(run_cli, tmp_path, server.base, server.head, "--repo", str(server.project.path), "--no-cache")
     far = _page(run_cli, tmp_path, "--remote", server.url, server.base, server.head, "--no-cache")
+    for page in (local, far):
+        page.pop("commits", None)  # a remote read may be shallow: its history is not always listed
     assert far == local
 
 
@@ -425,6 +429,8 @@ def test_pr_in_a_clone_without_gh_reads_origin_with_no_web_api(
     monkeypatch.setattr(cli, "_has_gh", lambda: False)
     local = _page(run_cli, tmp_path, server.base, server.head, "--repo", str(server.project.path), "--no-cache")
     far = _page(run_cli, tmp_path, "pr", "7", "--repo", str(work), "--no-cache")
+    for page in (local, far):
+        page.pop("commits", None)  # a remote read may be shallow: its history is not always listed
     assert far == local
 
 

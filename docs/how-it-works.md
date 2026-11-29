@@ -77,6 +77,8 @@ order the calls are written in the code. It goes at most four calls deep and lis
 sixteen steps. It does not follow branches or loops, so the order is the order of reading, not
 a trace of one run. It marks steps that are new, changed, or run through a name-only match.
 
+When the walk is longer than sixteen steps, the steps that are new or changed, and the calls that lead to them, are kept first; the rest fill what is left, in written order. A command whose first branches are long still shows the branch that runs changed code.
+
 Entry points are found by patterns per language (see [`languages.md`](languages.md)). Routes get
 the router or controller prefix where the code states it. A flow is listed when its entry point is new, removed, moved (the same label now handled by a
 different function) or runs changed code; a flow whose steps are all unchanged is left out.
@@ -99,6 +101,10 @@ A call counts whether it was followed, matched by name, or only named, before or
 ordered after the entry flows, by changed lines. An agent can name the parts instead: see
 `skills/changemap/references/flows-file.md`. The tool checks each step against the map and
 marks a hop it cannot find as claimed by the agent.
+
+## What else changed, and what the author wrote
+
+Files the map does not draw (tests, docs, configuration, dependencies, migrations, CI, data, source in a language it does not read) are listed in `other`, with kind chosen from the path and name and line counts from `git diff --numstat`. A test file also records which changed functions it names, as whole words, among the functions of its own language: a fact about names, not a verdict on coverage. A range of commits is titled "N commits", and the author's commit subjects are listed in `commits`; a pull request keeps its own title and, when the site's reply already holds it, its description (`about`).
 
 ## What is folded away
 

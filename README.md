@@ -255,9 +255,8 @@ delete the skill folder or run `claude plugin uninstall changemap@changemap`.
 
 ## Options
 
-    changemap [BASE HEAD] [--out FILE] [--open] [--json FILE] [--outline FILE]
-              [--flows FILE] [--repo DIR]
-              [--remote URL] [--plan FILE] [--no-cache] [--watch] [--port N] [--version]
+    changemap [BASE HEAD] [--out FILE] [--open] [--json FILE] [--outline FILE] [--flows FILE]
+              [--repo DIR] [--remote URL] [--plan FILE] [--no-cache] [--watch] [--port N] [--version]
     changemap pr NUMBER       # uses gh; without it, reads origin
     changemap URL             # a pull request or compare link, or a merge request, with no clone
     changemap --remote URL BASE HEAD
