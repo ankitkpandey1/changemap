@@ -64,10 +64,17 @@ export function OtherFiles({ data }: { data: Data }) {
   const by = new Map<string, Other[]>();
   for (const o of other) by.set(o.kind, [...(by.get(o.kind) ?? []), o]);
   const lines = (list: Other[]) => list.reduce<[number, number]>((t, o) => [t[0] + (o.lines?.[0] ?? 0), t[1] + (o.lines?.[1] ?? 0)], [0, 0]);
+  // the data lists at most so many rows; `other_total` and `other_more` say how many files there really are
+  const total = data.other_total?.files ?? other.length + (data.other_more ?? 0);
+  const more = Math.max(0, total - other.length);
   return (
     <>
       <h3>Also changed, outside the map</h3>
-      <p className="mut small">{n(other.length, "changed file")} that the map does not draw, by kind.</p>
+      <p className="mut small">
+        {more > 0
+          ? `${total.toLocaleString()} changed files · showing ${other.length.toLocaleString()}. The map does not draw them. Line counts are for the files shown.`
+          : `${n(other.length, "changed file")} that the map does not draw, by kind.`}
+      </p>
       {[...by]
         .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
         .map(([kind, list]) => {
@@ -75,7 +82,8 @@ export function OtherFiles({ data }: { data: Data }) {
           return (
             <details key={kind} className="skipped">
               <summary>
-                {kindWord(kind)} · {n(list.length, "file")}
+                {kindWord(kind)} · {n(data.other_total?.kinds?.[kind] ?? list.length, "file")}
+                {(data.other_total?.kinds?.[kind] ?? list.length) > list.length ? ` · showing ${list.length.toLocaleString()}` : ""}
                 {a || r ? ` · +${a.toLocaleString()} −${r.toLocaleString()} lines` : ""}
               </summary>
               <ul className="missed">
@@ -84,7 +92,7 @@ export function OtherFiles({ data }: { data: Data }) {
                     <code>{o.path}</code>
                     <span className="mut small">
                       {o.state ? ` ${STATE_WORD[o.state] ?? o.state}` : ""}
-                      {o.lines ? ` · +${o.lines[0]} −${o.lines[1]}` : ""}
+                      {Array.isArray(o.lines) ? ` · +${o.lines[0]} −${o.lines[1]}` : ""}
                     </span>
                   </li>
                 ))}
@@ -107,7 +115,13 @@ export function testFilesFor(data: Data, mod: string, name: string): Other[] | n
 export function TestFiles({ data, mod, name }: { data: Data; mod: string; name: string }) {
   const files = testFilesFor(data, mod, name);
   if (!files) return null;
-  if (!files.length) return <p className="mut small test-fact">In no changed test file.</p>;
+  if (!files.length) {
+    const id = `${data.mods[mod].module ?? data.mods[mod].name}:${name}`;
+    // a name search could not answer for this function (or the list of test files is cut short): say so, not "none"
+    if (data.tests_unknown?.includes(id) || (!data.other_total && ((data.other_more ?? 0) > 0 || data.other?.some((o) => o.names_more))))
+      return <p className="mut small test-fact">Not known whether a changed test names it.</p>;
+    return <p className="mut small test-fact">No changed test file names it.</p>;
+  }
   return (
     <div className="test-fact">
       <p className="mut small">Named in {n(files.length, "changed test file")}:</p>

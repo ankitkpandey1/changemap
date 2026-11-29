@@ -124,7 +124,7 @@ function Links({ p, id }: { p: P; id: string }) {
               </button>
               <span className={`when w-${l.when}`}>{l.when === "now" ? "link to add" : l.when === "before" ? "link to remove" : "exists today"}</span>
               <Built x={l} />
-              <Answer item={itemOf(p, linkKey(l.a, l.b))} flags={flags} note={false} />
+              <Answer item={itemOf(p, linkKey(l.a, l.b))} flags={flags} />
               {plan.edit && (
                 <button className="btn small-btn" onClick={() => plan.edits.push(say.delLink(data, l.a, l.b))}>
                   <Trash2 size={13} aria-hidden="true" /> {l.when === "now" ? "Delete link" : "Remove link"}
@@ -401,7 +401,7 @@ function PlanLinks({ p }: { p: P }) {
           </button>
           <span className={`when w-${c.when}`}>{c.when === "now" ? "link to add" : c.when === "before" ? "link to remove" : "exists today"}</span>
           <Built x={c} />
-          <Answer item={itemOf(p, linkKey(c.a, c.b))} flags={flags} note={false} />
+          <Answer item={itemOf(p, linkKey(c.a, c.b))} flags={flags} />
           {plan.edit && (
             <button className="btn small-btn" onClick={() => plan.edits.push(say.delLink(data, c.a, c.b))}>
               <Trash2 size={13} aria-hidden="true" /> {c.when === "now" ? "Delete link" : "Remove link"}

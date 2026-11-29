@@ -18,6 +18,8 @@ export type Edit = { say: string } & (
   | { t: "set-status"; id: string; status: "changed" | "gone" | "other"; why: string; step: number }
   | { t: "add-link"; a: string; b: string }
   | { t: "del-link"; a: string; b: string }
+  /** answers given in one go: for each item its answer before and after (null: none) */
+  | { t: "answers"; changes: { key: string; before: Flag | null; after: Flag | null }[] }
 );
 
 const file = (m: Mod) => m.file ?? m.name;
@@ -113,6 +115,13 @@ export function usePlanEdits(base: Data, flags: Flags): PlanEdits {
   const data = useMemo(() => (base.plan ? applyEdits(base, state.done) : base), [base, state.done]);
   // an answer goes with the function when it is renamed, and back when the rename is undone
   const moveAnswer = (e: Edit, forward: boolean) => {
+    if (e.t === "answers") {
+      // an item the reader has answered differently since is left as they last answered it
+      const [from, to] = forward ? (["before", "after"] as const) : (["after", "before"] as const);
+      const same = (a: Flag | null | undefined, b: Flag | null) => JSON.stringify(a ?? null) === JSON.stringify(b);
+      flags.restore(e.changes.filter((c) => same(flags.get(c.key), c[from])).map((c): [string, Flag | null] => [c.key, c[to]]));
+      return;
+    }
     if (e.t !== "rename-fn") return;
     const [from, to] = forward ? [e.from, e.to] : [e.to, e.from];
     flags.rekey(fnId(e.id, from), fnId(e.id, to));
@@ -165,6 +174,10 @@ export const say = {
     say: status === "other" ? `Took ${file(d.mods[id])} out of the plan` : `Marked ${file(d.mods[id])} ${status === "gone" ? "to delete" : "to change"}${why ? `: ${why}` : ""}`,
   }),
   addLink: (d: Data, a: string, b: string): Edit => ({ t: "add-link", a, b, say: `Added a link: ${file(d.mods[a])} calls ${file(d.mods[b])}` }),
+  acceptAll: (items: Item[], flags: Flags): Edit => {
+    const changes = items.map((i) => ({ key: i.key, before: flags.get(i.key) ?? null, after: flagOf(i, flags, { verdict: "accept" }) }));
+    return { t: "answers", changes, say: `Accepted ${changes.length} items that had no answer` };
+  },
   delLink: (d: Data, a: string, b: string): Edit => ({ t: "del-link", a, b, say: `Removed the link ${file(d.mods[a])} to ${file(d.mods[b])}` }),
 };
 
@@ -272,7 +285,7 @@ export function planMarkdown(d: Data, items: Item[], flags: Flags, edits: Edit[]
     "",
     "## What the reader changed in the plan",
     "",
-    ...(edits.length ? edits.map((e) => `- ${e.say}.`) : ["Nothing. The plan below is the plan as it was written."]),
+    ...(edits.filter((e) => e.t !== "answers").length ? edits.filter((e) => e.t !== "answers").map((e) => `- ${e.say}.`) : ["Nothing. The plan below is the plan as it was written."]),
     "",
     "## The plan with those changes",
     "",

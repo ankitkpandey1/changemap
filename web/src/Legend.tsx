@@ -6,10 +6,13 @@ import type { Mode } from "./types";
 export function Legend({ plan, mode, live, refs }: { plan: boolean; mode: Mode; live: boolean; refs: boolean }) {
   const [shut, setShut] = useState(() => {
     try {
-      return localStorage.getItem("changemap:legend") === "shut";
+      const saved = localStorage.getItem("changemap:legend");
+      if (saved) return saved === "shut";
     } catch {
-      return false;
+      /* no saved choice */
     }
+    // on a narrow screen the key would cover the map: it starts folded and the reader opens it
+    return typeof matchMedia === "function" && matchMedia("(max-width: 800px)").matches;
   });
   const flip = () => {
     setShut(!shut);

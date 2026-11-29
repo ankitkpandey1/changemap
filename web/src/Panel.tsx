@@ -457,8 +457,14 @@ export function searchHits(data: Data, q: string) {
   return { mods, fns };
 }
 
+/** Function matches drawn at first. */
+const SHOWN = 40;
+
 function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: string } }) {
   const { mods, fns } = searchHits(data, view.q);
+  // the reader asks for the rest of one search; a new search starts short again
+  const [all, setAll] = useState<string | null>(null);
+  const shown = all === view.q ? fns : fns.slice(0, SHOWN);
   return (
     <>
       <h2>Found “{view.q}”</h2>
@@ -468,12 +474,22 @@ function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: str
         <ModRow key={id} data={data} id={id} go={go} />
       ))}
       {fns.length > 0 && <h3>Functions that changed</h3>}
-      {fns.slice(0, 40).map((f) => (
+      {fns.length > shown.length && (
+        <p className="mut small">
+          {shown.length} of {fns.length} functions.
+        </p>
+      )}
+      {shown.map((f) => (
         <Row key={f.id + f.index} onClick={() => go({ kind: "fn", id: f.id, index: f.index })}>
           <span className="mut">{data.mods[f.id].name}</span>
           <code>{f.name}</code>
         </Row>
       ))}
+      {fns.length > shown.length && (
+        <button className="btn" onClick={() => setAll(view.q)}>
+          Show the rest ({fns.length - shown.length} more)
+        </button>
+      )}
     </>
   );
 }
