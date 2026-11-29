@@ -12,6 +12,8 @@ export interface Flag {
   note: string;
   /** on a plan: the reader's answer to the item */
   verdict?: Verdict;
+  /** the flow the reader was walking when the flag was added, and the step they were on */
+  flow?: { title: string; step: number };
 }
 
 export interface Flags {
@@ -90,6 +92,13 @@ export function toMarkdown(data: Data, list: Flag[]) {
     "",
     `${list.length} item${list.length === 1 ? "" : "s"} flagged by the reviewer. Answer or fix each one.`,
   ];
-  const items = list.flatMap((f, i) => ["", `## ${i + 1}. ${f.title}`, "", ...(f.where ? [`Where: \`${f.where}\``, ""] : []), f.note.trim() || "(flagged with no note)"]);
+  const items = list.flatMap((f, i) => [
+    "",
+    `## ${i + 1}. ${f.title}`,
+    "",
+    ...(f.where ? [`Where: \`${f.where}\``, ""] : []),
+    ...(f.flow ? [`Reached from the flow "${f.flow.title}", step ${f.flow.step}.`, ""] : []),
+    f.note.trim() || "(flagged with no note)",
+  ]);
   return [...head, ...items, ""].join("\n");
 }
