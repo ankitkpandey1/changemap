@@ -15,7 +15,7 @@ from pathlib import Path
 
 from changemap import __version__
 
-FORMAT = 2  # the shape of a stored record; a new number starts a new file
+FORMAT = 4  # the shape of a stored record; a new number starts a new file
 CHUNK = 500  # SQLite limits how many `?` one statement may hold
 
 

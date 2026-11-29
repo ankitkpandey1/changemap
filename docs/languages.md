@@ -73,13 +73,25 @@ Files: `.java`.
 
 Files: `.rs`.
 
-- Reads functions, `impl Type` and `impl Trait for Type` methods, trait methods, inline `mod`
-  blocks, struct fields, `use` paths (`crate`, `self`, `super`), `mod x;`. A module is named by
-  its crate and its path inside `src`.
-- Entry points: `.route("/x", get(handler))` registrations, `#[tauri::command]`, `main`.
-- Left out: `tests`, `benches` and `examples` folders, and items marked `#[test]`, `#[bench]` or
-  `#[cfg(test)]`.
-- Misses: calls made through macros, and trait objects whose type is not written.
+- Reads functions, `impl Type` and `impl Trait for Type` methods (also when the `impl` is in another
+  file than the type), trait methods, inline `mod` blocks, struct and enum fields, `use` paths
+  (`crate`, `self`, `super`, re-exports with `pub use`), `mod x;`. A module is named by its crate and
+  its path inside `src`.
+- Follows what a receiver is from what the code says: a typed parameter, a field, a `let` with a
+  type, the return type of a function (`let c = self.db.conn()?`), what a pattern takes out
+  (`Some(x)`, `Kind::A(x)`, `for x in &list`), what a closure over a list is given, and `Arc`, `Box`,
+  `Option`, `Result`, `Vec` and `await` around them. A name the code binds twice is read with the
+  type it had at each call.
+- Calls in the arguments of `println!`, `vec!`, `assert!`, `select!`, `join!` and the like are
+  read; the bodies of other macros are not, because what they expand to is not what they say.
+- Entry points: `main` and `#[tokio::main]`, `.route("/x", get(handler))` (axum, with `.nest()`
+  prefixes) and `web::get().to(handler)` (actix), `#[get("/x")]`, `#[tauri::command]`, and each
+  variant of a clap `Subcommand` enum that a `match` sends to a function (the entry "command").
+- Left out: `tests` and `benches` folders, and items marked `#[test]`, `#[bench]` or
+  `#[cfg(test)]`, `#[cfg(all(test, ..))]`.
+- Misses: methods of a trait used through a generic or a `dyn` whose type is not written, calls
+  through function pointers and closures kept in a variable, items that macros generate, and a
+  crate named by `Cargo.toml` other than by its folder.
 
 ## C and C++
 

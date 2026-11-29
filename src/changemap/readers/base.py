@@ -26,6 +26,14 @@ class Call(NamedTuple):
     counted as missed, since most names given to a call are values.
     kind "route" is a request to another program: name "POST /x", run by whatever has that route.
     kind "module" is a file loaded as a whole (`<script src>`): the name is the module's dotted name.
+
+    A chain reads left to right, its parts separated by ".". The first part is "self", a name in the function's
+    `types`, a field of its class, a class (or `a::B`), or a call of a function (`f()`, `a::f()`). After it come a
+    field (`conn`), a call (`db()`), a part "x->" that reaches through a pointer-like class, and `?`, which unwraps
+    one wrapper layer (Option, Result, a future, a list item). A call written `~name()` returns what its receiver
+    is when the receiver is wrapped and the project has no such method (`clone`, `iter`); `?name()` unwraps like
+    `?`. The linker reads what the project says about the parts and gives up at the first one it cannot read.
+    A value in `Func.types` is a class name, or "=" and a chain when the class is what that chain gives.
     """
 
     kind: str
@@ -44,10 +52,15 @@ class Func(NamedTuple):
     end: int
     entry: tuple[str, str] | None  # (kind in ENTRY_KINDS, label); a label is unique in its module
     calls: list[Call]
-    types: dict[str, str]  # local name -> class name, where the code says so
+    # local name -> class name, where the code says so. A leading "?" is one wrapper layer (`?Foo` is a list or
+    # an Option of Foo, so its own methods are the library's); a value starting with "=" is an expression, as in
+    # `Call.base`.
+    types: dict[str, str]
     shown: str = ""  # the declaration as its language writes it, "f(a: A): R"; "" means "qual(sig)"
     ctor: bool = False  # the constructor of `cls`, whatever its language calls it
-    ret: str | None = None  # the class it returns, "" for a library's class, None when it does not say
+    # the class a call returns, as the file names it, with "?" for each wrapper layer (`?Foo`: an Option, a list or
+    # a future of Foo, whose own methods are the library's); "" for a library's class, None when it does not say
+    ret: str | None = None
     local: bool = False  # visible only in its own module (C `static`), so no other module's code can call it
 
     def display(self) -> str:

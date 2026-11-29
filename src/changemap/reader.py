@@ -38,7 +38,8 @@ from changemap.readers.base import ANY_METHOD, MODULE, Call, Func, Record
 
 ANY_METHODS = {ANY_METHOD, "ALL", "ROUTE", "*"}
 MAX_DEPTH = 8  # parents followed, re-exports, and the steps of a written chain
-LIBRARY = ("", "")  # what a chain gives when it ends in an object of a library's class
+Ty = tuple[str, str, int]  # (module, class as that module names it, wrapper layers around it)
+LIBRARY: Ty = ("", "", 0)  # what a chain gives when it ends in an object of a library's class
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,7 @@ class Index:
         self._named: dict[str, str] = {}  # "module:name" -> qual; a class's constructor is found by the class name
         self._where: dict[str, list[str]] = defaultdict(list)  # name -> modules that offer it
         self._classes: dict[str, list[str]] = defaultdict(list)  # class -> modules that declare it
+        self._classes_in: dict[str, list[str]] = defaultdict(list)  # module -> the classes it declares
         self._members: dict[str, dict[str, dict[str, str]]] = {}  # module -> class -> member -> class
         self._bases: dict[str, dict[str, list[str]]] = {}  # module -> class -> parents
         self._registered: list[tuple[str, str, str, Call]] = []
@@ -116,12 +118,24 @@ class Index:
         self._closures: dict[str, frozenset[str]] = {}
         self._sights: dict[str, frozenset[str]] = {}
         self._home_cache: dict[tuple[str, str], list[tuple[str, str]] | None] = {}
+        self._method_cache: dict[tuple[str, str, str], str | None] = {}
         self._declared: dict[tuple[str, str], list[str]] = {}
         self._reaches: dict[str, frozenset[str]] = {}
         self._children: dict[str, list[tuple[str, str, str]]] | None = (
             None  # parent -> (module, child, parent as written)
         )
+        self._extended: dict[tuple[str, str], list[str]] = defaultdict(list)  # (module, class) -> files adding methods
+        for mod, classes in self._classes_in.items():
+            for cls in classes:
+                if imported := self._imports[mod].get(cls):  # a file that imports the class it gives methods to
+                    found = [
+                        m for m in self._modules(imported.rpartition(":")[0], mod) for m in self._declaring(m, cls)
+                    ]
+                    for m in found:
+                        if m != mod and m in self._classes.get(cls, ()):
+                            self._extended[(m, cls)].append(mod)
         self._routes: dict[tuple[str, str], list[str]] = defaultdict(list)
+        self._by_method: dict[tuple[str, str], list[str]] = defaultdict(list)  # (language, method name) -> methods
         self._link()
 
     def _add(self, path: str, record: Record) -> None:
@@ -161,6 +175,7 @@ class Index:
         for key in {cls, cls.rsplit(".", 1)[-1]}:
             if mod not in self._classes[key]:
                 self._classes[key].append(mod)
+                self._classes_in[mod].append(key)
 
     @property
     def languages(self) -> set[str]:
@@ -243,33 +258,44 @@ class Index:
                     found = self._offered(mod, want, implementers=False)
                     if len(found) == 1:
                         return found[0]
+                    if (again := self._imports[mod].get(want)) and mod not in self._modules(again.rpartition(":")[0]):
+                        module, _, member = again.rpartition(":")  # `pub use a::f;` offers a's f
+                        if member and (qual := self._exported(self._modules(module, mod), member, want, depth + 1)):
+                            return qual
         return None
 
     # ---- classes
 
     def _homes(self, mod: str, cls: str) -> list[tuple[str, str]] | None:
-        """(module, class there) for each place the class `cls` is meant in `mod`; None for a library class."""
+        """(module, class there) for each place the class `cls` is meant in `mod`; None for a library class.
+
+        A class is also in the modules that give it methods and import it (Rust's `impl Type` in another file)."""
         key = (mod, cls)
         if key not in self._home_cache:
             self._home_cache[key] = self._find_homes(mod, cls)
         return self._home_cache[key]
 
     def _find_homes(self, mod: str, cls: str) -> list[tuple[str, str]] | None:
+        found: list[tuple[str, str]] = []
         if mod in self._classes.get(cls, ()):  # and the files it is declared or defined in beside this one
-            return [(mod, cls), *((m, cls) for m in self._classes[cls] if m != mod and m in self._sight(mod))]
+            found = [(mod, cls), *((m, cls) for m in self._classes[cls] if m != mod and m in self._sight(mod))]
         imported = self._imports[mod].get(cls)
         if imported:
             module, _, name = imported.rpartition(":")
-            found = self._modules(module, mod)
-            if not found:
+            there = self._modules(module, mod)
+            if not there and not found:
                 return None
             want = name if name and name != "default" else cls
-            return [(m, want) for found_in in found for m in self._declaring(found_in, want)]
-        sight = self._sight(mod)
-        homes = [(m, cls) for m in self._classes.get(cls, ()) if m in sight]
-        return homes or (
-            None if self._exact[mod] else []
-        )  # a type nobody here declares: a library's, if it is written exactly
+            for in_module in there:
+                for m in self._declaring(in_module, want):
+                    if m in self._classes.get(want, ()) or not self._exact[m]:  # exactly: no class, no home
+                        found.append((m, want))
+        elif not found:
+            sight = self._sight(mod)
+            found = [(m, cls) for m in self._classes.get(cls, ()) if m in sight]
+            if not found:
+                return None if self._exact[mod] else []  # a type nobody here declares: a library's, if exact
+        return list(dict.fromkeys(found + [(b, c) for m, c in found for b in self._extended.get((m, c), ())]))
 
     def _declaring(self, mod: str, cls: str, depth: int = 0) -> list[str]:
         """Where `cls` is declared when `mod` is where it was imported from: `mod` itself, or the file that a barrel
@@ -280,17 +306,32 @@ class Index:
         found = self._declared.get(key)
         if found is None:
             self._declared[key] = [mod]  # a cycle of barrels ends here
-            forwarded = self._imports[mod].get(cls)
-            if forwarded:
-                module, _, name = forwarded.rpartition(":")
-                via = [d for m in self._modules(module, mod) for d in self._declaring(m, name or cls, depth + 1)]
-            else:
-                via = [m for m in self._closure(mod) if m != mod and m in self._classes.get(cls, ())]
+            via = self._forwarded(mod, cls, depth)
+            if not via:  # `export *`: the files the barrel passes on, or the files they re-export it from
+                for m in self._closure(mod):
+                    if m != mod:
+                        via += [m] if m in self._classes.get(cls, ()) else self._forwarded(m, cls, depth)
             found = self._declared[key] = list(dict.fromkeys(via)) or [mod]
         return found
 
+    def _forwarded(self, mod: str, cls: str, depth: int) -> list[str]:
+        """Where `cls` is declared, by the import of it that `mod` has (`export { A } from "./x"`, `pub use`)."""
+        if not (imported := self._imports[mod].get(cls)):
+            return []
+        module, _, name = imported.rpartition(":")
+        return [d for m in self._modules(module, mod) for d in self._declaring(m, name or cls, depth + 1)]
+
     def _method(self, mod: str, cls: str, name: str, depth: int = 0) -> str | None:
         """The method `cls.name` as `mod` sees the class: where the class is, then its parents."""
+        key = (mod, cls, name)
+        if depth == 0 and key in self._method_cache:
+            return self._method_cache[key]
+        found = self._find_method(mod, cls, name, depth)
+        if depth == 0:
+            self._method_cache[key] = found
+        return found
+
+    def _find_method(self, mod: str, cls: str, name: str, depth: int) -> str | None:
         homes = self._homes(mod, cls) or []
         found = {q for m, c in homes if (q := self._named.get(f"{m}:{c}.{name}")) is not None}
         if len(found) == 1:
@@ -351,76 +392,96 @@ class Index:
                         return inherited
         return None
 
-    def _chain(
-        self, mod: str, cls: str | None, types: dict[str, str], base: str, depth: int = 0
-    ) -> tuple[str, str] | None:
-        """(module, class) of what a receiver is, written as a name or a chain: `x`, `a.b.c`, `make().f()`,
-        `Class.make()`. A part written "x->" reaches through the pointer-like class of x to what it points to.
-        LIBRARY for an object of a library class; None when the code does not say."""
-        here: tuple[str, str] | None = None
+    def _chain(self, mod: str, cls: str | None, types: dict[str, str], base: str, depth: int = 0) -> Ty | None:
+        """What a receiver is, written as a name or a chain of fields and calls (see `Call`): `x`, `a.b.c`,
+        `make().f()`, `Class.make()`, `self.db()?.conn`. LIBRARY for an object of a library class; None when the
+        code does not say. A part written "x->" reaches through the pointer-like class of x to what it points
+        to; a part `?` unwraps one wrapper layer."""
+        here: Ty | None = None
         for i, part in enumerate(base.split(".")):
             if here == LIBRARY or depth > MAX_DEPTH:
                 return here
             arrow = part.endswith("->")
             part = part.removesuffix("->")
-            if i and part.endswith("()"):  # a method of the class so far
-                method = self._method(*here, part[:-2]) if here else None
-                here = self._result(method, arrow) if method else None
-            elif i:  # a field of the class so far
-                member = self._member(*here, part + "->" if arrow else part) if here else None
-                if member is None and arrow and here:
-                    member = self._member(*here, part)
-                here = self._typed(*member) if member else None
-            elif part.endswith("()"):  # a function, or a class made by its constructor
-                called = self._by_name(mod, part[:-2])
-                if called and called[0]:
-                    here = self._result(called[0], arrow)
-                elif self._homes(mod, part[:-2]):
-                    here = (mod, part[:-2])  # a class with no constructor written: `Point()`
-            elif part == "self":
-                here = (mod, cls) if cls else None
-            else:
-                held, where = types.get(part + "->" if arrow else part), mod
-                if held is None and arrow:
-                    held = types.get(part)
-                if held is None and cls:  # a field: its type is written in the file of the class that has it
-                    field = self._member(mod, cls, part + "->" if arrow else part)
-                    if field is None and arrow:
-                        field = self._member(mod, cls, part)
-                    where, held = field if field else (mod, None)
-                if held and ("." in held or held.endswith(")")):  # `auto x = f().g()`: what that expression gives
-                    here = self._chain(where, cls, types, held, depth + 1)
-                elif held is None and self._homes(mod, part):
-                    here = (mod, part)  # `Class::f()`
-                else:
-                    here = self._typed(where, held)
+            here = self._first(mod, cls, types, part, arrow, depth) if i == 0 else self._step(here, part, arrow)
         return here
 
-    def _typed(self, mod: str, held: str | None) -> tuple[str, str] | None:
-        """The class `held`, as `mod` sees it; LIBRARY when no file of the project declares it."""
+    def _first(self, mod: str, cls: str | None, types: dict[str, str], part: str, arrow: bool, depth: int) -> Ty | None:
+        """What the first part of a chain is: a function called (or a class made), `self`, a typed name, a field of
+        the caller's class, or a class named."""
+        if part.endswith("()"):
+            scope, _, name = part[:-2].rpartition("::")  # `a::f()`
+            called = self._callee(mod, cls, types, Call("attr" if scope else "name", name, scope or None, 0))
+            if called:
+                return self._result(called, arrow)
+            return (mod, name, 0) if not scope and self._homes(mod, name) else None  # `Point()`: no constructor written
+        if part == "self":
+            return (mod, cls, 0) if cls else None
+        held, where = types.get(part + "->" if arrow else part), mod
+        if held is None and arrow:
+            held = types.get(part)
+        if held is None and cls:  # a field: its type is written in the file of the class that has it
+            field = self._member(mod, cls, part + "->" if arrow else part)
+            if field is None and arrow:
+                field = self._member(mod, cls, part)
+            where, held = field if field else (mod, None)
+        if held and held.startswith("="):  # `auto x = f().g()`: what that expression gives
+            return self._chain(where, cls, types, held[1:], depth + 1)
+        if held is None and self._homes(mod, part):
+            return (mod, part, 0)  # `Class::f()`
+        return self._typed(where, held)
+
+    def _step(self, here: Ty | None, part: str, arrow: bool) -> Ty | None:
+        """What a part after the first gives, of a value of type `here`: a method called, a field, or an unwrap
+        (`?`, `?f()`; `~f()` is a method the project may lack, such as `clone`, that gives the same wrapped value)."""
+        if here is None:
+            return None
+        mod, cls, layers = here
+        wrap = part[0] in "?~"
+        if layers and wrap:
+            return (mod, cls, layers - (part[0] != "~"))
+        if layers or part == "?":
+            return None  # a wrapped value has the library's methods and fields
+        if part.endswith("()"):
+            method = self._method(mod, cls, part.lstrip("~")[:-2])
+            return self._result(method, arrow) if method else here if wrap else None
+        member = self._member(mod, cls, part + "->" if arrow else part)
+        if member is None and arrow:
+            member = self._member(mod, cls, part)
+        return self._typed(*member) if member else None
+
+    def _typed(self, mod: str, held: str | None) -> Ty | None:
+        """The class `held` (`?Foo` is one wrapper layer around Foo), as `mod` sees it; LIBRARY when no file of the
+        project declares it."""
         if held is None:
             return None
-        return LIBRARY if held == "" or self._homes(mod, held) is None else (mod, held)
+        name = held.lstrip("?")
+        return LIBRARY if not name or self._homes(mod, name) is None else (mod, name, len(held) - len(name))
 
-    def _result(self, qual: str, arrow: bool = False) -> tuple[str, str] | None:
+    def _result(self, qual: str, arrow: bool = False) -> Ty | None:
         """What calling this function gives: its constructor's class, or the class it says it returns
         (`Ptr<Foo>` is Foo when reached by an arrow)."""
         func, mod = self.defs[qual], qual.split(":")[0]
         if func.ctor and func.cls:
-            return mod, func.cls.rsplit(".", 1)[-1]
+            return mod, func.cls.rsplit(".", 1)[-1], 0
         outer, _, inner = (func.ret or "").partition("<")
         return self._typed(mod, inner.rstrip(">") if arrow and inner else outer if func.ret is not None else None)
+
+    def _callee(self, mod: str, cls: str | None, types: dict[str, str], call: Call) -> str | None:
+        """The function a call certainly runs, or None."""
+        found = self._by_name(mod, call.name) if call.kind == "name" else self._resolve(mod, cls, types, call)
+        return found[0] if found and found[0] and not found[1] else None
 
     # ---- the links
 
     def _link(self) -> None:
-        methods: dict[tuple[str, str], list[str]] = defaultdict(list)
+        methods = self._by_method
         for qual, func in self.defs.items():
             name = qual.split(":")[1]
             if "." in name and not name.endswith("__") and not func.ctor:
                 methods[(self._lang[qual.split(":")[0]], name.rsplit(".", 1)[1])].append(qual)
         for mod, kind, label, call in self._registered:  # a route named away from its handler
-            found = self._target(mod, None, {}, call, methods)
+            found = self._target(mod, None, {}, call)
             if found and found[0] and found[0] not in self.entries:
                 self.entries[found[0]] = (kind, label)
         for qual, (kind, label) in sorted(self.entries.items()):
@@ -432,7 +493,7 @@ class Index:
             mod = qual.split(":")[0]
             followed = guessed = missed = refs = 0
             for call in func.calls:
-                found = self._target(mod, func.cls, func.types, call, methods)
+                found = self._target(mod, func.cls, func.types, call)
                 if found is None:
                     continue  # a library, a builtin, or a local variable: not counted
                 target, guess = found
@@ -465,9 +526,7 @@ class Index:
                 self.calls[qual].add(target)
                 self.ordered[qual].append((line, target))
 
-    def _target(
-        self, mod: str, cls: str | None, types: dict[str, str], call: Call, methods: dict[tuple[str, str], list[str]]
-    ) -> tuple[str | None, bool] | None:
+    def _target(self, mod: str, cls: str | None, types: dict[str, str], call: Call) -> tuple[str | None, bool] | None:
         """(target, guessed) for a call; (None, False) if missed; None if it is not counted."""
         if call.kind == "route":
             return self._by_route(call.name)
@@ -483,35 +542,37 @@ class Index:
                 named = self._by_name(mod, call.name)
                 func = named[0] if named else None
             return (func, False) if func and not self.defs[func].ctor else None
-        if call.kind != "attr":
-            return None
+        return self._resolve(mod, cls, types, call) if call.kind == "attr" else None
+
+    def _resolve(self, mod: str, cls: str | None, types: dict[str, str], call: Call) -> tuple[str | None, bool] | None:
+        """(target, guessed) for a call `x.f()` or `X::f()`; (None, False) if missed; None if it is not counted."""
         name, base = call.name, call.base
         imports = self._imports[mod]
         target = None
-        if base == "self" and cls:
-            target = self._method(mod, cls, name)
-        elif base in imports:
+        if base in imports:
             module, _, member = imports[base].rpartition(":")
             # `from pkg import mod` then mod.func(), `import pkg.mod`, or Class.method()
             where = self._modules(self._join(module, member) if member else module, mod)
             if not where and not self._modules(module, mod):
                 return None  # a library
+            if not where and self._exact[mod] and not self._homes(mod, base):
+                return None  # the module is the project's, the type it names is not
             target = self._exported(where, name, base) or self._method(mod, base, name)
         elif base is not None:
             typed = self._chain(mod, cls, types, base)
-            if typed == LIBRARY:
-                return None  # an object of a library class: its methods are not the project's
-            target = self._method(*typed, name) if typed else self._method(mod, base, name)
-            if not target and typed and typed != (mod, base) and self._exact[mod]:  # a stated type, not `Class.name()`
-                if self._opaque(*typed):
+            if typed == LIBRARY or (typed and typed[2]):
+                return None  # an object of a library class, or a value that holds one: not the project's methods
+            target = self._method(*typed[:2], name) if typed else self._method(mod, base, name)
+            if not target and typed and typed[:2] != (mod, base) and self._exact[mod]:  # a stated type, not `Class.f()`
+                if self._opaque(*typed[:2]):
                     return None  # it may be inherited from a library class
-                if (over := self._overridden(*typed, name)) is not None:
+                if (over := self._overridden(*typed[:2], name)) is not None:
                     return over
                 return None  # the type is the project's and nothing of it has the method: not the project's call
         if target:
             return target, False
         # Receiver of unknown type: go by the method name, among the classes the caller could be holding.
-        candidates = [] if name in self._builtins[mod] else methods.get((self._lang[mod], name), [])
+        candidates = [] if name in self._builtins[mod] else self._by_method.get((self._lang[mod], name), [])
         candidates = [c for c in candidates if self._plausible(mod, base, c, cls)]
         if not candidates:
             return None

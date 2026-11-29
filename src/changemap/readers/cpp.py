@@ -495,7 +495,7 @@ class _Scan:
             if fn is not None and fn.type == "identifier" and self.class_like(self.text(fn)):
                 return self.text(fn)
         chain = self.chain(value)
-        return chain if chain and ("." in chain or chain.endswith(")")) else None
+        return "=" + chain if chain and ("." in chain or chain.endswith(")")) else None
 
     def arrow(self, node: Node) -> str:
         """ "->" when the field expression is written with an arrow: the object may be a pointer-like wrapper."""

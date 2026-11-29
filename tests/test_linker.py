@@ -122,6 +122,90 @@ def test_a_parent_class_supplies_the_methods_of_its_child() -> None:
     assert index.calls["kid:Kid.run"] == {"base:Base.save"} and not index.guessed
 
 
+def test_a_wrapped_value_has_the_librarys_methods_until_it_is_unwrapped() -> None:
+    index = Index(
+        {
+            "Box.java": record(func("Box.open", cls="Box")),
+            "Use.java": record(
+                func(
+                    "Use.run",
+                    (attr("open", "item"), attr("open", "item.?"), attr("open", "item.~clone().?")),
+                    cls="Use",
+                    types={"item": "?Box"},
+                ),
+                imports={"Box": "Box:Box"},
+            ),
+        }
+    )
+    assert index.calls["Use:Use.run"] == {"Box:Box.open"}
+    assert index.tally["Use:Use.run"].followed == 2 and not index.guessed
+
+
+def test_a_call_result_is_the_class_its_function_says_it_returns() -> None:
+    make = func("Repo.make", cls="Repo")._replace(ret="Conn")
+    index = Index(
+        {
+            "Repo.java": record(make, imports={"Conn": "Conn:Conn"}),
+            "Conn.java": record(func("Conn.read", cls="Conn")),
+            "Use.java": record(
+                func("Use.run", (attr("read", "repo.make()"),), cls="Use", types={"repo": "Repo"}),
+                imports={"Repo": "Repo:Repo", "Conn": "Conn:Conn"},
+            ),
+        }
+    )
+    assert index.calls["Use:Use.run"] == {"Conn:Conn.read"}
+
+
+def test_a_class_gets_methods_from_another_file_that_imports_it() -> None:
+    index = Index(
+        {
+            "Svc.java": record(members={"Svc": {}}),
+            "svc_ext.java": record(func("Svc.extra", cls="Svc"), imports={"Svc": "Svc:Svc"}),
+            "Use.java": record(
+                func("Use.run", (attr("extra", "s"),), cls="Use", types={"s": "Svc"}), imports={"Svc": "Svc:Svc"}
+            ),
+        }
+    )
+    assert index.calls["Use:Use.run"] == {"svc_ext:Svc.extra"}
+
+
+def test_a_name_is_followed_through_the_module_that_re_exports_it() -> None:
+    index = Index(
+        {
+            "inner.ts": record(func("work")),
+            "lib.ts": record(imports={"work": "inner:work"}),
+            "use.ts": record(func("go", (name("work"),)), imports={"work": "lib:work"}),
+        }
+    )
+    assert index.calls["use:go"] == {"inner:work"}
+
+
+def test_a_class_the_project_has_without_the_method_is_not_a_call_of_the_project() -> None:
+    index = Index(
+        {
+            "Plain.java": record(func("Plain.other", cls="Plain")),
+            "Other.java": record(func("Other.save", cls="Other")),
+            "Use.java": record(
+                func("Use.run", (attr("save", "p"),), cls="Use", types={"p": "Plain"}), imports={"Plain": "Plain:Plain"}
+            ),
+        }
+    )
+    assert not index.calls["Use:Use.run"] and not index.tally["Use:Use.run"].missed and not index.guessed
+
+
+def test_a_type_that_a_project_module_does_not_declare_is_a_librarys() -> None:
+    index = Index(
+        {
+            "util.java": record(func("Helper.go", cls="Helper")),
+            "Other.java": record(func("Other.go", cls="Other")),
+            "Use.java": record(
+                func("Use.run", (attr("go", "t"),), cls="Use", types={"t": "Thing"}), imports={"Thing": "util:Thing"}
+            ),
+        }
+    )
+    assert not index.calls["Use:Use.run"] and not index.tally["Use:Use.run"].missed and not index.guessed
+
+
 def test_a_function_that_is_only_named_is_a_reference_not_a_followed_call() -> None:
     index = Index(
         {
