@@ -20,7 +20,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from changemap import readers
-from changemap.readers.base import ANY_METHOD, MODULE, Call, Func, Record
+from changemap.readers.base import ANY_METHOD, MODULE, UNKNOWN, Call, Func, Record
 
 ANY_METHODS = {ANY_METHOD, "ALL", "ROUTE", "*"}
 MAX_DEPTH = 8  # parents followed, and re-exports
@@ -404,6 +404,8 @@ class Index:
             target = self._exported(where, name, base) or self._method(mod, base, name)
             if not target and (held := self._variable(mod, base)) is not None:  # `from pkg import variable`
                 return self._on(held, name, methods)
+        elif base is not None and types.get(base.lstrip("=").split(".")[0]) == UNKNOWN:
+            return None, False  # the code does not say what it is, and the language writes types: not guessed
         elif base is not None:
             typed = self._type_of(mod, cls, types, base, methods, depth)
             if typed is not None:

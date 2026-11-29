@@ -26,13 +26,14 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from changemap.readers import _treesitter as ts
-from changemap.readers.base import Call, Func, Record
+from changemap.readers.base import UNKNOWN, Call, Func, Record
 
 if TYPE_CHECKING:
     from tree_sitter import Node, Parser
 
 COMMENTS = {"line_comment", "block_comment"}
 TYPES = {"class_declaration", "interface_declaration", "enum_declaration", "record_declaration"}
+CLASS_OBJECT = "<Class>"
 PLAIN = {"toString", "equals", "hashCode", "getClass", "clone", "wait", "notify", "notifyAll"}
 SPRING = {"GetMapping": "GET", "PostMapping": "POST", "PutMapping": "PUT", "PatchMapping": "PATCH"}
 SPRING["DeleteMapping"] = "DELETE"
@@ -418,6 +419,8 @@ class _Scan:
                 self._new(_type_name(node.child_by_field_name("type")), node)
             elif kind == "method_reference":
                 self._reference(node)
+            elif kind == "lambda_expression":
+                self._implicit(node)
             elif kind == "explicit_constructor_invocation":
                 if node.children and node.children[0].type == "super" and self.info.superclass:
                     self._new(self.info.superclass, node)
@@ -436,6 +439,22 @@ class _Scan:
                 self.names[ts.text(node.child_by_field_name("name"))] = (
                     _type_name(node.child_by_field_name("right")) or ""
                 )
+
+    def _implicit(self, node: Node) -> None:
+        """The parameters of a lambda that name no type: what calls on them reach is not certain, and not guessed."""
+        first = node.children[0] if node.children else None
+        if first is None:
+            return
+        names = (
+            first.named_children
+            if first.type == "inferred_parameters"
+            else [first]
+            if first.type == "identifier"
+            else []
+        )
+        for name in names:
+            self.names[ts.text(name)] = UNKNOWN
+            self.local.add(ts.text(name))
 
     def _declared(self, node: Node) -> None:
         kind = _type_name(node.child_by_field_name("type"))
@@ -546,6 +565,9 @@ class _Scan:
             return "super"
         if kind == "identifier":
             return self._name(ts.text(node))
+        if kind == "class_literal":  # `Foo.class` is an object of the library's `Class`
+            self.types[CLASS_OBJECT] = ""
+            return CLASS_OBJECT
         if kind == "method_invocation":  # `a.f()` is "=a.f"; the call of a method of this class is "=self.f"
             name, owner = ts.text(node.child_by_field_name("name")), node.child_by_field_name("object")
             base = self._receiver(owner) if owner is not None else self._own(name)

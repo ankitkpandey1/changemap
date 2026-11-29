@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any, NamedTuple, Protocol
 
+UNKNOWN = "?"  # in `types`: a value whose class the code does not say; calls on it are missed, never guessed
 MODULE = "<module>"  # the qual of the function that holds a file's top-level statements, when they make calls
 ANY_METHOD = "ANY"  # the method of a route label that answers every HTTP method: "ANY /x"
 ENTRY_KINDS = ("route", "task", "event", "main", "command")
@@ -42,7 +43,7 @@ class Func(NamedTuple):
     end: int
     entry: tuple[str, str] | None  # (kind in ENTRY_KINDS, label); a label is unique in its module
     calls: list[Call]
-    types: dict[str, str]  # local name -> class name, where the code says so
+    types: dict[str, str]  # local name -> class name; "" a library object, "?" unknown, "=f" what f() gives back
     shown: str = ""  # the declaration as its language writes it, "f(a: A): R"; "" means "qual(sig)"
     ctor: bool = False  # the constructor of `cls`, whatever its language calls it
     returns: str = ""  # the class a call of it gives back, as the code says or plainly shows; "" when it does not

@@ -295,3 +295,16 @@ def test_a_field_of_an_anonymous_class_is_typed() -> None:
         "class A { Object f() { return new Thing() { final AtomicLong n = make(); void g() { n.add(); } }; } }"
     )
     assert found["A.f"].types.get("n") == "AtomicLong"
+
+
+def test_calls_on_untyped_lambda_parameters_are_never_guessed() -> None:
+    path, use = "a/src/main/java/m/T.java", "a/src/main/java/m/U.java"
+    index = Index(
+        {
+            path: finish(path, read("package m; class T { void setPort(int p) {} }")),
+            use: finish(
+                use, read("package m; class U { void f(Hub h) { h.on(c -> c.setPort(1)); Foo.class.setPort(2); } }")
+            ),
+        }
+    )
+    assert index.tally["m.U:U.f"].guessed == 0 and index.tally["m.U:U.f"].missed == 1
