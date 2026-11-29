@@ -8,12 +8,20 @@ from changemap.readers.base import Reader, Record
 from changemap.readers.cpp import CppReader
 from changemap.readers.html import HtmlReader
 from changemap.readers.java import JavaReader
-from changemap.readers.python import PythonReader
+from changemap.readers.python import PythonReader, scripts
 from changemap.readers.rust import RustReader
 from changemap.readers.typescript import TypeScriptReader
 
 # In this order a name two files share goes to the first: see `module_names`.
 READERS: list[Reader] = [PythonReader(), TypeScriptReader(), CppReader(), JavaReader(), RustReader(), HtmlReader()]
+
+
+MANIFEST = "pyproject.toml"  # at the root of the repository; it names commands
+
+
+def commands(text: str) -> list[tuple[str, str, str]]:
+    """The commands the manifest names, as (label, module, function)."""
+    return scripts(text)
 
 
 def for_path(path: str) -> Reader | None:

@@ -79,6 +79,7 @@ def load(repo: Repo, shas: list[str], cache: Cache) -> tuple[list[Snapshot], int
     trees = [repo.tree(sha) for sha in shas]
     paths = [readers.source_paths(tree) for tree in trees]
     path_of = {tree[p]: p for tree, names in zip(trees, paths, strict=True) for p in names}  # one path per blob
+    manifests = dict(repo.blobs(sorted({t[readers.MANIFEST] for t in trees if readers.MANIFEST in t})))
     blobs = sorted(path_of)
     texts = cache.get(blobs)
     fresh: dict[str, str] = {}
@@ -100,5 +101,7 @@ def load(repo: Repo, shas: list[str], cache: Cache) -> tuple[list[Snapshot], int
                 unreadable.add(path)
             else:
                 good[path] = readers.finish(path, record)  # not cached: one blob can sit at two paths
-        snapshots.append(Snapshot(repo, sha, tree, Index(good)))
+        manifest = manifests.get(tree.get(readers.MANIFEST, ""))
+        named = readers.commands(_decode(manifest)) if manifest else []
+        snapshots.append(Snapshot(repo, sha, tree, Index(good, named)))
     return snapshots, len(unreadable)

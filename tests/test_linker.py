@@ -313,6 +313,15 @@ def test_flows_start_at_main_and_command_entries_and_name_the_module_when_they_c
     assert {f["kind"] for f in flows} == {"main"}
 
 
+def test_a_command_named_by_the_manifest_starts_a_flow(project: Project) -> None:
+    code = "def main():\n    return work()\n\ndef work():\n    return {}\n"
+    manifest = "[project.scripts]\ntool = 'src.pkg.cli:main'\n"
+    base = project.commit({"pyproject.toml": manifest, "src/pkg/cli.py": code.format("1")})
+    head = project.commit({"src/pkg/cli.py": code.format("2")})
+    flows = compare(project, base, head)["flows"]
+    assert [(f["label"], f["kind"]) for f in flows] == [("command tool", "command")]
+
+
 def test_generated_files_are_not_read(project: Project) -> None:
     base = project.commit({"a.py": "def f():\n    pass\n"})
     head = project.commit({"a.py": "def f():\n    pass\n", "bundle.py": "x = [" + "1, " * 2_000 + "]\n"})

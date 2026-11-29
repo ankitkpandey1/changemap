@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from changemap import readers
@@ -69,8 +70,9 @@ class Tally:
 class Index:
     """The functions of one commit and the calls between them."""
 
-    def __init__(self, records: dict[str, Record]):
-        """`records` maps the path of each readable, non-test source file to its record."""
+    def __init__(self, records: dict[str, Record], commands: Sequence[tuple[str, str, str]] = ()):
+        """`records` maps the path of each readable, non-test source file to its record. `commands` are the
+        entry points a manifest names: (label, module, function)."""
         self.names = readers.module_names(records)  # path -> module
         self.paths: dict[str, str] = {}  # module -> path
         self.defs: dict[str, Func] = {}  # "module:Class.method" -> function
@@ -107,6 +109,9 @@ class Index:
                 self._suffixes[".".join(parts[i:])].append(mod)
                 if i < len(parts) - 1:
                     self._within[".".join(parts[i:-1])].append(mod)
+        for label, dotted, name in commands:
+            if len(found := self._modules(dotted)) == 1:
+                self._registered.append((found[0], "command", f"command {label}", Call("name", name, None, 0)))
         self._stars: dict[str, list[str]] = {}
         self._included_by: dict[str, list[str]] = defaultdict(list)
         for mod, imports in self._imports.items():

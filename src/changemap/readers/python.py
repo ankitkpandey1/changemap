@@ -18,7 +18,9 @@ How names are given to the linker in `changemap/reader.py`:
   `<module>`; those under `if __name__ == "__main__":` are the function `__main__`, an entry "main".
 - Entry points: web routes (FastAPI, Litestar, Flask, with the prefix of their router in the same
   file), Django `path()` and DRF `router.register()` (named in `routes`), management commands, click
-  and typer commands, Celery tasks, and `@receiver` and `.connect()` listeners of signals.
+  and typer commands, argparse sub-commands (`add_parser("name")` with `set_defaults(func=f)`, or
+  an `if args.cmd == "name":` that calls `f`), Celery tasks, and `@receiver` and `.connect()`
+  listeners of signals. `scripts` reads the commands `[project.scripts]` of a pyproject.toml names.
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ ACTIONS = [  # what a DRF router makes of a viewset: (method, HTTP verb, path af
     ("destroy", "DELETE", "/{id}"),
 ]
 MAIN = "__main__"
+SCRIPT = re.compile(r"""^\s*["']?([\w.-]+)["']?\s*=\s*["']([\w.]+):(\w+)""")
 COMMAND = ("command", "")  # a management command, until `finish` knows its file
 
 
@@ -159,6 +162,7 @@ class _File:
         self._globals(tree.body)
         self._visit(tree.body, "", top=True)
         self._load_calls()
+        self._subcommands(tree)
 
     # ---- the file as a whole
 
@@ -379,6 +383,26 @@ class _File:
                     label = f"/{text.strip('^$/')}{suffix}"
                     self.routes.append(("route", f"{verb} {label}", Call("attr", action, cls, node.lineno)))
 
+    def _subcommands(self, tree: ast.Module) -> None:
+        """argparse: `sub.add_parser("name")` and the function it runs, named by `set_defaults(func=f)` or by the
+        `if args.command == "name":` that follows."""
+        parsers: dict[str, str] = {}  # the variable a parser is kept in -> its sub-command
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and _parser_name(node.value):
+                parsers[node.targets[0].id] = _parser_name(node.value) or ""
+        commands = {n for node in ast.walk(tree) if (n := _parser_name(node))}
+        for node in ast.walk(tree):
+            handler = name = None
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "set_defaults":
+                owner = node.func.value
+                name = parsers.get(owner.id) if isinstance(owner, ast.Name) else _parser_name(owner)
+                func = next((k.value for k in node.keywords if k.arg == "func"), None)
+                handler = _handler(func, self.imports, node.lineno) if func is not None else None
+            elif isinstance(node, ast.If) and (name := _dispatched(node.test, commands)):
+                handler = _dispatch(node.body, self.imports)
+            if name and handler is not None:
+                self.routes.append(("command", f"command {name}", handler))
+
     # ---- entry points
 
     def _entry(self, deco: ast.expr, func: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, str] | None:
@@ -450,6 +474,45 @@ def _is_main_guard(test: ast.expr) -> bool:
         and len(test.comparators) == 1
         and _string(test.comparators[0]) == "__main__"
     )
+
+
+def scripts(text: str) -> list[tuple[str, str, str]]:
+    """The commands `[project.scripts]` of a pyproject.toml names: (command, module, function)."""
+    found: list[tuple[str, str, str]] = []
+    inside = False
+    for row in text.splitlines():
+        if row.lstrip().startswith("["):
+            inside = row.split("#")[0].strip() in ("[project.scripts]", "[project.gui-scripts]")
+        elif inside and (match := SCRIPT.match(row)):
+            found.append((match[1], match[2], match[3]))
+    return found
+
+
+def _parser_name(node: ast.AST) -> str | None:
+    """`sub.add_parser("name", ...)` is the sub-command `name`."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_parser":
+        return _string(node.args[0]) if node.args else None
+    return None
+
+
+def _dispatched(test: ast.expr, commands: set[str]) -> str | None:
+    """`args.command == "name"` (or `"name" == command`), for a name that `add_parser` made a sub-command."""
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq):
+        for text, other in ((test.left, test.comparators[0]), (test.comparators[0], test.left)):
+            if (name := _string(text)) in commands and isinstance(other, (ast.Name, ast.Attribute)):
+                return name
+    return None
+
+
+def _dispatch(body: list[ast.stmt], imports: dict[str, str]) -> Call | None:
+    """The function a branch hands over to: the call of its first `f(...)`, `return f(...)` or `sys.exit(f(...))`."""
+    for stmt in body:
+        value = stmt.value if isinstance(stmt, (ast.Return, ast.Expr, ast.Assign)) else None
+        while isinstance(value, ast.Call) and _name(value.func) in ("exit", "SystemExit") and value.args:
+            value = value.args[0]
+        if isinstance(value, ast.Call):
+            return _handler(value.func, imports, value.lineno)
+    return None
 
 
 def _handler(node: ast.expr, imports: dict[str, str], line: int) -> Call | None:

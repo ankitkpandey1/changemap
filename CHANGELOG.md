@@ -22,7 +22,7 @@ First release.
   checks the language packages and the cache folder.
 - Six language readers: Python (standard library `ast`), TypeScript and JavaScript, Java, Rust,
   C and C++, and HTML templates (tree-sitter). Entry points found: routes, background tasks,
-  event listeners, commands and `main`.
+  event listeners, commands (also argparse sub-commands and `[project.scripts]`) and `main`.
 - The page: a map that opens in place from packages to modules to functions; Before, Now and
   What changed on one layout; per-function diffs with line numbers and a whole-file tab; ordered
   "how it runs" flows, before and now; flags with Markdown export; search, keys, Back and

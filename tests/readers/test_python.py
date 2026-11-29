@@ -5,7 +5,7 @@ from __future__ import annotations
 from changemap.reader import Index, Tally
 from changemap.readers import finish
 from changemap.readers.base import Func, Record
-from changemap.readers.python import PythonReader
+from changemap.readers.python import PythonReader, scripts
 
 READER = PythonReader()
 
@@ -93,6 +93,28 @@ def test_entry_points() -> None:
     assert entries["later"] == ("task", "task later") and entries["saved"] == ("event", "event post_save")
     assert entries["__main__"] == ("main", "main")
     assert [(k, label, c.name) for k, label, c in record.routes] == [("route", "ANY /items/", "index")]
+
+
+def test_argparse_sub_commands_and_the_scripts_of_a_manifest_are_commands() -> None:
+    record = read(
+        "def build(sub):\n"
+        "    sub.add_parser('run').set_defaults(func=run)\n"
+        "    p = sub.add_parser('init')\n"
+        "    p.set_defaults(func=cli.setup)\n"
+        "def main(args):\n"
+        "    if args.cmd == 'stop':\n        return halt(args)\n"
+        "    if args.cmd == 'run':\n        sys.exit(run(args))\n"
+    )
+    assert sorted((label, c.name) for _, label, c in record.routes) == [
+        ("command init", "setup"),
+        ("command run", "run"),
+        ("command run", "run"),
+    ]  # `stop` was never made a sub-command, so its branch says nothing
+    text = (
+        "[project]\nname = 'x'\n[project.scripts]\nx = 'pkg.cli:main'  # one\n"
+        "'y-z' = \"pkg.other:run [extra]\"\n[tool.x]\na = 'b:c'\n"
+    )
+    assert scripts(text) == [("x", "pkg.cli", "main"), ("y-z", "pkg.other", "run")]
 
 
 def test_a_management_command_is_named_by_its_file() -> None:

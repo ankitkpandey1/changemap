@@ -25,12 +25,15 @@ Files: `.py`.
   `websocket`, `head`, with the prefix of a router made in the same file); Django `path()` and
   `re_path()` (also `.as_view()`) and DRF `router.register()`; management commands (named from
   their file); `task` and `shared_task`; Django signals (`@receiver`, `.connect`); click and typer
-  commands; `if __name__ == "__main__":`. `emit("name")` calls are recorded as emitted events.
+  commands; argparse sub-commands (`add_parser("name")` with `set_defaults(func=f)`, or an
+  `if args.command == "name":` that calls `f`); the commands that `[project.scripts]` of the
+  `pyproject.toml` at the root names (`name = "module:function"`); `if __name__ == "__main__":`.
+  `emit("name")` calls are recorded as emitted events.
 - Module-level code is one function, `<module>`.
 - Left out as tests: `tests/`, `test_*` and `conftest` files.
 - Misses: calls on untyped values, dynamic attributes and managers, and the prefix of a router
-  or `include()` that lives in another file (a file is read on its own). `[project.scripts]` is
-  not read.
+  or `include()` that lives in another file (a file is read on its own). Only the root
+  `pyproject.toml` is read for commands.
 
 ## TypeScript and JavaScript
 
