@@ -3,9 +3,9 @@
 import type { Pt, Rect } from "./layout";
 
 const BEND = 70;
-const SHARED = 14;
+const SHARED = 30;
 /** Lanes beside a column of boxes, from the box out. */
-const LANES = [12, 26];
+const LANES = [10, 22];
 
 interface Item {
   id: string;
@@ -25,6 +25,13 @@ const lower = (a: number[], v: number) => {
 
 /** Routes from the right side of each source box to the left side of its target. Edges that cannot be routed are left out. */
 export function routeAround(boxes: Record<string, Rect>, items: Item[]): Map<string, Pt[]> {
+  const t0 = performance.now();
+  const got = route(boxes, items);
+  performance.measure("changemap:route", { start: t0, detail: { boxes: Object.keys(boxes).length, items: items.length } });
+  return got;
+}
+
+function route(boxes: Record<string, Rect>, items: Item[]): Map<string, Pt[]> {
   const out = new Map<string, Pt[]>();
   const ids = [...new Set(items.flatMap((i) => [i.s, i.t]))].filter((id) => boxes[id]);
   if (!ids.length) return out;
@@ -39,8 +46,9 @@ export function routeAround(boxes: Record<string, Rect>, items: Item[]): Map<str
     yset.add(b.y - 9);
     yset.add(b.y + b.h + 9);
   }
-  const XS = [...xset].sort((a, b) => a - b);
-  const YS = [...yset].sort((a, b) => a - b);
+  const thin = (s: Set<number>) => [...s].sort((a, b) => a - b).filter((v, i, a) => i === 0 || v - a[i - 1] > 0.5);
+  const XS = thin(xset);
+  const YS = thin(yset);
   const [nx, ny] = [XS.length, YS.length];
   // blocked stretches: h[j * nx + i] is the stretch from XS[i] to XS[i + 1] on row j, v[i * ny + j] from YS[j] to YS[j + 1] on column i
   const h = new Uint8Array(nx * ny);
@@ -55,6 +63,11 @@ export function routeAround(boxes: Record<string, Rect>, items: Item[]): Map<str
     }
   }
   const used = new Uint8Array(nx * ny * 2);
+  let best = new Float64Array(0);
+  let from = new Int32Array(0);
+  let seen = new Uint32Array(0);
+  let stamp = 0;
+  let closed = new Uint32Array(0);
   const DX = [1, 0, -1, 0];
   const DY = [0, 1, 0, -1];
   for (const it of items) {
@@ -64,8 +77,8 @@ export function routeAround(boxes: Record<string, Rect>, items: Item[]): Map<str
     const [sx, sy] = [lower(XS, a.x + a.w - 0.01), lower(YS, a.y + a.h / 2 - 0.01)];
     const [gx, gy] = [lower(XS, z.x - 0.01), lower(YS, z.y + z.h / 2 - 0.01)];
     const N = nx * ny * 4;
-    const best = new Float64Array(N).fill(Infinity);
-    const from = new Int32Array(N).fill(-1);
+    if (best.length < N) [best, from, seen, closed] = [new Float64Array(N), new Int32Array(N), new Uint32Array(N), new Uint32Array(N)];
+    stamp++;
     // a binary heap of [f, state]
     const heap: [number, number][] = [];
     const push = (f: number, s: number) => {
@@ -96,14 +109,18 @@ export function routeAround(boxes: Record<string, Rect>, items: Item[]): Map<str
       }
       return top;
     };
-    const hh = (x: number, y: number) => Math.abs(XS[x] - XS[gx]) + Math.abs(YS[y] - YS[gy]);
+    const hh = (x: number, y: number) => 2 * (Math.abs(XS[x] - XS[gx]) + Math.abs(YS[y] - YS[gy]));
     const s0 = (sx * ny + sy) * 4;
     best[s0] = 0;
+    seen[s0] = stamp;
+    from[s0] = -1;
     push(hh(sx, sy), s0);
     let goal = -1;
     while (heap.length) {
       const [, s] = pop();
       const [d, cell] = [s & 3, s >> 2];
+      if (closed[s] === stamp) continue;
+      closed[s] = stamp;
       const [x, y] = [Math.floor(cell / ny), cell % ny];
       if (x === gx && y === gy && d === 0) {
         goal = s;
@@ -119,7 +136,8 @@ export function routeAround(boxes: Record<string, Rect>, items: Item[]): Map<str
         const len = Math.abs(XS[px] - XS[x]) + Math.abs(YS[py] - YS[y]);
         const g = best[s] + len + (nd === d ? 0 : BEND) + (used[(nd & 1 ? nx * ny : 0) + key] ? SHARED : 0);
         const ns = (px * ny + py) * 4 + nd;
-        if (g < best[ns]) {
+        if (seen[ns] !== stamp || g < best[ns]) {
+          seen[ns] = stamp;
           best[ns] = g;
           from[ns] = s;
           push(g + hh(px, py), ns);

@@ -37,6 +37,8 @@ export interface Part {
   flow: number | null;
   title: string;
   by: "agent" | "computed" | "loose";
+  /** the functions are in one file or class and call no other changed function */
+  together?: "module" | "class";
   skim: boolean;
   why?: string;
   /** how it is started, in words */
@@ -76,7 +78,7 @@ export interface Parts {
 /** A part that is open draws this many functions; the panel lists the rest. */
 export const PART_MAX = 120;
 /** The map shows at most this many parts besides the separate edits; the smallest computed groups join the separate edits. */
-export const MAX_PARTS = 11;
+export const MAX_PARTS = 60;
 
 const entryName = (f: Flow) => (f.kind === "main" ? f.label : f.label.split(" · ")[0]);
 const NOUN: Record<string, string> = { command: "command ", event: "", route: "", main: "", task: "task " };
@@ -182,7 +184,8 @@ function build(data: Data, withAgent: boolean): Parts | null {
       {
         id: partBox(i),
         flow: i,
-        title: isAgent(f) ? f.label : `${plainName(f.label.split(" · ")[0])}${rest ? ` and ${rest} more` : ""}${f.label.includes(" · ") ? "" : where}`,
+        title: isAgent(f) ? f.label : (f.title ?? `${plainName(f.label.split(" · ")[0])}${rest ? ` and ${rest} more` : ""}${f.label.includes(" · ") ? "" : where}`),
+        together: f.together,
         by: isAgent(f) ? "agent" : "computed",
         skim: !!f.skim,
         why: f.why,
@@ -206,6 +209,10 @@ function build(data: Data, withAgent: boolean): Parts | null {
   });
   for (const p of list) {
     if (p.by === "agent") continue;
+    if (p.together) {
+      p.starts = `Changed functions in the same ${p.together === "class" ? "class" : "file"}. They do not call each other.`;
+      continue;
+    }
     if (!p.entries.length) {
       // no entry point runs it: say where it lives, the file for one module and the names for several
       const mods = p.mods.map((id) => data.mods[id]);
@@ -217,7 +224,7 @@ function build(data: Data, withAgent: boolean): Parts | null {
       named.slice(0, 2).map((f) => NOUN[f.kind] + entryName(f)),
       named.length - 2,
     )}`;
-    if (named.length <= 2) p.title = named.map(entryName).join(" and ") + (p.fns.length > 1 ? ` and ${p.fns.length - 1} more` : "");
+    if (named.length <= 2 && !flows[p.flow!].title) p.title = named.map(entryName).join(" and ") + (p.fns.length > 1 ? ` and ${p.fns.length - 1} more` : "");
   }
 
   // changed functions in none of them
