@@ -143,10 +143,12 @@ def _compare(args: argparse.Namespace) -> int:
             data, said = _plan(repo, cache, args.plan, args.refs, target, args.flows)
         else:
             if target:
-                base, head, title, url, said = remote.fetch(repo, target, cache)
+                base, head, title, url, said, about = remote.fetch(repo, target, cache)
             else:
-                base, head, title, url, said = _commits(repo, args.refs, gh_info)
-            data = pipeline.build(repo, base, head, cache=cache, title=title, url=url, agent_flows=args.flows)
+                base, head, title, url, said, about = _commits(repo, args.refs, gh_info)
+            data = pipeline.build(
+                repo, base, head, cache=cache, title=title, url=url, agent_flows=args.flows, about=about
+            )
     finally:
         cache.close()
     out: Path = args.out
@@ -177,7 +179,7 @@ def _plan(
 ) -> tuple[dict[str, Any], str]:
     plan_file = plan.load(path)
     if target:
-        base, head, _, url, said = remote.fetch(repo, target, cache)
+        base, head, _, url, said, _ = remote.fetch(repo, target, cache)
         data = pipeline.build_against_plan(repo, plan_file, base, head, cache=cache, url=url, agent_flows=flows)
         return data, f"{said} Judged the plan '{data['title']}' against it."
     if refs:
@@ -197,15 +199,17 @@ def _pr_number(refs: list[str]) -> int:
     return int(refs[1])
 
 
-def _commits(repo: Repo, refs: list[str], gh_info: dict[str, str] | None = None) -> tuple[str, str, str, str, str]:
-    """Work out (base sha, head sha, title, repo url, one line saying what is compared)."""
+def _commits(repo: Repo, refs: list[str], gh_info: dict[str, str] | None = None) -> tuple[str, str, str, str, str, str]:
+    """Work out (base sha, head sha, title, repo url, one line saying what is compared, description).
+
+    The title and description are empty unless a pull request gave them."""
     if refs[:1] == ["pr"]:
         if gh_info is None:
             raise ChangemapError("Give the pull request number: changemap pr 123")
         return _pull_request(repo, _pr_number(refs), gh_info)
     if len(refs) == 2:
         base, head = repo.commit(refs[0]), repo.commit(refs[1])
-        return base, head, repo.subject(head), "", f"Compared {refs[0]} ({base[:7]}) with {refs[1]} ({head[:7]})."
+        return base, head, "", "", f"Compared {refs[0]} ({base[:7]}) with {refs[1]} ({head[:7]}).", ""
     if refs:
         raise ChangemapError("Give two commits (changemap BASE HEAD), a pull request (changemap pr 123), or nothing.")
     head = repo.commit("HEAD")
@@ -219,9 +223,10 @@ def _commits(repo: Repo, refs: list[str], gh_info: dict[str, str] | None = None)
     return (
         base,
         head,
-        repo.subject(head),
+        "",
         "",
         f"Compared where this branch left {branch} ({base[:7]}) with HEAD ({head[:7]}).",
+        "",
     )
 
 
@@ -229,14 +234,14 @@ def _gh_view(repo: Repo, number: int) -> dict[str, str] | None:
     """What gh says about pull request `number`, or None when gh is missing or cannot say."""
     if not _has_gh():
         return None
-    done = run(["gh", "pr", "view", str(number), "--json", "baseRefOid,headRefOid,title,url"], cwd=repo.path)
+    done = run(["gh", "pr", "view", str(number), "--json", "baseRefOid,headRefOid,title,url,body"], cwd=repo.path)
     if done.returncode != 0:
         return None
     info: dict[str, str] = json.loads(done.stdout)
     return info
 
 
-def _pull_request(repo: Repo, number: int, info: dict[str, str]) -> tuple[str, str, str, str, str]:
+def _pull_request(repo: Repo, number: int, info: dict[str, str]) -> tuple[str, str, str, str, str, str]:
     base, head = info["baseRefOid"], info["headRefOid"]
     for sha, ref in ((head, f"refs/pull/{number}/head"), (base, base)):
         if not repo.has_commit(sha):
@@ -247,7 +252,8 @@ def _pull_request(repo: Repo, number: int, info: dict[str, str]) -> tuple[str, s
             f"Run `git fetch origin pull/{number}/head` and try again."
         )
     url = info["url"].rsplit("/pull/", 1)[0]
-    return base, head, info["title"], url, f"Compared pull request {number} ({base[:7]} to {head[:7]})."
+    said = f"Compared pull request {number} ({base[:7]} to {head[:7]})."
+    return base, head, info["title"], url, said, info.get("body") or ""
 
 
 def _has_gh() -> bool:

@@ -156,6 +156,8 @@ Done:
   run changed code, as ordered steps before and now, numbered on the map; and groups of changed
   functions that call each other where no entry point reaches them, so every big change has parts.
   An agent can name the parts in a flows file; the tool checks them against the code.
+- Changed files outside the map (tests, docs, configuration, dependencies, CI, migrations, data) with line counts;
+  the author's commit subjects and a pull request description in the data file.
 - Flags with notes, exported as Markdown for the author or an AI agent.
 - The reader's totals (followed, matched by name, not followed) on the page and in the data
   file; calls matched by method name are marked.
@@ -174,6 +176,8 @@ Still missing or limited:
   everything calls can still make a part with many functions; it is then cut again below its starting
   function, which may not match how a person would split it. A changed function that calls and is
   called by no changed function is in no part (`loose`).
+- A test file is said to name a function when it uses its name as a word, in the same language; common names can match by
+  chance. A shallow remote read lists no commits and reads the files of `other` only when the server can send them.
 - A flows file is checked for names that are not in the map and for hops with no call. It is
   not checked for whether the agent's account of the change is right.
 - The lines added or removed in a call are not drawn on its arrow.

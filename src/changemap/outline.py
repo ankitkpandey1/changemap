@@ -17,11 +17,16 @@ Data = dict[str, Any]
 CAP = 60_000  # bytes; past this the flows and functions with the fewest changed lines are left out
 MAX_CALLS = 8  # calls not followed listed for one function
 MAX_NOTES = 20
+MAX_COMMITS = 40  # commit subjects listed
+ABOUT_CHARS = 500
+MAX_PATHS = 6  # files named for one kind of other change
 
 LEGEND = """\
 changemap outline
 An id is MODULE:NAME, written in full wherever it appears.
 Marks: + new  - deleted  ~ changed  = not changed. Fields are separated by two spaces.
+`commits` are the author's own subjects. `other` lines are changed files the map does not draw (`names N`: how many
+changed functions a test file uses by name).
 A part of the change with `shared by N parts` is code several parts call; `uses` names the shared parts a part calls;
 `parts` names the parts a big part was cut into, and `of` is the part a part was cut from (its steps appear in both).
 A step is indented one space per level of calls. A changed function has its line `:N` in its module's file
@@ -81,7 +86,7 @@ def render(data: Data) -> str:
     if "unclaimed" in data:
         title = "on no flow of the agent (changed functions its flows file has not named)"
         sections.append((title, _module_blocks([info[i] for i in data["unclaimed"] if i in info], False)))
-    head = _head(data, info, flows)
+    head = "\n".join([_head(data, info, flows), *_about(data), *_other(data)])
     tail = [f"note: {n}" for n in data.get("flow_notes", ())[:MAX_NOTES]]
     room = CAP - sum(_size(line) for line in [head, *tail]) - 300
     keep = _choose([b for _, blocks in sections for b in blocks], room)
@@ -188,6 +193,45 @@ def _head(data: Data, info: dict[str, Fn], flows: list[Data]) -> str:
             f"{reader.get('missed', 0)} not followed",
         ]
     )
+
+
+def _about(data: Data) -> list[str]:
+    """What the author wrote: the description when there is one, then each commit subject, oldest first."""
+    out: list[str] = []
+    if data.get("about"):
+        text = " ".join(str(data["about"]).split())
+        out.append(f"description: {text[:ABOUT_CHARS]}{' ...' if len(text) > ABOUT_CHARS else ''}")
+    commits = data.get("commits", [])
+    if commits:
+        more = data.get("commits_more", 0)
+        out.append(f"commits: {len(commits) + more}, oldest first")
+        out += [f"  {c['id']}  {' '.join(c['subject'].split())[:100]}" for c in commits[:MAX_COMMITS]]
+        if len(commits) + more > MAX_COMMITS:
+            out.append(f"  ... {len(commits) + more - MAX_COMMITS} more")
+    return out
+
+
+def _other(data: Data) -> list[str]:
+    """Changed files the map does not draw, a line per kind. A test file says how many changed functions it names."""
+    by_kind: dict[str, list[Data]] = defaultdict(list)
+    for row in data.get("other", []):
+        by_kind[row["kind"]].append(row)
+    out: list[str] = []
+    for kind in sorted(by_kind):
+        rows = by_kind[kind]
+        shown = [f"{r['path']}{_named(r)}" for r in rows[:MAX_PATHS]]
+        more = f" ... {len(rows) - MAX_PATHS} more" if len(rows) > MAX_PATHS else ""
+        added, removed = sum(r["lines"][0] for r in rows), sum(r["lines"][1] for r in rows)
+        out.append(f"other  {kind}  {len(rows)} files  +{added} -{removed}  {', '.join(shown)}{more}")
+    if data.get("other_more"):
+        out.append(f"other  {data['other_more']} more files not listed")
+    return out
+
+
+def _named(row: Data) -> str:
+    if "names" not in row:
+        return ""
+    return f" (names {len(row['names'])}{'+' if row.get('names_more') else ''})" if row["names"] else " (names none)"
 
 
 def _detail(fn: Fn, seen: Seen) -> str:

@@ -180,7 +180,7 @@ def test_pull_request_uses_what_gh_says(
         "pr", "7", "--repo", str(project.path), "--out", str(tmp_path / "p.html"), "--json", str(data)
     )
     assert code == 0, err
-    assert calls == [["gh", "pr", "view", "7", "--json", "baseRefOid,headRefOid,title,url"]]
+    assert calls == [["gh", "pr", "view", "7", "--json", "baseRefOid,headRefOid,title,url,body"]]
     written = json.loads(data.read_text(encoding="utf-8"))
     assert (written["title"], written["repo"]) == ("Add a thing", "https://github.com/o/r")
     assert (written["bsha"], written["hsha"]) == (base, head)

@@ -187,6 +187,9 @@ shows it on a public pull request, and `examples/plan.html` shows the plan view.
   An agent may name, order and complete the flows (`--flows`); the tool drops steps it cannot
   find and marks a hop with no call as claimed. `loose` lists changed functions on no flow.
 - **Parts of the change.** Modules joined by a new or removed call can be lit up together.
+- **What else changed.** The data lists the changed files the map does not draw (`other`: kind, line counts, and for
+  test files the changed functions they name), the author's commit subjects (`commits`) and a pull request
+  description when the site's reply holds it (`about`).
 - **Flags.** The reader can flag a box, an arrow or a flow and write a note. Notes are kept in
   the browser, listed in one place, and copied or downloaded as Markdown (`# Review notes:`,
   numbered items, each with `Where:` and the note) for the author or an AI agent. Flags never
