@@ -253,6 +253,14 @@ function bend(a: Rect, b: Rect) {
 const READ = 0.8;
 /** The smallest zoom of the whole picture: a bigger picture is read by panning, not by shrinking it until nothing can be read. */
 const WHOLE = 0.45;
+/** The boxes open and the arrows open; they are not moved or deleted, so the reader is not told they can be. */
+const ARIA = {
+  "node.a11yDescription.default": "Press Enter or Space to open this box.",
+  "node.a11yDescription.keyboardDisabled": "",
+  "node.a11yDescription.ariaLiveMessage": () => "",
+  "edge.a11yDescription.default": "Press Enter or Space to open this arrow.",
+};
+
 /** By part the names are the picture, so it is never drawn smaller than they can be read; the minimap shows the rest. */
 const PARTS_READ = 0.7;
 /** Room kept free around what is brought into view: buttons at the top, the key at the bottom. */
@@ -569,12 +577,12 @@ export function MapView({
       partsLens && between(a)
         ? lit0(a) || picked === a.id || (rest.has(a.id) && topOf(layout, a.s) !== LOOSE && topOf(layout, a.t) !== LOOSE)
         : (!calm && !layout.plain.has(a.id)) ||
-      a.added > 0 ||
-      a.gone > 0 ||
-      picked === a.id ||
-      (a.s === picked && around.next.has(a.t)) ||
-      [picked, hover].some((x) => x && (a.s === x || a.t === x)) ||
-      (trail && !!focus && focus.has(a.s) && focus.has(a.t));
+          a.added > 0 ||
+          a.gone > 0 ||
+          picked === a.id ||
+          (a.s === picked && around.next.has(a.t)) ||
+          [picked, hover].some((x) => x && (a.s === x || a.t === x)) ||
+          (trail && !!focus && focus.has(a.s) && focus.has(a.t));
     const claimed: Edge[] = claims
       .filter(([a, b]) => boxes[a] && boxes[b] && !hidden.has(a) && !hidden.has(b))
       .map(([a, b]): Edge => ({
@@ -743,6 +751,7 @@ export function MapView({
 
   return (
     <ReactFlow
+      ariaLabelConfig={ARIA}
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}

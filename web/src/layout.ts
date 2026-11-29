@@ -321,7 +321,7 @@ async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode
             "elk.spacing.edgeEdge": "30",
             "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
             "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
-            "elk.layered.crossingMinimization.forceNodeModelOrder": "false",
+            "elk.layered.crossingMinimization.forceNodeModelOrder": "true",
             "elk.aspectRatio": "1.7",
           },
           children: top.filter((n) => find(n.id) === r).map((n) => elkNode(n, data)),
@@ -361,12 +361,35 @@ async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode
     x += p.width + GAP;
     rowH = Math.max(rowH, p.height);
   }
+  // Inside a part the boxes of one column go top to bottom in step order, so 3 never sits below 9.
+  const sortColumns = (n: VNode) => {
+    n.children.forEach(sortColumns);
+    if (!n.open) return;
+    const layers: string[][] = [];
+    let first = -1e9;
+    for (const c of n.children.filter((k) => k.kind === "fn" && boxes[k.id]).sort((p, q) => boxes[p.id].x - boxes[q.id].x)) {
+      // a column is the boxes whose left edges lie within a box's width of each other
+      if (boxes[c.id].x - first > 60) {
+        layers.push([]);
+        first = boxes[c.id].x;
+      }
+      layers[layers.length - 1].push(c.id);
+    }
+    for (const ids of layers) {
+      const ys = ids.map((id) => boxes[id].y).sort((p, q) => p - q);
+      [...ids].sort((p, q) => order.get(p)! - order.get(q)!).forEach((id, i) => (boxes[id].y = ys[i]));
+    }
+  };
+  if (open.has(BY_PART)) top.forEach(sortColumns);
   const where = absolute(boxes);
   if (open.has(BY_PART)) {
     // between the functions of a part the arrows go round every box
     const parents = new Set(Object.values(boxes).map((b) => b.parent));
     const leaf = Object.fromEntries(Object.entries(where).filter(([id]) => !parents.has(id) && !open.has(id)));
-    const around = routeAround(leaf, links.filter((k) => leaf[k.s] && leaf[k.t]));
+    const around = routeAround(
+      leaf,
+      links.filter((k) => leaf[k.s] && leaf[k.t]),
+    );
     for (const [id, points] of around) routes[id] = { points, round: 10 };
   }
   const words = Object.fromEntries(links.map((l) => [l.id, arrowWords(l)]).filter(([, w]) => w));

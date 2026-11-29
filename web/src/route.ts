@@ -41,7 +41,10 @@ function route(boxes: Record<string, Rect>, items: Item[]): Map<string, Pt[]> {
   for (const b of all) {
     xset.add(b.x);
     xset.add(b.x + b.w);
-    for (const d of LANES) [xset.add(b.x - d), xset.add(b.x + b.w + d)];
+    for (const d of LANES) {
+      xset.add(b.x - d);
+      xset.add(b.x + b.w + d);
+    }
     yset.add(b.y + b.h / 2);
     yset.add(b.y - 9);
     yset.add(b.y + b.h + 9);

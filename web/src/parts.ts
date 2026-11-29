@@ -77,8 +77,8 @@ export interface Parts {
 
 /** A part that is open draws this many functions; the panel lists the rest. */
 export const PART_MAX = 120;
-/** The map shows at most this many parts besides the separate edits; the smallest computed groups join the separate edits. */
-export const MAX_PARTS = 60;
+/** The map shows at most this many computed parts besides the separate edits (about two screens at the fit zoom, with the minimap); the smallest groups join the separate edits, which open grouped by module. */
+export const MAX_PARTS = 24;
 
 const entryName = (f: Flow) => (f.kind === "main" ? f.label : f.label.split(" · ")[0]);
 const NOUN: Record<string, string> = { command: "command ", event: "", route: "", main: "", task: "task " };
@@ -275,7 +275,10 @@ const partOf = (data: Data, open: Set<string>, mod: string, fn: string) => partF
 function partChildren(data: Data, p: Part): VNode[] {
   const fns = p.fns
     .filter((f) => p.drawn.has(key(f.mod, f.name)))
-    .map((f) => ({ mod: f.mod, node: { id: fnId(f.mod, f.name), kind: "fn" as const, label: f.name, sub: data.mods[f.mod].group ? data.mods[f.mod].leaf : data.mods[f.mod].name, open: false, children: [] as VNode[] } }));
+    .map((f) => ({
+      mod: f.mod,
+      node: { id: fnId(f.mod, f.name), kind: "fn" as const, label: f.name, sub: data.mods[f.mod].group ? data.mods[f.mod].leaf : data.mods[f.mod].name, open: false, children: [] as VNode[] },
+    }));
   // a part of more than a screenful of functions is read by module first
   if (p.by !== "loose" && (fns.length <= 25 || new Set(fns.map((f) => f.mod)).size < 2)) return fns.map((f) => f.node);
   const by = new Map<string, VNode[]>();
