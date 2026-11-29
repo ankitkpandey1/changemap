@@ -304,7 +304,14 @@ export function MapView({
         const { mod, cls } = parseCls(n.id);
         const fns = classesOf(data, mod).get(cls)!;
         const all = (k: string) => fns.every((f) => f.kind === k);
-        d = { status: all("new") ? "new" : all("gone") ? "gone" : "other", mini: clsStatus(fns), canOpen: true, line: `${fns.length} methods`, dashed: false, ...fnTally(fns) };
+        d = {
+          status: all("new") ? "new" : all("gone") ? "gone" : "other",
+          mini: clsStatus(fns),
+          canOpen: true,
+          line: `${fns.length} method${fns.length === 1 ? "" : "s"}`,
+          dashed: false,
+          ...fnTally(fns),
+        };
         gone = fns.every((f) => fnHidden(mode, f.kind)) || modHidden(mode, data.mods[mod].status);
       } else if (n.kind === "mod") {
         const m = data.mods[n.id];
@@ -410,7 +417,7 @@ export function MapView({
         const words = plan ? (verdict ? GLYPH[verdict] : "") : mode === "change" ? arrowWords(a) : "";
         return {
           id: a.id,
-          ariaLabel: `Arrow: ${boxName(data, a.s)} calls ${boxName(data, a.t)}`,
+          ariaLabel: `Arrow: ${boxName(data, a.s)} ${a.refs > 0 && a.refs === a.calls.length ? "refers to" : "calls"} ${boxName(data, a.t)}`,
           type: "route",
           source: a.s,
           target: a.t,
@@ -421,7 +428,7 @@ export function MapView({
           style: {
             stroke: color,
             strokeWidth: picked === a.id ? 4 : kind === "both" ? 1.3 : 2.2,
-            strokeDasharray: dashed ? "6 5" : a.guessed === a.calls.length ? "1.5 5" : undefined,
+            strokeDasharray: a.refs > 0 && a.refs === a.calls.length ? "10 3 2 3" : dashed ? "6 5" : a.guessed === a.calls.length ? "1.5 5" : undefined,
             strokeLinecap: a.guessed === a.calls.length ? "round" : undefined,
           },
           markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },

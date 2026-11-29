@@ -41,6 +41,47 @@ function useSeen(data: Data) {
   return [seen, mark] as const;
 }
 
+const PANEL_MIN = 320;
+
+/** The edge between the map and the details: drag it, or use the arrow keys, to make the panel wider or narrower. */
+function Grip({ width, set }: { width: number | null; set: (w: number, keep: boolean) => void }) {
+  const clamp = (w: number) => Math.round(Math.max(PANEL_MIN, Math.min(innerWidth * 0.8, w)));
+  const at = () => width ?? document.querySelector("aside")?.getBoundingClientRect().width ?? 420;
+  return (
+    <div
+      className="grip"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Make the details panel wider or narrower"
+      aria-valuenow={Math.round(at())}
+      aria-valuemin={PANEL_MIN}
+      tabIndex={0}
+      title="Drag to resize. Double click to reset."
+      onDoubleClick={() => set(0, true)}
+      onKeyDown={(e) => {
+        const d = e.key === "ArrowLeft" ? 40 : e.key === "ArrowRight" ? -40 : 0;
+        if (!d) return;
+        e.preventDefault();
+        set(clamp(at() + d), true);
+      }}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        const el = e.currentTarget;
+        el.setPointerCapture(e.pointerId);
+        const move = (m: PointerEvent) => set(clamp(innerWidth - m.clientX), false);
+        const up = (m: PointerEvent) => {
+          el.releasePointerCapture(e.pointerId);
+          el.removeEventListener("pointermove", move);
+          el.removeEventListener("pointerup", up);
+          set(clamp(innerWidth - m.clientX), true);
+        };
+        el.addEventListener("pointermove", move);
+        el.addEventListener("pointerup", up);
+      }}
+    />
+  );
+}
+
 const GLYPH_ORDER: Verdict[] = ["ask", "reject", "accept"];
 
 export function App({ source, link }: { source: Data; link: Link | null }) {
@@ -56,6 +97,9 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   const [edit, setEdit] = useState(false);
   const [linking, setLinking] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
+  const [kept, keepWidth] = useStored<number | null>("changemap:panel", null);
+  const [dragged, drag] = useState<number | null>(null);
+  const panelW = dragged ?? (kept && kept > 0 ? kept : null);
 
   // A live page got new data: the reader stays where they are, with ids worked out again from file and function names.
   const [shown, setShown] = useState(source);
@@ -297,6 +341,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   const side = v.kind !== "overview" || !!loc.panel;
   const modes = data.plan && data.built ? [...PLAN_MODES, ["built", "Plan against built"] as [Mode, string]] : plan ? PLAN_MODES : MODES;
   const { answered, total } = answerCounts(items, flags);
+  const hasRefs = useMemo(() => !!data.reader?.refs || Object.values(data.edges).some((e) => e.refs?.length), [data]);
   const empty = !!data.notice && !Object.keys(data.mods).length;
 
   return (
@@ -386,6 +431,11 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
           Dashed means planned by a model. It is a claim, not computed from code.
         </p>
       )}
+      {data.notice && !empty && !plan && (
+        <p className="claim" role="note">
+          {data.notice}
+        </p>
+      )}
       <main>
         <section className="map" aria-label="Map of the change">
           {empty && (
@@ -433,6 +483,11 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
                 <Maximize2 size={14} aria-hidden="true" /> Whole picture
               </button>
             )}
+            {lay && !(lay.of === data && sameSet(lay.open, open)) && (
+              <span className="picking" role="status">
+                Drawing the map…
+              </span>
+            )}
             {linking && (
               <span className="picking" role="status">
                 Click the module that <b>{data.mods[linking]?.leaf}</b> calls.
@@ -442,10 +497,11 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
               </span>
             )}
           </div>
-          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} />
+          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} refs={hasRefs} />
         </section>
+        {side && <Grip width={panelW} set={(w, keep) => (keep ? (drag(null), keepWidth(w)) : drag(w))} />}
         {side && (
-          <aside aria-label="Details" className={v.kind === "fn" || v.kind === "flow" ? "wide" : ""}>
+          <aside aria-label="Details" className={v.kind === "fn" || v.kind === "flow" ? "wide" : ""} style={panelW ? { width: panelW, maxWidth: "80vw" } : undefined}>
             <div className="panel-bar">
               <button className="icon close" onClick={() => go({ mode: loc.mode, view: { kind: "overview" } })} aria-label="Close this panel" title="Close (Esc)">
                 <X size={17} aria-hidden="true" />

@@ -1,4 +1,5 @@
-import ELK from "elkjs/lib/elk.bundled.js";
+import ELK from "elkjs/lib/elk-api.js";
+import workerSource from "elkjs/lib/elk-worker.min.js?raw";
 import type { ElkNode } from "elkjs/lib/elk-api";
 import { arrows, packages, pkgLine, tree, type Arrow, type VNode } from "./model";
 import type { Data } from "./types";
@@ -30,6 +31,16 @@ export interface Placed {
   /** the boxes that were open when this was made */
   open: Set<string>;
 }
+
+/**
+ * ELK runs in a worker made from its own source, so a big layout does not freeze the page: the panel
+ * and the search box keep answering while the map is drawn. One worker serves every layout.
+ */
+let elk: InstanceType<typeof ELK> | null = null;
+const engine = () =>
+  (elk ??= new ELK({
+    workerFactory: () => new Worker(URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }))),
+  }));
 
 /** What ELK gives back: every box placed and every arrow routed. */
 interface Laid {
@@ -164,11 +175,10 @@ export async function layout(data: Data, open: Set<string>): Promise<Placed> {
   };
   top.forEach(spread);
 
-  const elk = new ELK();
   const parts = await Promise.all(
     [...new Set(top.map((n) => find(n.id)))].map(
       (r) =>
-        elk.layout({
+        engine().layout({
           id: "root",
           layoutOptions: {
             "elk.algorithm": "layered",
