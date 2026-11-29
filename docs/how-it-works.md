@@ -100,7 +100,8 @@ neighbour is in no part; the data lists it as `loose`.
 A call counts whether it was followed, matched by name, or only named, before or now. Parts are
 ordered after the entry flows, by changed lines. An agent can name the parts instead: see
 `skills/changemap/references/flows-file.md`. The tool checks each step against the map and
-marks a hop it cannot find as claimed by the agent.
+marks a hop it cannot find as claimed by the agent. The parts are in the data file and the outline;
+the page does not draw them yet, only the flows that start at an entry point.
 
 ## What else changed, and what the author wrote
 

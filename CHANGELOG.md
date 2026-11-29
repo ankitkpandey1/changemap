@@ -21,6 +21,8 @@ All notable changes are listed here. The format follows
 - `--flows FILE`: flows an agent wrote, checked against the map (unknown steps dropped, hops with
   no call marked as claimed) and drawn before the computed ones. Works with `--watch` (read again
   on every rebuild) and `--plan FILE BASE HEAD`.
+- The page draws the flows that start at an entry point. Parts and the flows an agent wrote are
+  written to the data file and the outline; the page does not draw them yet.
 
 ## [1.0.0]
 
