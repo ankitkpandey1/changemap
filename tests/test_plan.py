@@ -191,4 +191,4 @@ def test_the_repos_own_plan_is_drawn(project: Project, tmp_path: Path, run_cli: 
     assert code == 0, err
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["plan"]["title"] == "Build the changemap tool"
-    assert len(data["mods"]) == 19 and data["plan"]["steps"] == [1, 2, 3, 4]
+    assert len(data["mods"]) == 26 and data["plan"]["steps"] == [1, 2, 3, 4]

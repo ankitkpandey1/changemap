@@ -2,7 +2,7 @@
 name: changemap
 description: Make a clickable before/now map of a pull request (by number or web address), a branch, two commits, the working tree or a plan, then answer questions about the change from its data file instead of reading the diff. Reads Python, TypeScript and JavaScript, Java, Rust, C and C++, and HTML templates. Use when the user says "what does this PR do", "explain this PR", "map this change", "show me what changed", "how does this route run now", "draw the plan before you code", "watch my changes", or hands you a changemap review-notes file, or wants to report a problem with changemap itself. Also use before reviewing any change over about 500 lines.
 license: Apache-2.0
-compatibility: Needs the changemap command (uv tool install changemap) and git. The GitHub command-line tool gh is optional; it is needed only for pull request numbers and for filing feedback.
+compatibility: Needs the changemap command (uv tool install changemap) and git. The GitHub command-line tool gh is optional; it is used for pull request numbers when present (without it, origin is read) and for filing feedback.
 metadata:
   author: changemap authors
   version: "1.0.0"
@@ -23,14 +23,16 @@ Never give a verdict on the change. This skill is for understanding, not for rev
 Run `changemap --version`. If the command is missing, tell the user and offer
 `uv tool install changemap` (or `pipx install changemap`). Do not install without a yes.
 Run `changemap doctor` if anything fails: it prints the versions of changemap, Python, git and
-gh, and whether the page file is in the install.
+gh, checks the language packages and the cache folder, and says how to fix each problem.
 
 ## 2. Make the page
 
 Pick the line that matches what the user said. Always pass `--json` so you have the data file.
 
 - A pull request number, inside a clone: `changemap pr 123 --json /tmp/changemap.json --open`
-- A pull request or compare link, no clone needed (GitHub, or a GitLab merge request):
+  (it uses `gh` if installed; without it, it reads the pull request from `origin`)
+- A pull request or compare link, no clone needed (GitHub, GitLab, Gitea, Forgejo, Codeberg,
+  Azure DevOps or Bitbucket Cloud):
   `changemap https://github.com/OWNER/REPO/pull/123 --json /tmp/changemap.json --open`
 - Two commits on any git server, no clone: `changemap --remote URL BASE HEAD --json ...`
 - The current branch against the default branch: `changemap --json /tmp/changemap.json --open`
@@ -54,7 +56,8 @@ with guessed options.
 
 ## 3. Pass on what the script could not follow
 
-The data file has `reader: {followed, guessed, missed}`. These count calls the script followed
+The data file has `reader: {scope, followed, guessed, missed, refs}` (and `languages`). When it has a
+`skipped` number above zero, say that many source files could not be read. These count calls the script followed
 for certain, matched by method name only, and could not follow.
 
 - Tell the user all three numbers in one short sentence.
@@ -90,7 +93,8 @@ When you propose a feature or a large change, draw the plan before writing code.
 5. Start coding only when the user says the plan is accepted.
 
 After the code exists, compare the plan with what was built:
-`changemap --plan plan.json BASE HEAD --open`. Each planned item is marked built, not found in
+`changemap --plan plan.json BASE HEAD --open` (or `changemap --plan plan.json URL` for a pull
+request on a server). Each planned item is marked built, not found in
 the code, and the page lists what was built but never planned. Modules match by file path and
 functions by name, so a renamed item shows as not found.
 
