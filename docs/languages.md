@@ -50,12 +50,14 @@ Files: `.ts .tsx .mts .cts .js .jsx .mjs .cjs`.
   may inherit it from a library.
 - Old-style JavaScript: an object whose functions are assigned (`app.use = function`,
   `Foo.prototype.use = function`) is a class, and `this.x()` in them is a call to its own
-  method. `Object.create(Foo.prototype)`, `util.inherits(A, B)`, `Object.setPrototypeOf(a, b)`
+  method. Every name in `res.contentType = res.type = function` is a method (the later ones
+  call the first). `Object.create(Foo.prototype)`, `util.inherits(A, B)`, `Object.setPrototypeOf(a, b)`
   and mixins (`merge-descriptors`, `utils-merge`, `Object.assign(A.prototype, B.prototype)`)
   give an object the methods of its base. A function whose every `return` gives one class says
   so, so `const x = make()` is a `Foo` when `make` returns `new Foo()`; a name given a value
   like that at the top of the file keeps its type in functions that do not declare it again.
-  A parameter is never typed by its name (`req`, `res`, `app`).
+  A parameter is never typed by its name (`req`, `res`, `app`): a handler's `res.send()` stays
+  matched by name unless the code types the parameter (an annotation or JSDoc `@param {T}`).
 - Library and language objects (`Object`, `Math`, `JSON`, `Promise`, `console`, `process`,
   string, array and stream methods) are not counted as calls.
 - Entry points: `app.get("/x", handler)` style routes on `app`, `router`, `server`, `fastify`,
@@ -76,8 +78,8 @@ Files: `.ts .tsx .mts .cts .js .jsx .mjs .cjs`.
 - Misses: dynamic `require` and `import()`, routers mounted from another file (the prefix is
   not added), `tsconfig` `paths` and `package.json` `imports` (a `@scope/pkg` is matched by
   folder name only), values typed only by inference (`const x = a.b`, declared return types),
-  methods added in a loop (`methods.forEach(m => { app[m] = ... })`), a second name given
-  in one statement (`res.contentType = res.type = function`: only the first is a method), and
+  methods added in a loop (`methods.forEach(m => { app[m] = ... })`), the types of a callback's
+  parameters (a handler given to `app.get` is called by code the file does not show), and
   functions passed by name to another call.
 
 ## Java
