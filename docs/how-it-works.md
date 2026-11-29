@@ -85,9 +85,12 @@ different function) or runs changed code; a flow whose steps are all unchanged i
 
 - Test files, generated folders and vendored code, by common conventions per language.
 - Functions where only comments or documentation changed: drawn grey and counted.
-- Files that look generated: over 2 MB, or with a line over 2,000 characters. They are skipped,
-  counted, and the page says how many. A file that cannot be parsed is skipped the same way
-  (`skipped` in the data file).
+- Files nobody wrote by hand: over 1.5 MB, marked as generated in the first lines, mostly made of very long
+  lines (bundles, minified code), or with more syntax than any real file has. They are skipped and the page
+  lists each with its reason, so a run gives the same page every time.
+- Very large repositories (over 15,000 source files): only the files next to the change are read (the
+  changed code's callers up to the entry points, what it calls, what these include or import); the page
+  says so in `reader.partial`.
 
 ## Where it is blind
 

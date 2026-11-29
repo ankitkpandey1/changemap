@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from changemap import readers
@@ -113,17 +113,13 @@ class Index:
             if len(found := self._modules(dotted)) == 1:
                 self._registered.append((found[0], "command", f"command {label}", Call("name", name, None, 0)))
         self._stars: dict[str, list[str]] = {}
-        self._included_by: dict[str, list[str]] = defaultdict(list)
         for mod, imports in self._imports.items():
             targets = []
             for value in imports.values():
                 if value.endswith(":*") and (found := self._star(value[:-2])):
                     targets += [m for m in found if m != mod]
             self._stars[mod] = list(dict.fromkeys(targets))
-            for target in self._stars[mod]:
-                self._included_by[target].append(mod)
         self._closures: dict[str, frozenset[str]] = {}
-        self._sights: dict[str, frozenset[str]] = {}
         self._home_cache: dict[tuple[str, str], list[tuple[str, str]] | None] = {}
         self._method_cache: dict[tuple[str, str, str], str | None] = {}
         self._declared: dict[tuple[str, str], list[str]] = {}
@@ -226,15 +222,12 @@ class Index:
             found = self._closures[mod] = frozenset(seen)
         return found
 
-    def _sight(self, mod: str) -> frozenset[str]:
-        """The modules whose names `mod` sees: those its stars reach, and those that include or implement them."""
-        found = self._sights.get(mod)
-        if found is None:
-            reach = set(self._closure(mod))
-            for target in self._closure(mod):
-                reach.update(self._included_by.get(target, ()))
-            found = self._sights[mod] = frozenset(reach)
-        return found
+    def _sees(self, mod: str) -> Callable[[str], bool]:
+        """Whether `mod` sees the names of a module: those its stars reach, and those that include or implement
+        them. Asked per module, never built as a set: in a C tree a file sees most of the project."""
+        reach = self._closure(mod)
+        stars = self._stars
+        return lambda other: other in reach or not reach.isdisjoint(stars.get(other, ()))
 
     def _join(self, module: str, name: str) -> str:
         return module + name if module.endswith("/") else f"{module}.{name}"
@@ -245,11 +238,11 @@ class Index:
         A local function (C `static`) is seen only by the modules that include its module, never by a module
         that merely shares a header with it."""
         closure = self._closure(mod)
-        sight = self._sight(mod) if implementers else closure
+        sees = self._sees(mod) if implementers else closure.__contains__
         found = []
         for m in self._where.get(key, ()):
             qual = self._named[f"{m}:{key}"]
-            if m in closure or (m in sight and qual not in self._local):
+            if m in closure or (sees(m) and qual not in self._local):
                 found.append(qual)
         return found
 
@@ -286,7 +279,8 @@ class Index:
     def _find_homes(self, mod: str, cls: str) -> list[tuple[str, str]] | None:
         found: list[tuple[str, str]] = []
         if mod in self._classes.get(cls, ()):  # and the files it is declared or defined in beside this one
-            found = [(mod, cls), *((m, cls) for m in self._classes[cls] if m != mod and m in self._sight(mod))]
+            sees = self._sees(mod)
+            found = [(mod, cls), *((m, cls) for m in self._classes[cls] if m != mod and sees(m))]
         imported = self._imports[mod].get(cls)
         if imported:
             module, _, name = imported.rpartition(":")
@@ -299,8 +293,8 @@ class Index:
                     if m in self._classes.get(want, ()) or not self._exact[m]:  # exactly: no class, no home
                         found.append((m, want))
         elif not found:
-            sight = self._sight(mod)
-            found = [(m, cls) for m in self._classes.get(cls, ()) if m in sight]
+            sees = self._sees(mod)
+            found = [(m, cls) for m in self._classes.get(cls, ()) if sees(m)]
             if not found:
                 # A class no file of the project declares is a library's. One that is declared, but not where this
                 # module can see it, is only a library's if the language writes types exactly.
@@ -676,15 +670,15 @@ class Index:
         owner = name.rsplit(".", 1)[0]
         if cls and owner == cls and there == mod and not _alike(owner, base):
             return False
-        if not self._by_class[mod] or there == mod or there in self._reach(mod):
+        if not self._by_class[mod] or there == mod or there in self._reach(mod) or self._sees(mod)(there):
             return True
         return _alike(owner, base)
 
     def _reach(self, mod: str) -> frozenset[str]:
-        """The modules `mod` imports, and what its star imports make visible."""
+        """The modules `mod` imports by name."""
         found = self._reaches.get(mod)
         if found is None:
-            reach = set(self._sight(mod))
+            reach: set[str] = set()
             for value in self._imports[mod].values():
                 module, _, member = value.rpartition(":")
                 named = self._modules(self._join(module, member), mod) if member else []

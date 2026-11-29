@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import threading
+import time
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,29 @@ from changemap.readers.base import Func
 
 if TYPE_CHECKING:
     from tree_sitter import Node, Parser
+
+_deadline = 0.0  # time.monotonic() after which a parse gives up; 0 means no limit
+BUDGET = 3_000_000  # syntax nodes one file may have hashed (the largest real file measured needs 120,000)
+_work = 0  # nodes hashed since `limit` was last called
+
+
+class TooSlow(BaseException):  # not an Exception: a reader's `except Exception` must not swallow it
+    """A file took longer than the time it was given. A last resort: it depends on the machine."""
+
+
+class TooComplex(BaseException):
+    """A file has more syntax nodes than BUDGET. The same on every machine, unlike a time limit."""
+
+
+def limit(seconds: float | None) -> None:
+    """From now on, a parse that runs longer than `seconds` raises TooSlow. None lifts the limit."""
+    global _deadline, _work
+    _deadline = time.monotonic() + seconds if seconds else 0.0
+    _work = 0
+
+
+def _expired() -> bool:
+    return _deadline != 0.0 and time.monotonic() > _deadline
 
 
 def parser(language: str, package: str, entry: str = "language") -> Parser:
@@ -78,8 +102,10 @@ def digest(*nodes: Node, layout: frozenset[str] = frozenset()) -> str:
 def _subtree(node: Node, layout: frozenset[str], hashes: dict[int, bytes]) -> bytes:
     """What stands for one subtree: its tokens in order, or their hash once they are more than a hash is long.
     Parts that were already made are found in `hashes`."""
+    global _work
     if (found := hashes.get(node.id)) is not None:
         return found
+    seen = 0
     cursor = node.walk()
     open_: list[
         tuple[int, list[bytes]]
@@ -89,6 +115,13 @@ def _subtree(node: Node, layout: frozenset[str], hashes: dict[int, bytes]) -> by
         assert current is not None
         done = hashes.get(current.id)
         if done is None:
+            seen += 1
+            if not seen & 0xFFF:
+                _work += 4096
+                if _work > BUDGET:
+                    raise TooComplex
+                if _expired():
+                    raise TooSlow
             if "comment" in current.type or (not current.is_named and current.type in layout):
                 done = b""
             elif current.child_count == 0:
@@ -100,6 +133,9 @@ def _subtree(node: Node, layout: frozenset[str], hashes: dict[int, bytes]) -> by
                 done = current.type.encode() + b"\0"
         while True:  # `done` stands for the node the cursor is on: give it to the parent, move on
             if not open_:
+                _work += seen & 0xFFF
+                if _work > BUDGET:
+                    raise TooComplex
                 return done
             open_[-1][1].append(done)
             if cursor.goto_next_sibling():

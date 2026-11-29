@@ -324,10 +324,9 @@ def test_a_command_named_by_the_manifest_starts_a_flow(project: Project) -> None
 
 def test_generated_files_are_not_read(project: Project) -> None:
     base = project.commit({"a.py": "def f():\n    pass\n"})
-    head = project.commit({"a.py": "def f():\n    pass\n", "bundle.py": "x = [" + "1, " * 2_000 + "]\n"})
+    head = project.commit({"a.py": "def f():\n    pass\n", "bundle.py": "x = [" + "1, " * 4_000 + "]\n"})
     data = compare(project, base, head)
-    assert data["counts"]["new"] == 0 and data["skipped"] == 1
-    assert readers.looks_generated(b"a" * 2_001) and not readers.looks_generated(b"a\n" * 100)
+    assert data["counts"]["new"] == 0 and data["skipped"] == [{"path": "bundle.py", "why": "looks minified"}]
     assert json.dumps(data).count("1, 1, 1, 1") == 0
 
 

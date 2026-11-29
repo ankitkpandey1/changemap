@@ -19,6 +19,19 @@ def test_doctor_lists_what_a_bug_report_needs(run_cli: RunCli) -> None:
     assert "found (" in out
 
 
+def test_doctor_says_where_the_cache_is_and_can_empty_it(run_cli: RunCli) -> None:
+    from changemap.cache import Cache, Entry, cache_file
+
+    cache = Cache()
+    cache.put([("ab" * 20, "s", Entry(None, b"s", b"c"))])
+    cache.close()
+    code, out, _ = run_cli("doctor")
+    assert code == 0 and str(cache_file()) in out and "1 files read" in out
+    code, out, _ = run_cli("doctor", "--clear-cache")
+    assert "cleared" in out
+    assert "0 files read" in run_cli("doctor")[1]
+
+
 def test_doctor_fails_when_git_is_missing(monkeypatch: pytest.MonkeyPatch, run_cli: RunCli) -> None:
     monkeypatch.setenv("PATH", "")
     code, out, _ = run_cli("doctor")

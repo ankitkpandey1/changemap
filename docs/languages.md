@@ -64,7 +64,7 @@ Files: `.ts .tsx .mts .cts .js .jsx .mjs .cjs`.
   `client.post({ url: "/api/v1/items" })` link to the handler that carries that route, in any
   language. `${...}` in a template path is read as a path parameter.
 - Left out: test, spec, story and fixture files and folders, `.d.ts`, `.min.` files, generated
-  folders. Files over 2 MB, or with a line over 2,000 characters, are skipped.
+  folders. Files over 1.5 MB, marked as generated, or made of very long lines are skipped.
 - Misses: dynamic `require` and `import()`, routers mounted from another file (the prefix is
   not added), `tsconfig` `paths` and `package.json` `imports` (a `@scope/pkg` is matched by
   folder name only), values typed only by inference (`const x = a.b`, return types), objects
