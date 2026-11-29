@@ -121,11 +121,12 @@ class Repo:
     def changed_files(self, base: str, head: str) -> list[tuple[str, str, str, int, int]]:
         """Every file that differs, as (status, path, old path, lines added, lines removed). Status is A, D, M or R.
 
-        The lines are -1 when they are not known (a read without file contents)."""
-        names = self._out_raw("diff", "--name-status", "-z", "-M", base, head)
-        counts = self._out_raw("diff", "--numstat", "-z", "-M", base, head)
+        The lines are -1 when they are not known (a binary file, or a read without file contents)."""
+        revs = self._revs(base, head)
+        names = self._out_raw("diff", "--name-status", "-z", "-M", *revs)
+        counts = self._out_raw("diff", "--numstat", "-z", "-M", *revs)
         if not names:  # a copy without file contents (a remote read) cannot look for renames or count lines
-            names = self._out_raw("diff", "--name-status", "-z", "--no-renames", base, head)
+            names = self._out_raw("diff", "--name-status", "-z", "--no-renames", *revs)
             counts = ""  # the counts are then -1: not known
         rows: list[tuple[str, str, str, int, int]] = []
         words = names.split("\0")
@@ -138,7 +139,6 @@ class Repo:
             i += 3 if status in "RC" else 2
             head_row = sums[j] if j < len(sums) else None
             j += 3 if (head_row or "").endswith("\t") else 1  # a rename is "a\tr\t", old path, new path
-            unknown = head_row is None
             added, _, rest = (head_row or "").partition("\t")
             removed = rest.partition("\t")[0]
             rows.append(
@@ -146,11 +146,15 @@ class Repo:
                     "R" if status == "C" else status,
                     path,
                     old,
-                    -1 if unknown else int(added) if added.isdigit() else 0,
-                    -1 if unknown else int(removed) if removed.isdigit() else 0,
+                    int(added) if added.isdigit() else -1,  # git prints "-" for a binary file
+                    int(removed) if removed.isdigit() else -1,
                 )
             )
         return rows
+
+    def _revs(self, base: str, head: str) -> list[str]:
+        """The revisions `git diff` compares."""
+        return [base, head]
 
     def _out_raw(self, *args: str) -> str:
         done = self.git(*args)

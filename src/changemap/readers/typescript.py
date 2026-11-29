@@ -665,7 +665,7 @@ class _File:
             func = self._add(".".join(chain), ".".join(chain[:-1]) or None, value, node, extent, [])
             for other in chains[1:]:  # `res.contentType = res.type = function`: each name is a method
                 if other and (alias := [p for p in _member(other) if p != "prototype"]):
-                    self._alias(func, alias, chain)
+                    self._alias(func, alias)
         elif chain and value.type == "class":
             self._class(value, text(value.child_by_field_name("name")) or ".".join(chain), extent, [])
         elif chain and value.type == "object":
@@ -673,18 +673,13 @@ class _File:
         else:
             self._top_scan(node)
 
-    def _alias(self, func: Func, alias: list[str], chain: list[str]) -> None:
-        """A second name for `func`: a method of its own that does nothing but call the first."""
+    def _alias(self, func: Func, alias: list[str]) -> None:
+        """A second name for `func`: the same body under another name, with the very same calls."""
         owner = ".".join(alias[:-1]) or None
         if owner != func.cls:
             return  # `a.f = b.g = fn`: the first name is not a method of the same object
-        call = Call("attr", chain[-1], "self", func.line) if owner else Call("name", func.qual, None, func.line)
         qual = ".".join(alias)
-        self.funcs.append(
-            func._replace(
-                qual=qual, cls=owner, calls=[call], types={}, ret=None, shown=func.shown.replace(func.qual, qual, 1)
-            )
-        )
+        self.funcs.append(func._replace(qual=qual, cls=owner, shown=func.shown.replace(func.qual, qual, 1)))
 
     def _objects(self) -> None:
         """What the methods that are assigned to an object say about it: a function that has methods on its

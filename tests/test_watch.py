@@ -180,15 +180,29 @@ def test_new_untracked_file_is_picked_up_and_ids_follow_the_file(repo: Project, 
     stream.close()
 
 
-def test_ignored_and_other_files_do_not_trigger(repo: Project, start: Start) -> None:
+def test_ignored_files_do_not_trigger(repo: Project, start: Start) -> None:
     _, client = start()
     stream = client.stream(since=1)
     write(repo, "debug.log", "x")
     write(repo, "build/gen.py", "def g():\n    return 1\n")  # ignored source file
-    write(repo, "notes.txt", "no reader for this")
     time.sleep(0.4)  # many polls; nothing may come of them
     assert client.data()["watch"]["version"] == 1
     assert not [e for e in stream.events if e[0] == "build"]
+    stream.close()
+
+
+def test_files_without_a_reader_are_built_and_listed_as_also_changed(repo: Project, start: Start) -> None:
+    repo.commit({"README.md": "one\n", "old.txt": "gone\n"})
+    repo.git("branch", "-f", "main")
+    _, client = start()
+    stream = client.stream(since=1)
+    write(repo, "README.md", "one\ntwo\n")
+    stream.wait_for("build")
+    write(repo, "notes.txt", "a\nb\n")  # untracked
+    (repo.path / "old.txt").unlink()  # tracked, deleted
+    stream.wait_for("build", after=len(stream.events))
+    rows = {r["path"]: (r["state"], r["lines"]) for r in client.data()["other"]}
+    assert rows == {"README.md": ("changed", [1, 0]), "notes.txt": ("new", [2, 0]), "old.txt": ("deleted", [0, 1])}
     stream.close()
 
 

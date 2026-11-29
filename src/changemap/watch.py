@@ -41,7 +41,8 @@ class WorkingRepo(Repo):
     """A repository whose `WORKTREE` commit is the files on disk, uncommitted and untracked included.
 
     Every other commit is read from git as usual, so `pipeline.build(repo, base, WORKTREE)` works.
-    Only files some language reader reads are listed. Blob ids follow `git hash-object`, so a file
+    Only files some language reader reads are in its tree, but every file counts as a change.
+    Blob ids follow `git hash-object`, so a file
     that is the same as in a commit hits the parse cache.
     """
 
@@ -52,14 +53,14 @@ class WorkingRepo(Repo):
         self._on_disk: dict[str, str] = {}  # blob id -> path
 
     def stamps(self) -> dict[str, Stamp]:
-        """Time stamp and size of each readable source file now. Raises ChangemapError if git fails."""
+        """Time stamp and size of each file now, readable or not. Raises ChangemapError if git fails."""
         done = self.git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
         if done.returncode != 0:
             raise ChangemapError("Git could not list the files. If another git command is running, wait for it.")
         found: dict[str, Stamp] = {}
         for raw in done.stdout.split(b"\0"):
             name = os.fsdecode(raw)
-            if not name or readers.for_path(name) is None:
+            if not name:
                 continue
             try:
                 info = os.lstat(self.path / name)
@@ -75,6 +76,8 @@ class WorkingRepo(Repo):
         files: dict[str, str] = {}
         stale: list[str] = []
         for name, stamp in stamps.items():
+            if readers.for_path(name) is None:
+                continue
             known = self._stamps.get(name)
             if known and known[0] == stamp and now - stamp[0] > RECENT * 1e9:
                 files[name] = known[1]
@@ -105,6 +108,27 @@ class WorkingRepo(Repo):
             else:
                 out.update({n: _git_hash((self.path / n).read_bytes()) for n in crlf})
         return out
+
+    def _revs(self, base: str, head: str) -> list[str]:
+        return [base] if head == WORKTREE else [base, head]  # `git diff BASE` compares the files on disk
+
+    def changed_files(self, base: str, head: str) -> list[tuple[str, str, str, int, int]]:
+        rows = super().changed_files(base, head)
+        if head != WORKTREE:
+            return rows
+        done = self.git("ls-files", "-z", "--others", "--exclude-standard")
+        for raw in done.stdout.split(b"\0") if done.returncode == 0 else ():
+            name = os.fsdecode(raw)
+            if not name:
+                continue
+            try:
+                data = (self.path / name).read_bytes()
+            except OSError:
+                continue
+            binary = b"\0" in data[:8000]
+            lines = -1 if binary else data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+            rows.append(("A", name, "", lines, 0 if lines >= 0 else -1))
+        return rows
 
     def commit(self, ref: str) -> str:
         return ref if ref == WORKTREE else super().commit(ref)

@@ -51,7 +51,7 @@ Files: `.ts .tsx .mts .cts .js .jsx .mjs .cjs`.
 - Old-style JavaScript: an object whose functions are assigned (`app.use = function`,
   `Foo.prototype.use = function`) is a class, and `this.x()` in them is a call to its own
   method. Every name in `res.contentType = res.type = function` is a method (the later ones
-  call the first). `Object.create(Foo.prototype)`, `util.inherits(A, B)`, `Object.setPrototypeOf(a, b)`
+  have the same body and calls). `Object.create(Foo.prototype)`, `util.inherits(A, B)`, `Object.setPrototypeOf(a, b)`
   and mixins (`merge-descriptors`, `utils-merge`, `Object.assign(A.prototype, B.prototype)`)
   give an object the methods of its base. A function whose every `return` gives one class says
   so, so `const x = make()` is a `Foo` when `make` returns `new Foo()`; a name given a value
