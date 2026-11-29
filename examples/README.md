@@ -1,6 +1,6 @@
 # Examples
 
-Open either page in a browser. No server and no network are needed. On GitHub, use the Download
+Open any page in a browser. No server and no network are needed. On GitHub, use the Download
 button on the file's page, then open the downloaded file.
 
 ## `litestar-fullstack-react.html`
@@ -13,25 +13,45 @@ from it.
 
 The map starts at packages. Click one to open it into modules, a module into functions, a
 function to see its diff. "Summary" lists the parts of the change and "How it runs" lists the
-routes and event listeners with their steps, before and now. The reader totals on it are 243
-calls followed, 71 matched by name and 13 not followed.
+routes and event listeners with their steps, before and now. The reader totals on it are 136
+calls followed, 63 matched by name and 10 not followed (one source file could not be read, and
+the page says so).
 
 To make it again, from a clone of litestar-fullstack:
 
-    changemap ce750ec^ ce750ec --repo path/to/litestar-fullstack --out litestar-fullstack-react.html
+    changemap ce750ec~1 ce750ec --repo path/to/litestar-fullstack --out litestar-fullstack-react.html
 
-(`ce750ec` is the last commit of the pull request.) Or with no clone, which reads the pull
-request's current head and so may differ:
+(`ce750ec` is the last commit of the pull request. Run twice on the same commits, with the same
+changemap version, it writes the same file byte for byte.) Or with no clone, which reads the
+pull request's current head and so may differ:
 
     changemap https://github.com/litestar-org/litestar-fullstack/pull/237
 
 ## `plan.html`
 
 The plan view. It draws [`plan/plan.json`](../plan/plan.json), the plan this repository was
-built from, written before the code existed, on this repository's code at an early commit
-(`c010aae`). Dashed boxes are planned; green is to add, red to delete, amber to change. Open a
-box to accept, reject or ask a question about it, and turn on "Edit the plan" to change it.
+built from, written before the code existed, on this repository's code at `d38f6c3`, the last
+commit before the `changemap` command was written. (The page's title bar says "on c010aae"
+because that is the commit the plan file names as its base.) Dashed boxes are planned; green
+is to add, red to delete, amber to change. Open a box to accept, reject or ask a question about
+it, and turn on "Edit the plan" to change it.
 
-    changemap --plan plan/plan.json
+To make it again, from a clone of this repository at that commit:
+
+    git checkout d38f6c3
+    changemap --plan plan/plan.json --out plan.html
 
 (Run on today's code the plan draws differently, because much of it now exists.)
+
+## `plan-against-built.html`
+
+The same plan judged against what was built: `d38f6c3` to `883f6e7`, the commits that made the
+tool.
+
+    changemap --plan plan/plan.json d38f6c3 883f6e7 --out plan-against-built.html
+
+Each planned item shows as built or not found in the code, and the code that was built but never
+planned is listed. The result is plain and not flattering: the plan was written as a first
+guess, and the code was laid out differently (the plan puts the language readers in
+`changemap/extract/`; they ended up in `changemap/readers/`), so most planned modules show as
+"not found". Modules match by file path, so a renamed file is not found.

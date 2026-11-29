@@ -73,8 +73,8 @@ flows, the page) works on language-neutral records and knows no language.
   test, an example or a screenshot. Use public, permissively licensed projects or fixtures
   you wrote.
 - **Plain words** on every screen (Steve Krug, "Don't Make Me Think"). No marketing words.
-- **No model and no network** in the tool or the page. (The one exception is stated: fetching
-  from the git server you name, for `changemap URL` and `--remote`.)
+- **No model and no network** in the tool or the page. (The exceptions are stated: fetching
+  from the git server you name, for `changemap URL`, `--remote` and `changemap pr`, and `gh`.)
 - **No verdicts.** The tool shows; it does not judge.
 - **Say what it could not follow.** Never drop a call silently.
 - **No new dependency** without a reason in the pull request.

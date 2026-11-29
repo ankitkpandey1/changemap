@@ -28,10 +28,12 @@ file. It has no telemetry. On a local repository it makes no network request. It
 network only when you ask for it:
 
 - `changemap URL` and `changemap --remote` fetch from the git server you name, into a small
-  throwaway repository in your cache folder. For a GitHub or GitLab link they also ask that
-  site's web API once or twice for the title and the base commit, through `gh` if it is
-  installed.
-- `changemap pr` and `changemap feedback` use the `gh` tool.
+  throwaway repository in your cache folder (deleted after 30 days unused). For a pull request
+  link they also ask that site's web API once or twice for the title and the base commit,
+  through `gh` if it is installed. This works for GitHub, GitLab, Gitea, Forgejo, Codeberg,
+  Azure DevOps and Bitbucket Cloud.
+- `changemap pr` uses the `gh` tool if it is installed; without it, it fetches the pull request
+  from `origin` the same way. `changemap feedback` uses `gh`.
 - `changemap --watch` serves the page on `127.0.0.1` (your own machine) while it runs.
 
 The page makes no network request. Flags are kept in your browser's local storage.

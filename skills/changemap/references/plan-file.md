@@ -5,8 +5,8 @@ A plan file is JSON that says what you intend to build, before any code exists.
 claim; the page says so on screen. A full example is `plan/plan.json` in the changemap
 repository (the plan for building the tool itself).
 
-The plan view in the real page is not built yet. Check `changemap --help`. If `--plan` is
-missing or refused, say so and give the user the plan as a short list instead.
+`changemap --plan` needs a local repository. If it stops with a sentence, relay it, and give the
+user the plan as a short list instead.
 
 ## Shape
 

@@ -8,11 +8,12 @@
 **Code review for AI-written code.** `changemap` turns a pull request of 1,000 to 15,000
 lines into one offline HTML page: a map you click through, from packages to modules to
 functions, with Before, Now and What changed, per-function diffs, and the order things run in.
-It is a call-graph diff and PR visualisation made by a script. No model, no tokens, no network,
-no verdict. It also ships as an agent skill for Claude Code, Cursor, GitHub Copilot, Codex and
-any agent that reads [Agent Skills](https://agentskills.io).
+It is a call-graph diff and PR visualisation made by a script. Your code is sent nowhere, no
+model is used, no tokens are spent, and it gives no verdict. It works on a repository you have
+not cloned: give it a pull request address. It also ships as an agent skill for Claude Code,
+Cursor, GitHub Copilot, Codex and any agent that reads [Agent Skills](https://agentskills.io).
 
-![Opening a package, a module, a function diff and a flow in changemap, then flagging one](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/demo.gif)
+![Opening a package, a module and a function diff, switching to side by side, following a flow and flagging it in changemap](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/demo.gif)
 
 ## Install
 
@@ -21,20 +22,23 @@ any agent that reads [Agent Skills](https://agentskills.io).
 or `pipx install changemap`, or `pip install changemap`. Try it without installing:
 `uvx changemap`.
 
-Needs Python 3.10 or newer and `git`. The GitHub command-line tool `gh` is optional (for
-`changemap pr NUMBER`, for filing feedback, and it makes the web-address mode a little more
-reliable). No Node, Java, compiler or Graphviz needed.
+Needs Python 3.10 or newer and `git`. The GitHub command-line tool `gh` is optional: it is used
+for `changemap pr NUMBER` when present (without it changemap reads the pull request from
+`origin`), for filing feedback, and it makes the web-address mode a little more reliable. No
+Node, Java, compiler or Graphviz needed. `changemap doctor` checks git, Python, the language
+packages, `gh` and the cache folder.
 
 ## Quick start
 
-Try it on any public pull request, with no clone:
+**Works on a repository you have not cloned.** Give it the address of a pull request:
 
     changemap https://github.com/OWNER/REPO/pull/123 --open
 
 It fetches only the two commits and the source files it reads, from the git server, into a
-small throwaway folder in your cache. It works with a GitHub pull request or compare link, a
-GitLab merge request, and (as `changemap --remote URL BASE HEAD`) two commits on any git
-server. Private repositories work through your own git login.
+small throwaway folder in your cache (deleted after 30 days unused). It works with a pull
+request or compare link on GitHub, a merge request on GitLab, and pull requests on Gitea,
+Forgejo, Codeberg, Azure DevOps and Bitbucket Cloud. As `changemap --remote URL BASE HEAD` it
+reads two commits on any git server. Private repositories work through your own git login.
 
 Or, in a git repository, on the branch you want to understand:
 
@@ -44,7 +48,7 @@ That compares your branch with where it left the default branch, writes `changem
 prints the path and opens it. Other ways in:
 
     changemap BASE HEAD          # two commits or refs
-    changemap pr 123             # a GitHub pull request, from inside a clone (needs gh)
+    changemap pr 123             # a pull request, from inside a clone (uses gh; without it, reads origin)
     changemap --remote URL BASE HEAD   # two commits on any git server, no clone
     changemap --watch --open     # the working tree, redrawn as files change
 
@@ -68,7 +72,7 @@ exact lines only where you choose.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot-dark.png">
-  <img alt="changemap on a real pull request: a package opened to a function, with its diff and its callers" src="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot.png">
+  <img alt="changemap on a real pull request: a package opened to a function, with its signatures and a side-by-side diff" src="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot.png">
 </picture>
 
 - **A map you open in place.** Boxes are packages. Click one and it opens into its modules,
@@ -83,8 +87,10 @@ exact lines only where you choose.
   grey and counted.
 - **Flags.** Flag any box, arrow or flow and write a note. Copy the notes or download them as
   Markdown to give to the author or to an AI agent. They stay in your browser.
+- **Side by side.** A function's diff shows in one column or side by side. Code that moved
+  inside a function is tagged "moved to line N".
 - **Keys.** `/` searches, `Esc` returns to the whole picture, `j` and `k` go to the next or
-  previous changed function. Back and Forward work. Light and dark theme.
+  previous changed function, `?` lists every key. Back and Forward work. Light and dark theme.
 
 The flags export looks like this:
 
@@ -112,10 +118,10 @@ dashed line is a model's claim, not something computed.
       changemap --plan plan.json BASE HEAD
 
   Each planned item shows as built, not found in the code, and the code shows what was built
-  but never planned.
+  but never planned. For a pull request on a server, give its address instead of BASE HEAD.
 
 The plan file format is in [`SPEC.md`](https://github.com/ankitkpandey1/changemap/blob/main/SPEC.md)
-section 10. This repository's own plan is
+section 9. This repository's own plan is
 [`plan/plan.json`](https://github.com/ankitkpandey1/changemap/blob/main/plan/plan.json).
 
 ## Watch an agent work
@@ -137,11 +143,11 @@ wheels.
 
 | Language | Files | Reads | Entry points it finds |
 |---|---|---|---|
-| Python | `.py` | functions, methods, classes, imports, types from annotations and `x = Class()` | HTTP route decorators with a path (FastAPI, Flask, Litestar style), `task` and `shared_task`, event listeners, `emit` calls |
-| TypeScript, JavaScript | `.ts .tsx .mts .cts .js .jsx .mjs .cjs` | functions, arrow functions, classes, React components, imports, `this` calls | Express, Fastify, Hono and Koa style routes, NestJS decorators (routes, `@OnEvent`, `@Cron`), Next.js `route.ts` files, event handlers, workers |
-| Java | `.java` | classes, interfaces, enums, records, overloads, fields and constructors | Spring and JAX-RS routes, `@EventListener`, Kafka, Rabbit and JMS listeners, `@Scheduled`, `main` |
-| Rust | `.rs` | functions, `impl` and trait methods, inline modules, `use` paths | `.route(...)` registrations, `#[tauri::command]`, `main` |
-| C, C++ | `.c .h .cc .cpp .cxx .hpp .hh .hxx .ipp .inl` | functions, classes, constructors, headers paired with sources, `#include` | `main`, `Get`/`Post` style route registrations, callbacks given to `signal`, `atexit` and threads |
+| Python | `.py` | functions, methods, imports (star imports too), constants, types from annotations and `x = Class()` | HTTP route decorators with a path (FastAPI, Flask, Litestar style), `task` and `shared_task`, `listener("name")` event handlers, `emit` calls |
+| TypeScript, JavaScript | `.ts .tsx .mts .cts .js .jsx .mjs .cjs` | functions, arrow functions, classes and constructors, React components, ES and CommonJS imports, `export *`, `this` calls | Express, Fastify, Hono and Koa style routes (handlers in other files too), NestJS decorators (routes, `@OnEvent`, `@Cron`), Next.js `app/**/route.ts` and `pages/api` files, event handlers, `cron.schedule`, `new Worker` |
+| Java | `.java` | classes, interfaces, enums, records, overloads, fields, constructors, parent classes and interfaces, classes of the same package | Spring and JAX-RS routes, `@EventListener`, Kafka, Rabbit and JMS listeners, `@Scheduled`, `@Async`, `main` |
+| Rust | `.rs` | functions, `impl` and trait methods, inline modules, `use` paths and glob imports, `mod x;` | `.route(...)` registrations (handler in another file too), route attributes such as `#[get("/x")]`, `#[tauri::command]`, `main` |
+| C, C++ | `.c .h .cc .cpp .cxx .hpp .hh .hxx .ipp .inl` | functions, classes, constructors and destructors, headers paired with sources, `#include` | `main`, `Get`/`Post` style route registrations, callbacks given to `signal`, `atexit` and threads |
 | HTML templates | `.html .htm .jinja .jinja2 .njk` | pages, `{% block %}` and macros, `<template>`, inline `<script>` functions | forms, links, `hx-*` attributes and `fetch` calls that point at a route |
 
 Tests, generated and vendored code are left out. Details and limits for each language are in
@@ -159,8 +165,9 @@ three groups, and the page shows all three totals:
 - **Not followed.** Calls through values it cannot type, library calls that may run your code,
   and the like. They are counted and, per function, listed.
 
-On the public example above: 243 calls followed, 71 matched by name, 13 not followed. The same
-three numbers are in the data file. A missing arrow is not proof that no call exists. Read
+On the public example above: 136 calls followed, 63 matched by name, 10 not followed. They count
+the calls inside the functions the page draws; calls into libraries are not counted. The same
+three numbers are in the data file (`reader`). A missing arrow is not proof that no call exists. Read
 [`docs/how-it-works.md`](https://github.com/ankitkpandey1/changemap/blob/main/docs/how-it-works.md)
 for how the map is computed and where it is blind.
 
@@ -208,12 +215,14 @@ file, and labels it as written by a model.
 **Does my code leave my machine?** No. The command has no telemetry and sends your code
 nowhere. On a local repository it makes no network request at all. It talks to the network only
 when you ask: `changemap URL` and `--remote` fetch from the git server you name (and, for a
-GitHub or GitLab link, ask that site's web API once or twice for the title and the base),
-`changemap pr` and feedback use `gh`. The page makes no network request. Flags live in your
+pull request link, ask that site's web API once or twice for the title and the base, through
+`gh` if it is installed), `changemap pr` fetches from `origin` (through `gh` if installed), and
+feedback uses `gh`. The page makes no network request. Flags live in your
 browser's local storage.
 
-**Does it use an LLM?** No. The same two commits give the same page, byte for byte. Words on
-the page are short sentences computed from the code.
+**Does it use an LLM?** No. Words on the page are short sentences computed from the code. Run
+twice on the same two commits with the same changemap version, it wrote the same page and the
+same data file, byte for byte (checked with and without the cache).
 
 **Will it tell me the pull request is good or safe?** No. It shows. It gives no verdict, finds
 no bugs and makes no style comments. It says plainly what it could not follow.
@@ -238,12 +247,17 @@ delete the skill folder or run `claude plugin uninstall changemap@changemap`.
 ## Options
 
     changemap [BASE HEAD] [--out FILE] [--open] [--json FILE] [--repo DIR]
-              [--plan FILE] [--watch] [--port N] [--no-cache] [--version]
-    changemap pr NUMBER
-    changemap URL             # a GitHub pull request or compare link, or a GitLab merge request
+              [--remote URL] [--plan FILE] [--no-cache] [--watch] [--port N] [--version]
+    changemap pr NUMBER       # uses gh; without it, reads origin
+    changemap URL             # a pull request or compare link, or a merge request, with no clone
     changemap --remote URL BASE HEAD
-    changemap doctor          # checks git, Python, gh and the built page; prints versions
+    changemap --plan FILE [BASE HEAD | URL]
+    changemap --watch [BASE]
+    changemap doctor          # checks git, Python, the language packages, gh and the cache folder
     changemap feedback        # drafts an issue about changemap itself
+
+`changemap --help` lists every option. Exit codes: 0 the page was written, 1 `doctor` found a
+problem, 2 a plain error (the message says what to do) or a command typed wrong.
 
 ## Feedback
 

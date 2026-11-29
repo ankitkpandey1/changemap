@@ -5,7 +5,9 @@
 before any code, so every item is a claim.
 
 Draw it with `changemap --plan plan/plan.json`. [`examples/plan.html`](../examples/plan.html) is
-that plan drawn on this repository's code at an early commit. To see what was built against
+that plan drawn on this repository's code at `d38f6c3`, and
+[`examples/plan-against-built.html`](../examples/plan-against-built.html) is the plan judged
+against what was built. To see what was built against
 what was planned, give the two commits:
 
     changemap --plan plan/plan.json BASE HEAD
