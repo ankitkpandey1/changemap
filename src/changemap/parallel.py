@@ -30,7 +30,6 @@ SECONDS = 5.0  # the most one file may take
 SMALL = 48  # fewer files than this are read in this process
 CHUNK_FILES = 64
 CHUNK_BYTES = 1_500_000
-LATER = "\x01"  # in `used`: the file makes calls that are matched by more than a name
 
 COULD_NOT = "could not be parsed"
 TOO_SLOW = "took too long"
@@ -56,7 +55,7 @@ def read_file(path: str, data: bytes) -> Entry:
     why = _skip.of_content(data)
     reader = readers.for_path(path)
     if why or reader is None:
-        return Entry(why or COULD_NOT, None, None, "")
+        return Entry(why or COULD_NOT, None, None)
     try:
         with _time_limit(SECONDS):
             record = reader.parse(data)
@@ -64,12 +63,12 @@ def read_file(path: str, data: bytes) -> Entry:
     except ChangemapError:
         raise
     except ts.TooSlow:
-        return Entry(TOO_SLOW, None, None, "")
+        return Entry(TOO_SLOW, None, None)
     except Exception:  # a reader may fail in any way on a file it did not expect
-        return Entry(COULD_NOT, None, None, "")
+        return Entry(COULD_NOT, None, None)
     finally:
         ts.limit(None)
-    return Entry(None, *packed) if packed else Entry(COULD_NOT, None, None, "")
+    return Entry(None, *packed) if packed else Entry(COULD_NOT, None, None)
 
 
 @contextlib.contextmanager
@@ -101,8 +100,8 @@ _FUNCS = Record._fields.index("funcs")
 _ROUTES = Record._fields.index("routes")
 
 
-def pack(record: Record) -> tuple[bytes, bytes, str]:
-    """(definitions, what only linking needs, the names called) of a record, as marshal data and text. What
+def pack(record: Record) -> tuple[bytes, bytes]:
+    """(definitions, what only linking needs) of a record, as marshal data. What
     linking needs is the calls, the local types and the constants: the bulk of a file, and used only for the
     files that are linked."""
     bare = [tuple(f._replace(calls=[], types={})) for f in record.funcs]
@@ -111,7 +110,7 @@ def pack(record: Record) -> tuple[bytes, bytes, str]:
     fields[_FUNCS] = bare
     fields[_CONSTS] = {}
     fields[_ROUTES] = [(kind, label, tuple(call)) for kind, label, call in record.routes]
-    return marshal.dumps(_plain(fields), 4), marshal.dumps(linking, 4), _used(record)
+    return marshal.dumps(_plain(fields), 4), marshal.dumps(linking, 4)
 
 
 def _plain(value: Any) -> Any:
@@ -123,18 +122,6 @@ def _plain(value: Any) -> Any:
     if isinstance(value, tuple):
         return tuple(_plain(v) for v in value)
     return value
-
-
-def _used(record: Record) -> str:
-    """The names this file calls (and the events it emits), one per line, sorted. A call that is matched by
-    more than its name (a route, a loaded file) is marked with LATER."""
-    names: set[str] = set()
-    for func in record.funcs:
-        for call in func.calls:
-            names.add(call.name if call.kind in ("name", "attr") else LATER)
-    names.update(f"event {event}" for _, event, _ in record.emits)
-    names.update(call.name for _, _, call in record.routes)
-    return "\n".join(sorted(names))
 
 
 def unpack(skeleton: bytes, calls: bytes | None = None) -> Record:
@@ -234,7 +221,7 @@ def _pool(
                     if alone:
                         if len(chunk) == 1:
                             blob, path, _data = chunk[0]
-                            yield [(blob, stamp(path), Entry(COULD_NOT, None, None, ""))]
+                            yield [(blob, stamp(path), Entry(COULD_NOT, None, None))]
                         else:
                             later[:0] = [[job] for job in chunk]
                     break

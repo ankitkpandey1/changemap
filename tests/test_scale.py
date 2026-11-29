@@ -77,10 +77,9 @@ def test_what_the_cache_keeps_of_a_file_is_the_record(project: Project) -> None:
     assert reader is not None
     record = reader.parse(source)
     assert record is not None
-    skeleton, calls, used = parallel.pack(record)
+    skeleton, calls = parallel.pack(record)
     assert parallel.unpack(skeleton, calls) == record
     assert all(not f.calls for f in parallel.unpack(skeleton).funcs)
-    assert used.split("\n") == sorted({"getcwd", "helper"})
 
 
 def test_a_changed_reader_makes_only_its_language_be_read_again(

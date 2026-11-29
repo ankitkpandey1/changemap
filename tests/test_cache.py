@@ -106,7 +106,7 @@ def test_the_cache_is_trimmed_to_its_cap_and_keeps_what_was_used_last(monkeypatc
     monkeypatch.setenv("CHANGEMAP_CACHE_MAX_MB", "0.3")
     cache = cache_module.Cache()
     payload = b"x" * 2_000
-    rows = [(f"{i:040x}", "s", cache_module.Entry(None, payload, payload, "")) for i in range(400)]
+    rows = [(f"{i:040x}", "s", cache_module.Entry(None, payload, payload)) for i in range(400)]
     cache.put(rows)
     assert cache.size() > 600_000
     cache.close()

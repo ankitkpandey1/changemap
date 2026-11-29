@@ -204,7 +204,7 @@ def _read(
                 if entry.calls is not None and not cache.persistent:
                     kept[blob] = entry.calls
                 entries[blob] = entry._replace(calls=None)
-    entries.update({blob: Entry(parallel.COULD_NOT, None, None, "") for blob in absent})
+    entries.update({blob: Entry(parallel.COULD_NOT, None, None) for blob in absent})
     return entries, kept
 
 

@@ -3,8 +3,7 @@
 A blob id names the exact bytes of a file, so what was read from it never goes stale. What can go stale
 is the reader: each row carries the reader's stamp (`readers.stamp`), so a changed reader makes only the
 rows of its own language read again. Per blob the cache keeps the file's definitions (small, needed for
-every file of the project), its calls (large, needed only for files that are linked) and the names it
-calls (to find the files that call a changed function without reading any of them again).
+every file of the project) and what only linking needs: its calls, local types and constants (large).
 
 One SQLite file in WAL mode. Reads are bulk queries; writes are one transaction per batch. The file is
 trimmed to a size cap, least recently used rows first. The cache is only a speed-up: if it cannot be
@@ -23,7 +22,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
-FORMAT = 4  # the shape of a stored row; a new number starts a new file
+FORMAT = 5  # the shape of a stored row; a new number starts a new file
 CAP_MB = 1024  # the file is trimmed to this size; CHANGEMAP_CACHE_MAX_MB changes it
 TOUCH_AFTER = 3600  # seconds; a row read again within this time is not marked as used again
 CHUNK = 20_000 if sqlite3.sqlite_version_info >= (3, 32, 0) else 500  # how many `?` one statement may hold
@@ -35,7 +34,6 @@ class Entry(NamedTuple):
     why: str | None  # None when it was read; else the reason it is not (see readers._skip)
     skeleton: bytes | None  # the record without its calls
     calls: bytes | None  # the calls of each function (not returned by `lookup`)
-    used: str  # the names the file calls, one per line
 
 
 def cache_dir() -> Path:
@@ -94,7 +92,7 @@ class Cache:
             db.execute("PRAGMA synchronous=NORMAL")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS parsed (blob BLOB PRIMARY KEY, stamp TEXT NOT NULL, why TEXT,"
-                " skeleton BLOB, calls BLOB, used TEXT NOT NULL, seen INTEGER NOT NULL)"
+                " skeleton BLOB, calls BLOB, seen INTEGER NOT NULL)"
             )
             db.execute(
                 "CREATE TABLE IF NOT EXISTS results (key TEXT PRIMARY KEY, data BLOB NOT NULL, seen INTEGER NOT NULL)"
@@ -129,15 +127,15 @@ class Cache:
             for part in _chunks(ids):
                 marks = ",".join("?" * len(part))
                 rows = self._db.execute(
-                    f"SELECT blob, stamp, why, skeleton, used, seen FROM parsed WHERE blob IN ({marks})",
+                    f"SELECT blob, stamp, why, skeleton, seen FROM parsed WHERE blob IN ({marks})",
                     [bytes.fromhex(b) for b in part],
                 )
                 horizon = time.time() - TOUCH_AFTER
-                for raw, stamp, why, skeleton, used, seen in rows:
+                for raw, stamp, why, skeleton, seen in rows:
                     blob = raw.hex()
                     if stamp != wanted[blob]:
                         continue
-                    found[blob] = Entry(why, skeleton, None, used)
+                    found[blob] = Entry(why, skeleton, None)
                     if seen < horizon:
                         self._stale.append(raw)
         except sqlite3.Error:
@@ -202,8 +200,8 @@ class Cache:
         try:
             with self._db:
                 self._db.executemany(
-                    "INSERT OR REPLACE INTO parsed VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    ((bytes.fromhex(blob), stamp, e.why, e.skeleton, e.calls, e.used, now) for blob, stamp, e in rows),
+                    "INSERT OR REPLACE INTO parsed VALUES (?, ?, ?, ?, ?, ?)",
+                    ((bytes.fromhex(blob), stamp, e.why, e.skeleton, e.calls, now) for blob, stamp, e in rows),
                 )
         except sqlite3.Error:
             pass
