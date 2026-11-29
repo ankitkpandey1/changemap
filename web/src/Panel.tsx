@@ -295,11 +295,11 @@ function Overview({ data, go, lens }: Props) {
             </>
           ) : (
             <>
-              <h3>The change in {parts!.list.filter((p) => p.by !== "loose").length === 1 ? "one part" : `${parts!.list.filter((p) => p.by !== "loose").length} parts`}</h3>
+              <h3>The change in {parts!.list.filter((p) => p.by !== "loose").length === 1 ? "one part" : `${parts!.list.filter((p) => p.by !== "loose").length.toLocaleString()} parts`}</h3>
               <p className="mut small">
-                {parts!.total.toLocaleString()} functions · {parts!.list.filter((p) => p.by !== "loose").length} parts · {(parts!.total - parts!.inParts).toLocaleString()} on their own.{" "}
-                {parts!.inParts.toLocaleString()} of them are in a part: changed functions that call each other. The map draws the first parts, and the smaller ones in a grid below. Click one to open
-                it.
+                {parts!.total.toLocaleString()} functions · {parts!.list.filter((p) => p.by !== "loose").length.toLocaleString()} parts · {(parts!.total - parts!.inParts).toLocaleString()} on their
+                own. {parts!.inParts.toLocaleString()} of them are in a part: changed functions that call each other. The map draws the first parts, and the smaller ones in a grid below. Click one to
+                open it.
               </p>
             </>
           )}
@@ -481,33 +481,51 @@ function LinkView({ data, arrow, go }: Props) {
   );
 }
 
+let lastHits: { data: Data; q: string; hits: { mods: string[]; fns: { id: string; index: number; name: string }[] } } | null = null;
+/** The modules and changed functions whose name has the words typed. The last search is kept: the map and the panel both ask for it. */
 export function searchHits(data: Data, q: string) {
+  if (lastHits && lastHits.data === data && lastHits.q === q) return lastHits.hits;
   const s = q.toLowerCase();
   const mods = Object.keys(data.mods).filter((id) => data.mods[id].name.toLowerCase().includes(s));
   const fns = Object.entries(data.mods).flatMap(([id, m]) => m.fns.map((f, index) => ({ id, index, name: f.name })).filter((f) => f.name.toLowerCase().includes(s)));
-  return { mods, fns };
+  lastHits = { data, q, hits: { mods, fns } };
+  return lastHits.hits;
 }
 
-/** Function matches drawn at first. */
+/** Matches drawn at first, and how many more each click on "Show more" adds: a huge change can match tens of thousands. */
 const SHOWN = 40;
+const MORE = 200;
 
 function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: string } }) {
   const { mods, fns } = searchHits(data, view.q);
-  // the reader asks for the rest of one search; a new search starts short again
-  const [all, setAll] = useState<string | null>(null);
-  const shown = all === view.q ? fns : fns.slice(0, SHOWN);
+  // the reader asks for more of one search; a new search starts short again
+  const [more, setMore] = useState<{ q: string; mods: number; fns: number }>({ q: view.q, mods: 0, fns: 0 });
+  const extra = more.q === view.q ? more : { q: view.q, mods: 0, fns: 0 };
+  const shownMods = mods.slice(0, SHOWN + extra.mods);
+  const shown = fns.slice(0, SHOWN + extra.fns);
+  const rest = (n: number) => (n <= MORE ? `Show the rest (${n.toLocaleString()} more)` : `Show ${MORE} more of the other ${n.toLocaleString()}`);
   return (
     <>
       <h2>Found “{view.q}”</h2>
       {!mods.length && !fns.length && <p className="mut">Nothing in this change has that name.</p>}
       {mods.length > 0 && <h3>Modules</h3>}
-      {mods.map((id) => (
+      {mods.length > shownMods.length && (
+        <p className="mut small">
+          {shownMods.length} of {mods.length.toLocaleString()} modules. Type more of the name to narrow it down.
+        </p>
+      )}
+      {shownMods.map((id) => (
         <ModRow key={id} data={data} id={id} go={go} />
       ))}
+      {mods.length > shownMods.length && (
+        <button className="btn" onClick={() => setMore({ ...extra, mods: extra.mods + MORE })}>
+          {rest(mods.length - shownMods.length)}
+        </button>
+      )}
       {fns.length > 0 && <h3>Functions that changed</h3>}
       {fns.length > shown.length && (
         <p className="mut small">
-          {shown.length} of {fns.length} functions.
+          {shown.length} of {fns.length.toLocaleString()} functions.
         </p>
       )}
       {shown.map((f) => (
@@ -517,8 +535,8 @@ function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: str
         </Row>
       ))}
       {fns.length > shown.length && (
-        <button className="btn" onClick={() => setAll(view.q)}>
-          Show the rest ({fns.length - shown.length} more)
+        <button className="btn" onClick={() => setMore({ ...extra, fns: extra.fns + MORE })}>
+          {rest(fns.length - shown.length)}
         </button>
       )}
     </>

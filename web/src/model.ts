@@ -218,9 +218,14 @@ export function tally(mods: Mod[]) {
   return c;
 }
 
+const packagesCache = new WeakMap<Data, Map<string, string[]>>();
+/** The modules of each package. The answer is kept and shared: read it, do not change it. */
 export function packages(data: Data) {
+  const hit = packagesCache.get(data);
+  if (hit) return hit;
   const out = new Map<string, string[]>();
-  for (const [id, m] of Object.entries(data.mods)) if (m.group) out.set(m.group, [...(out.get(m.group) ?? []), id]);
+  for (const [id, m] of Object.entries(data.mods)) if (m.group) (out.get(m.group) ?? out.set(m.group, []).get(m.group)!).push(id);
+  packagesCache.set(data, out);
   return out;
 }
 
@@ -287,6 +292,9 @@ export interface VNode {
   small?: boolean;
   /** by part: the folder a smaller part is grouped under */
   folder?: string;
+  /** by part, when not every smaller part is drawn: how many there are, and how many in this one's folder */
+  smallTotal?: number;
+  folderTotal?: number;
 }
 
 /** What is on the map for a set of opened boxes. Everything from both sides is included, so the layout is shared. */
@@ -375,8 +383,21 @@ const holds = (data: Data, box: string, inner: string) => {
   return isPkg(box) && !isPkg(inner) && data.mods[mod]?.group === box.slice(2);
 };
 
-/** Calls rolled up to the boxes that are on the map. */
+const arrowCache = new WeakMap<Data, WeakMap<Set<string>, Map<Mode, Arrow[]>>>();
+/**
+ * Calls rolled up to the boxes that are on the map. The answer for one set of open boxes is kept: the page asks for it
+ * many times in one drawing, and on a very large change working it out takes a good part of a second.
+ * The list is shared, so read it and do not change it.
+ */
 export function arrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
+  const byOpen = arrowCache.get(data) ?? arrowCache.set(data, new WeakMap()).get(data)!;
+  const byMode = byOpen.get(open) ?? byOpen.set(open, new Map()).get(open)!;
+  let made = byMode.get(mode);
+  if (!made) byMode.set(mode, (made = rollUp(data, open, mode)));
+  return made;
+}
+
+function rollUp(data: Data, open: Set<string>, mode: Mode): Arrow[] {
   if (open.has(BY_PART)) return partArrows(data, open, mode);
   const out = new Map<string, Arrow>();
   for (const c of allCalls(data)) {

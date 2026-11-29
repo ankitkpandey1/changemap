@@ -34,7 +34,7 @@ export interface Placed {
   routes: Record<string, Route>;
   /** the boxes that were open when this was made */
   open: Set<string>;
-  /** arrows between the functions of a big part: routed here without the layout engine, and drawn quietly */
+  /** arrows of a crowded picture that are not the strongest of either box: routed here without the layout engine, and drawn only with a box under the pointer or the picked box */
   plain: Set<string>;
   /** by part: the arrows between parts that are drawn at rest, the strongest two of each part; the others come with the box under the pointer */
   rest?: Set<string>;
@@ -167,12 +167,14 @@ const touch = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < 
  * Put the words of each arrow on a straight run of its own line, where they touch no box,
  * no other arrow and no other words. A run that is long enough is tried first, in the middle.
  */
-function placeLabels(routes: Placed["routes"], words: Record<string, string>, boxes: Record<string, Rect & { leaf: boolean }>) {
+function placeLabels(routes: Placed["routes"], words: Record<string, string>, boxes: Record<string, Rect & { leaf: boolean }>, quiet: Set<string> = new Set()) {
   const runs = (id: string) => routes[id].points.slice(1).map((q, i) => [routes[id].points[i], q] as const);
-  const lines = Object.keys(routes).map((id) => ({
-    id,
-    rects: runs(id).map(([a, b]) => ({ x: Math.min(a.x, b.x) - 3, y: Math.min(a.y, b.y) - 3, w: Math.abs(a.x - b.x) + 6, h: Math.abs(a.y - b.y) + 6 })),
-  }));
+  // the arrows that are drawn at rest; the quiet ones come a few at a time and are not in the way
+  const lines: { id: string; r: Rect }[] = [];
+  for (const id of Object.keys(routes)) {
+    if (quiet.has(id)) continue;
+    for (const [a, b] of runs(id)) lines.push({ id, r: { x: Math.min(a.x, b.x) - 3, y: Math.min(a.y, b.y) - 3, w: Math.abs(a.x - b.x) + 6, h: Math.abs(a.y - b.y) + 6 } });
+  }
   const solid = Object.values(boxes)
     .filter((b) => b.leaf)
     .map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h }));
@@ -180,6 +182,12 @@ function placeLabels(routes: Placed["routes"], words: Record<string, string>, bo
   for (const id of Object.keys(words).sort()) {
     if (!routes[id]) continue;
     const w = labelWidth(words[id]);
+    const mid = runs(id).sort(([a, b], [c, d]) => Math.hypot(d.x - c.x, d.y - c.y) - Math.hypot(b.x - a.x, b.y - a.y))[0];
+    const middle = { x: (mid[0].x + mid[1].x) / 2, y: (mid[0].y + mid[1].y) / 2 };
+    if (quiet.has(id)) {
+      routes[id].label = middle;
+      continue;
+    }
     const spots = runs(id)
       .map(([a, b]) => ({ len: Math.hypot(b.x - a.x, b.y - a.y), flat: a.y === b.y, a, b }))
       .sort((p, q) => q.len - p.len)
@@ -189,12 +197,14 @@ function placeLabels(routes: Placed["routes"], words: Record<string, string>, bo
     // what a spot costs: boxes and other words are worse than crossing another arrow
     const cost = (c: Pt) => {
       const r = { x: c.x - w / 2 - 3, y: c.y - LABEL_H / 2 - 3, w: w + 6, h: LABEL_H + 6 };
-      const n = (os: Rect[]) => os.filter((o) => touch(r, o)).length;
-      return 100 * (n(solid) + n(placed)) + n(lines.filter((l) => l.id !== id).flatMap((l) => l.rects));
+      let [hard, soft] = [0, 0];
+      for (const o of solid) if (touch(r, o)) hard++;
+      for (const o of placed) if (touch(r, o)) hard++;
+      for (const l of lines) if (l.id !== id && touch(r, l.r)) soft++;
+      return 100 * hard + soft;
     };
-    const mid = runs(id).sort(([a, b], [c, d]) => Math.hypot(d.x - c.x, d.y - c.y) - Math.hypot(b.x - a.x, b.y - a.y))[0];
     const costs = spots.map(cost);
-    const at = spots[costs.indexOf(Math.min(...costs))] ?? { x: (mid[0].x + mid[1].x) / 2, y: (mid[0].y + mid[1].y) / 2 };
+    const at = spots[costs.indexOf(Math.min(...costs))] ?? middle;
     routes[id].label = at;
     placed.push({ x: at.x - w / 2, y: at.y - LABEL_H / 2, w, h: LABEL_H });
   }
@@ -304,6 +314,22 @@ async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode
   top.forEach(note);
   links.sort((a, b) => (order.get(a.s) ?? 0) - (order.get(b.s) ?? 0) || (order.get(b.t) ?? 0) - (order.get(a.t) ?? 0));
 
+  // A crowded picture: with hundreds of arrows the layout engine takes minutes and the result is a mat of lines.
+  // The strongest arrows of each box shape the layers and are drawn; the others are routed here and come with a box.
+  const plain = new Set<string>();
+  if (links.length > CROWDED) {
+    const weight = (a: Arrow) => a.added + a.gone + a.kept;
+    const kept = new Map<string, number>();
+    for (const a of [...links].sort((p, q) => weight(q) - weight(p) || p.id.localeCompare(q.id))) {
+      if ((kept.get(a.s) ?? 0) >= STRONGEST && (kept.get(a.t) ?? 0) >= STRONGEST) plain.add(a.id);
+      else {
+        kept.set(a.s, (kept.get(a.s) ?? 0) + 1);
+        kept.set(a.t, (kept.get(a.t) ?? 0) + 1);
+      }
+    }
+  }
+  const shaping = links.filter((l) => !plain.has(l.id));
+
   const parts = await Promise.all(
     [...new Set(top.map((n) => find(n.id)))].map(
       (r) =>
@@ -327,7 +353,7 @@ async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode
             "elk.aspectRatio": "1.7",
           },
           children: top.filter((n) => find(n.id) === r).map((n) => elkNode(n, data)),
-          edges: [...links.map((l) => ({ id: l.id, sources: [l.s], targets: [l.t], home: l.s })), ...grid.map((g) => ({ ...g, home: g.sources[0] }))]
+          edges: [...shaping.map((l) => ({ id: l.id, sources: [l.s], targets: [l.t], home: l.s })), ...grid.map((g) => ({ ...g, home: g.sources[0] }))]
             .filter((l) => find(home.get(l.home)!) === r)
             .map(({ id, sources, targets }) => ({ id, sources, targets })),
         }) as unknown as Promise<Laid>,
@@ -394,11 +420,51 @@ async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode
     );
     for (const [id, points] of around) routes[id] = { points, round: 10 };
   }
+  if (plain.size) {
+    const parents = new Set(Object.values(boxes).map((b) => b.parent));
+    const leaf = Object.fromEntries(Object.entries(where).filter(([id]) => !parents.has(id) && !open.has(id)));
+    // these come a few at a time, with one box: a plain elbow each, since finding a way round every box for hundreds of them takes many seconds
+    for (const k of links) if (plain.has(k.id) && leaf[k.s] && leaf[k.t]) routes[k.id] = { points: elbow(leaf[k.s], leaf[k.t]), round: 10 };
+  }
   const words = Object.fromEntries(links.map((l) => [l.id, arrowWords(l)]).filter(([, w]) => w));
-  placeLabels(routes, words, Object.fromEntries(Object.entries(where).map(([id, b]) => [id, { ...b, leaf: !open.has(id) }])));
-  return { boxes, routes, open, plain: new Set() };
+  placeLabels(routes, words, Object.fromEntries(Object.entries(where).map(([id, b]) => [id, { ...b, leaf: !open.has(id) }])), plain);
+  return { boxes, routes, open, plain };
 }
 
+/** A line from the side of one box to the side of another with two bends. It does not look for a way round the boxes between. */
+function elbow(s: Rect, t: Rect): Pt[] {
+  const [sy, ty] = [s.y + s.h / 2, t.y + t.h / 2];
+  if (s.x + s.w + 24 <= t.x) {
+    const mx = (s.x + s.w + t.x) / 2;
+    return [
+      { x: s.x + s.w, y: sy },
+      { x: mx, y: sy },
+      { x: mx, y: ty },
+      { x: t.x, y: ty },
+    ];
+  }
+  if (t.x + t.w + 24 <= s.x) {
+    const mx = (t.x + t.w + s.x) / 2;
+    return [
+      { x: s.x, y: sy },
+      { x: mx, y: sy },
+      { x: mx, y: ty },
+      { x: t.x + t.w, y: ty },
+    ];
+  }
+  // one above the other: out of the right side of both
+  const out = Math.max(s.x + s.w, t.x + t.w) + 26;
+  return [
+    { x: s.x + s.w, y: sy },
+    { x: out, y: sy },
+    { x: out, y: ty },
+    { x: t.x + t.w, y: ty },
+  ];
+}
+
+/** More arrows than this between the boxes of one picture and it is crowded: only the strongest of each box are drawn at rest. */
+const CROWDED = 160;
+const STRONGEST = 2;
 const PART_W = 290;
 /** The card of a smaller part. */
 const SMALL_W = 236;
@@ -543,11 +609,22 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
     for (const n of smalls) (folders.get(n.folder ?? "other") ?? folders.set(n.folder ?? "other", []).get(n.folder ?? "other")!).push(n);
     const order = [...folders].sort((p, q) => q[1].length - p[1].length || p[0].localeCompare(q[0]));
     y += alone.length || wired.length ? rowH + 90 : 0;
-    headings.push({ x: 0, y, w: wide, text: `${smalls.length} smaller part${smalls.length === 1 ? "" : "s"}`, level: 1 });
+    const all = smalls.find((n) => n.smallTotal)?.smallTotal ?? smalls.length;
+    headings.push({
+      x: 0,
+      y,
+      w: wide,
+      text:
+        all > smalls.length
+          ? `${all.toLocaleString()} smaller parts · the ${smalls.length} biggest are drawn. Search and By folder reach the others.`
+          : `${smalls.length} smaller part${smalls.length === 1 ? "" : "s"}`,
+      level: 1,
+    });
     y += 44;
     const cols = Math.max(1, Math.floor((wide + 16) / (SMALL_W + 16)));
     for (const [name, list] of order) {
-      headings.push({ x: 0, y, w: wide, text: `${name} · ${list.length}`, level: 2 });
+      const inFolder = list[0]?.folderTotal ?? list.length;
+      headings.push({ x: 0, y, w: wide, text: inFolder > list.length ? `${name} · ${list.length} of ${inFolder.toLocaleString()}` : `${name} · ${list.length}`, level: 2 });
       y += 30;
       list.forEach((n, i) => at.set(n.id, { x: (i % cols) * (SMALL_W + 16), y: y + Math.floor(i / cols) * (SMALL_H + 14) }));
       y += Math.ceil(list.length / cols) * (SMALL_H + 14) + 22;

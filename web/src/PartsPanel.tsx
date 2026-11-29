@@ -101,13 +101,16 @@ export function PartCard({ p, go }: { p: Part; go: Props["go"] }) {
 /** The parts, in the order the map draws them. The ones the agent says are mechanical are folded at the bottom. */
 export function PartsList({ data, agent, go }: { data: Data; agent: boolean; go: Props["go"] }) {
   const parts = partsOf(data, agent);
-  const [all, setAll] = useState(false);
+  const [extra, setExtra] = useState(0);
   if (!parts) return null;
   const main = parts.list.filter((p) => !p.skim);
   const skim = parts.list.filter((p) => p.skim);
   // the map has every part; the list beside it starts with the first ones, so the panel is not screens long
   const first = data.plan && !data.built ? 12 : 8;
-  const shown = all || main.length <= first + 2 ? main : main.slice(0, first);
+  // a very large change has thousands of parts: the list grows a screenful or two at a time, never all at once
+  const STEP = 50;
+  const shown = main.length <= first + 2 ? main : main.slice(0, first + extra);
+  const left = main.length - shown.length;
   return (
     <>
       <div className="cards">
@@ -116,8 +119,8 @@ export function PartsList({ data, agent, go }: { data: Data; agent: boolean; go:
         ))}
       </div>
       {shown.length < main.length && (
-        <button className="more" onClick={() => setAll(true)}>
-          Show the other {main.length - shown.length} parts
+        <button className="more" onClick={() => setExtra(extra + STEP)}>
+          {left <= STEP ? `Show the other ${left} part${left === 1 ? "" : "s"}` : `Show ${STEP} more of the other ${left.toLocaleString()} parts`}
         </button>
       )}
       {skim.length > 0 && (

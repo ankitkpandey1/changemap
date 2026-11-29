@@ -252,7 +252,8 @@ export function focusOf(data: Data, open: Set<string>, { view, mode }: Loc): Set
       return s;
     case "search": {
       const hits = searchHits(data, view.q);
-      if (by) inParts((m) => hits.mods.includes(m));
+      const hitMods = new Set(hits.mods);
+      if (by) inParts((m) => hitMods.has(m));
       else for (const id of hits.mods) s.add(modBox(id));
       for (const f of hits.fns) s.add(rep(data, open, f.id, f.name));
       return s;

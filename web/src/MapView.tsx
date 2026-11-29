@@ -677,9 +677,7 @@ export function MapView({
     const drawn = (a: ReturnType<typeof arrows>[number]): boolean =>
       partsLens && between(a)
         ? lit0(a) || picked === a.id || (rest.has(a.id) && topOf(layout, a.s) !== LOOSE && topOf(layout, a.t) !== LOOSE)
-        : (!calm && !layout.plain.has(a.id)) ||
-          a.added > 0 ||
-          a.gone > 0 ||
+        : (!layout.plain.has(a.id) && (!calm || a.added > 0 || a.gone > 0)) ||
           picked === a.id ||
           (a.s === picked && around.next.has(a.t)) ||
           [picked, hover].some((x) => x && (a.s === x || a.t === x)) ||

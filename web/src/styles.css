@@ -1389,6 +1389,18 @@ aside {
   font-size: 13px;
 }
 
+/* a plain sentence about what the map leaves out, beside the pills */
+.map-note {
+  pointer-events: auto;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--mut);
+  font-size: 13px;
+  line-height: 1.3;
+}
+
 /* answering */
 .answer {
   margin: 14px 0;

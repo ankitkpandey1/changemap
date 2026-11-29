@@ -330,21 +330,53 @@ function partChildren(data: Data, p: Part): VNode[] {
     .map((mod) => ({ id: mod, kind: "mod" as const, label: data.mods[mod].leaf || data.mods[mod].name, open: true, children: by.get(mod)! }));
 }
 
+/** The map draws at most this many of the smaller parts, the biggest first; a change of a million lines has tens of thousands. */
+export const SMALL_DRAWN = 150;
+
+const smallCache = new WeakMap<object, { drawn: Set<string>; total: number; folders: Map<string, number> }>();
+/** Which smaller parts are drawn, how many there are, and how many each folder has. */
+function smallsOf(data: Data, parts: NonNullable<ReturnType<typeof partsOf>>) {
+  let got = smallCache.get(parts);
+  if (!got) {
+    const smalls = parts.list.filter((p) => p.small);
+    const folders = new Map<string, number>();
+    if (smalls.length > SMALL_DRAWN) for (const p of smalls) folders.set(folderOf(data, p.mods) ?? "other", (folders.get(folderOf(data, p.mods) ?? "other") ?? 0) + 1);
+    const drawn = new Set(
+      smalls.length > SMALL_DRAWN
+        ? [...smalls]
+            .sort((a, b) => b.fns.length - a.fns.length)
+            .slice(0, SMALL_DRAWN)
+            .map((p) => p.id)
+        : smalls.map((p) => p.id),
+    );
+    got = { drawn, total: smalls.length, folders };
+    smallCache.set(parts, got);
+  }
+  return got;
+}
+
 export function partsTree(data: Data, open: Set<string>): VNode[] {
   const parts = partsOf(data, !open.has(NO_AGENT));
   if (!parts) return [];
-  return parts.list.map((p) => {
+  const smalls = smallsOf(data, parts);
+  const out: VNode[] = [];
+  for (const p of parts.list) {
     const isOpen = open.has(p.id);
-    return {
+    // past the limit a smaller part is drawn only while it is open: search and the panel still reach it
+    if (p.small && !isOpen && !smalls.drawn.has(p.id)) continue;
+    const folder = p.small ? folderOf(data, p.mods) : undefined;
+    out.push({
       id: p.id,
       kind: "part",
       label: p.title,
       open: isOpen,
       children: isOpen ? partChildren(data, p) : [],
       small: p.small,
-      folder: p.small ? folderOf(data, p.mods) : undefined,
-    };
-  });
+      folder,
+      ...(p.small && smalls.total > smalls.drawn.size ? { smallTotal: smalls.total, folderTotal: smalls.folders.get(folder ?? "other") } : {}),
+    });
+  }
+  return out;
 }
 
 /** The box a function is drawn in: itself while its part is open, else the part. */
