@@ -1,7 +1,7 @@
 {
   "name": "changemap",
   "description": "changemap: a clickable map of what a pull request changed, made by a script with no model.",
-  "owner": { "name": "The changemap authors" },
+  "owner": { "name": "ankitkpandey1" },
   "plugins": [
     {
       "name": "changemap",

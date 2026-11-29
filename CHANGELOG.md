@@ -28,21 +28,27 @@ First release.
   (`changemap BASE HEAD`), a GitHub pull request (`changemap pr NUMBER`), a plan file
   (`--plan`), or the working tree (`--watch`). Options: `--out`, `--open`, `--json`, `--repo`,
   `--port`, `--no-cache`, `--version`. Commands: `doctor` and `feedback`.
-- Pull requests by web address, with no clone: `changemap URL` for a GitHub pull request or
-  compare link or a GitLab merge request, and `changemap --remote URL BASE HEAD` for two
-  commits on any git server.
+- Pull requests by web address, with no clone: `changemap URL` for a pull request or compare
+  link on GitHub, or a merge or pull request on GitLab, Gitea, Forgejo, Codeberg, Azure DevOps
+  or Bitbucket Cloud, and `changemap --remote URL BASE HEAD` for two commits on any git
+  server. `changemap pr NUMBER` uses `gh` if it is installed and otherwise reads `origin`.
+  `--plan FILE URL` judges a plan against a pull request on a server. `changemap doctor` also
+  checks the language packages and the cache folder.
 - Six language readers: Python (standard library `ast`), TypeScript and JavaScript, Java, Rust,
   C and C++, and HTML templates (tree-sitter). Entry points found: routes, background tasks,
-  event listeners, commands and `main`.
+  event listeners, commands (also argparse sub-commands and `[project.scripts]`) and `main`.
 - The page: a map that opens in place from packages to modules to functions; Before, Now and
   What changed on one layout; per-function diffs with line numbers and a whole-file tab; ordered
   "how it runs" flows, before and now; flags with Markdown export; search, keys, Back and
-  Forward, light and dark theme; the totals of calls followed, matched by name and not followed.
+  Forward, light and dark theme; the totals of calls followed, matched by name and not followed (counted over the functions the map
+  draws, and the data says so in `reader.scope`).
 - Plan view: draw a plan on today's code; accept, reject or ask on each item; edit the plan;
   copy the answers back to the AI; and `--plan FILE BASE HEAD` to compare the plan with what
   was built (built, not found in the code, built but not planned).
 - `--watch`: serve the working tree on `127.0.0.1`; the open page redraws as files change and
   marks what just changed.
+- Side-by-side diffs, code that moved inside a function tagged as moved, a list of keys (`?`),
+  and a page that stays usable on very large maps.
 - A parse cache keyed by git blob id, so a second run re-reads only what changed.
 - The agent skill `skills/changemap/` (Agent Skills format) and the Claude Code plugin in
   `.claude-plugin/`.

@@ -1182,6 +1182,7 @@ class RustReader:
     extensions: tuple[str, ...] = (".rs",)
     builtins: frozenset[str] = BUILTINS
     exact_types = True
+    named_receivers = False
 
     def is_test(self, path: str) -> bool:
         return any(f"/{d}/" in "/" + path for d in ("tests", "benches"))

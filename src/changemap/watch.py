@@ -317,8 +317,8 @@ class Watcher:
             self._problem(f"changemap could not rebuild ({type(crash).__name__}). Save the file again.")
             return
         data["hsha"] = WORKTREE
-        skipped = int(data.get("skipped", 0))
-        if not first and skipped > int(hub.data.get("skipped", 0)):
+        skipped = len(data.get("skipped", ()))
+        if not first and skipped > len(hub.data.get("skipped", ())):
             self._problem(self._unreadable(sorted(changed)))
             return
         at = _now()

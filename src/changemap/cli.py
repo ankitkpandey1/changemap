@@ -96,7 +96,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
         if args[:1] == ["doctor"]:
-            return _doctor()
+            return _doctor("--clear-cache" in args[1:])
         if args[:1] == ["feedback"]:
             return _feedback(args[1:])
         return _compare(_parser().parse_args(args))
@@ -107,8 +107,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 130
 
 
-def _doctor() -> int:
-    text, ok = doctor.report()
+def _doctor(clear_cache: bool = False) -> int:
+    text, ok = doctor.report(clear_cache=clear_cache)
     print(text)
     return 0 if ok else 1
 
@@ -163,8 +163,9 @@ def _compare(args: argparse.Namespace) -> int:
     print(said, file=sys.stderr)
     for note in data.get("flow_notes", []):
         print(note, file=sys.stderr)
-    if data.get("skipped"):
-        print(f"Skipped {data['skipped']} source file(s) that could not be read; the page says so.", file=sys.stderr)
+    skipped = data.get("skipped")
+    if isinstance(skipped, list) and skipped:
+        print(f"Skipped {len(skipped)} source file(s) that were not read; the page lists them.", file=sys.stderr)
     print(out.resolve(), file=sys.stderr if str(args.outline) == "-" else sys.stdout)
     if args.open:
         webbrowser.open(out.resolve().as_uri())

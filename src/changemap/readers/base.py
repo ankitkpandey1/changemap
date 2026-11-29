@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from typing import Any, NamedTuple, Protocol
 
+UNKNOWN = "?"  # in `types`: a value whose class the code does not say; calls on it are missed, never guessed
+UNKNOWN = "?"  # in `types`: a value whose class the code does not say; calls on it are missed, never guessed
 MODULE = "<module>"  # the qual of the function that holds a file's top-level statements, when they make calls
 ANY_METHOD = "ANY"  # the method of a route label that answers every HTTP method: "ANY /x"
 ENTRY_KINDS = ("route", "task", "event", "main", "command")
@@ -52,7 +54,8 @@ class Func(NamedTuple):
     end: int
     entry: tuple[str, str] | None  # (kind in ENTRY_KINDS, label); a label is unique in its module
     calls: list[Call]
-    # local name -> class name, where the code says so. A leading "?" is one wrapper layer (`?Foo` is a list or
+    # local name -> class name, where the code says so; "" is a library's object and UNKNOWN is a value the code
+    # does not type. A leading "?" is one wrapper layer (`?Foo` is a list or
     # an Option of Foo, so its own methods are the library's); a value starting with "=" is an expression, as in
     # `Call.base`.
     types: dict[str, str]
@@ -95,6 +98,11 @@ class Reader(Protocol):
     # file of the project declares is a library's. False when it is a hint (Python annotations may be partial
     # or strings), so the call stays a guess by method name.
     exact_types: bool
+    # True when code usually names a receiver after its class (`this.router`, `client`), so of the classes with a
+    # method of that name the ones the caller can see or that the receiver is named like are a fair guess. False
+    # when it does not (Rust's `fut`, Python's `qs`, an ORM manager): a method name that many classes share stays
+    # missed, not guessed.
+    named_receivers: bool
 
     def is_test(self, path: str) -> bool:
         """Test files are left out of the map."""

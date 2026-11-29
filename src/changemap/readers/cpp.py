@@ -906,6 +906,7 @@ class CppReader:
     extensions: tuple[str, ...] = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".ipp", ".inl", ".def")
     builtins = BUILTINS
     exact_types = True
+    named_receivers = True
 
     def is_test(self, path: str) -> bool:
         *folders, name = path.split("/")

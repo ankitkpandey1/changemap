@@ -2,18 +2,34 @@
 
 from __future__ import annotations
 
+import functools
+import hashlib
+import importlib.metadata
+import re
+import sys
 from collections.abc import Iterable
+from pathlib import Path
 
+from changemap import __version__
+from changemap.readers import _skip
 from changemap.readers.base import Reader, Record
 from changemap.readers.cpp import CppReader
 from changemap.readers.html import HtmlReader
 from changemap.readers.java import JavaReader
-from changemap.readers.python import PythonReader
+from changemap.readers.python import PythonReader, scripts
 from changemap.readers.rust import RustReader
 from changemap.readers.typescript import TypeScriptReader
 
 # In this order a name two files share goes to the first: see `module_names`.
 READERS: list[Reader] = [PythonReader(), TypeScriptReader(), CppReader(), JavaReader(), RustReader(), HtmlReader()]
+
+
+MANIFEST = "pyproject.toml"  # at the root of the repository; it names commands
+
+
+def commands(text: str) -> list[tuple[str, str, str]]:
+    """The commands the manifest names, as (label, module, function)."""
+    return scripts(text)
 
 
 def for_path(path: str) -> Reader | None:
@@ -24,13 +40,43 @@ def for_path(path: str) -> Reader | None:
     return None
 
 
-MAX_BYTES = 2_000_000
-MAX_LINE = 2_000  # a longer line means a minified, bundled or generated file
+def skip_reason(path: str, source: bytes | None = None) -> str | None:
+    """Why this file is not read (see `_skip`), or None. Without `source`, only its name is judged."""
+    return _skip.of_path(path) or (_skip.of_content(source) if source is not None else None)
 
 
-def looks_generated(source: bytes) -> bool:
-    """True for a file nobody wrote by hand: too big, or with a line too long to be code. It is not read."""
-    return len(source) > MAX_BYTES or any(len(row) > MAX_LINE for row in source.split(b"\n"))
+def stamp(path: str) -> str:
+    """What the parsed form of this file depends on: the changemap and Python versions, the reader's own
+    code, the code every reader shares, and the grammar packages the reader names. A parsed file kept
+    under another stamp is parsed again, so a changed reader invalidates only its own language."""
+    reader = for_path(path)
+    return _stamp(type(reader).__module__) if reader else ""
+
+
+@functools.cache
+def _stamp(module: str) -> str:
+    here = Path(__file__).parent
+    shared = [p.name for p in here.glob("_*.py") if p.name != "__init__.py"]
+    hasher = hashlib.sha1(f"{__version__}|{sys.version_info[:2]}".encode(), usedforsecurity=False)
+    grammars = {"tree_sitter"}
+    for name in sorted({module.rpartition(".")[2] + ".py", "base.py", *shared}):
+        try:
+            code = (here / name).read_bytes()
+        except OSError:
+            code = b""
+        hasher.update(name.encode() + code)
+        grammars.update(m.decode() for m in re.findall(rb"tree_sitter_\w+", code))
+    for grammar in sorted(grammars):
+        try:
+            hasher.update(importlib.metadata.version(grammar.replace("_", "-")).encode())
+        except importlib.metadata.PackageNotFoundError:
+            continue
+    return hasher.hexdigest()[:16]
+
+
+def globs() -> list[str]:
+    """A path pattern for each file ending some reader reads, for `git grep`."""
+    return [f"*{ending}" for reader in READERS for ending in reader.extensions]
 
 
 def source_paths(files: dict[str, str]) -> list[str]:

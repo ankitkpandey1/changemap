@@ -1050,6 +1050,7 @@ class TypeScriptReader:
     extensions: tuple[str, ...] = EXTENSIONS
     builtins = BUILTINS
     exact_types = True
+    named_receivers = True
 
     def is_test(self, path: str) -> bool:
         parts = path.split("/")
