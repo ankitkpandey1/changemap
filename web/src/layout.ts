@@ -603,6 +603,16 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
     rowH = Math.max(rowH, d.height);
   };
   alone.sort((p, q) => dims(q).width * dims(q).height - dims(p).width * dims(p).height).forEach(row);
+  // the parts come biggest first: the block that holds the first of them is drawn at the top, so the eye lands on it
+  const lead = top.find((n) => n.id !== LOOSE && !isSmall.has(n.id));
+  if (wired.length && alone.length && lead && !linked.has(lead.id)) {
+    const start = bottom + 70;
+    const down = y + rowH - start + 70;
+    for (const n of alone) at.set(n.id, { x: at.get(n.id)!.x, y: at.get(n.id)!.y - start });
+    for (const n of wired) at.set(n.id, { x: at.get(n.id)!.x, y: at.get(n.id)!.y + down });
+    for (const b of bends.values()) b.pts = b.pts.map((q) => ({ x: q.x, y: q.y + down }));
+    y = down + bottom - rowH;
+  }
   // the smaller parts: a compact grid under the picture, a heading for the lot and one for each folder, the most changed folder first
   const headings: NonNullable<Placed["headings"]> = [];
   if (smalls.length) {

@@ -2,12 +2,12 @@ import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 
 const KEYS: [string, string][] = [
-  ["/", "Find a module or function"],
+  ["/", "Find a module or function; Enter opens the first one found"],
   ["Tab, then Enter or Space", "Move between the boxes and arrows of the map, and open one"],
   ["Arrow keys", "From a box, move to the nearest box on that side"],
   ["j and k", "Next and previous changed function, while a function is open"],
   ["n and p", "Next and previous step of a flow, while a flow is open"],
-  ["Esc", "Close this list, then the panel, then go back to the whole picture"],
+  ["Esc", "Leave a box you are typing in; then back to the whole picture, then close the panel"],
   ["Alt + left or right arrow", "Back and Forward"],
   ["?", "Show this list"],
 ];

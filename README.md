@@ -104,8 +104,9 @@ exact lines only where you choose.
   Markdown to give to the author or to an AI agent. They stay in your browser.
 - **Side by side.** A function's diff shows in one column or side by side. Code that moved
   inside a function is tagged "moved to line N".
-- **Keys.** `/` searches, `Esc` returns to the whole picture, `j` and `k` go to the next or
-  previous changed function, `?` lists every key. Back and Forward work. Light and dark theme.
+- **Keys.** `/` searches and Enter opens the first thing found, `Esc` returns to the whole
+  picture, `j` and `k` go to the next or previous changed function, `?` lists every key. Back
+  and Forward work. Light and dark theme.
 
 The flags export looks like this:
 

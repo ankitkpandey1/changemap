@@ -171,7 +171,9 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
 
 - **The map is the first screen.** Boxes are the parts of the change, each holding the functions
   it touches; "By folder" draws packages instead: the ones the change touched, plus the ones one
-  call away. No click is needed to see the picture.
+  call away. No click is needed to see the picture. The biggest part is at the top: parts that
+  call each other are one block, parts that stand alone are another, three across, and the
+  block that holds the biggest part is drawn first.
 - **A very large change stays readable.** The map draws the 24 biggest parts as a layered
   picture and the 150 biggest of the smaller parts under it, and says how many there are. The
   others are reached by search and by folder. Lists in the panel show a screen and grow on
@@ -219,8 +221,9 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   matched by method name only, and not followed. The data file carries the same
   `reader: {followed, guessed, missed, languages}`.
 - **What you have looked at** is marked on the boxes.
-- **Search** over module names, function names and route paths. `/` focuses it, `Esc` returns
-  to the whole picture. `?` lists every key.
+- **Search** over module names, function names and route paths. `/` focuses it, Enter opens
+  the first thing found, `Esc` returns to the whole picture (from a box you are typing a note
+  in, `Esc` first only leaves the box). `?` lists every key.
 - **"Whole picture" button** returns to the first screen; Back and Forward in the browser walk
   through the views, and every view has an address (`#...`), so a link can point at one box,
   arrow or flow.

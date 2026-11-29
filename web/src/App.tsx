@@ -517,6 +517,15 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
               aria-label="Find a module or function"
               value={q}
               onChange={(e) => go({ mode: loc.mode, view: e.target.value ? { kind: "search", q: e.target.value } : { kind: "overview" } })}
+              onKeyDown={(e) => {
+                // Enter opens the first thing found, as a click on it would
+                if (e.key !== "Enter" || loc.view.kind !== "search") return;
+                const first = document.querySelector<HTMLElement>("aside button.row");
+                if (!first) return;
+                e.preventDefault();
+                search.current?.blur();
+                first.click();
+              }}
             />
             <kbd>/</kbd>
           </label>

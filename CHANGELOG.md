@@ -32,6 +32,7 @@ All notable changes are listed here. The format follows
   `examples/plan-loop.html` and `examples/plan-loop-built.html`.
 - Arrow keys move between boxes on the map. "Skip to the map" is the first Tab stop.
 - A "Wrap" button on a diff, so the changed end of a long line is not off the edge.
+- Enter in the search box opens the first thing found.
 
 ### Changed
 - A very large change opens in seconds. The map draws the 24 biggest parts and the 150 biggest
@@ -54,6 +55,9 @@ All notable changes are listed here. The format follows
   used to break in the middle of a word.
 - Parts that call no other part are laid three across, so the first screen of such a change
   fits beside the panel on a laptop. Four across ran under the panel.
+- The first screen starts with the biggest part. Parts that call each other used to be drawn
+  at the top whatever their size, so a change could open on its smallest parts with the big
+  ones below the screen.
 - The "step 2" tag beside a call in the code can be clicked, like the name it sits beside.
 - `docs/` screenshots, the recording and the pages in `examples/` are made again with this page.
 - A box you have looked at is marked with an eye, not a tick.
