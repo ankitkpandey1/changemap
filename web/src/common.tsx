@@ -3,6 +3,8 @@ import { ArrowRight, ChevronRight } from "lucide-react";
 import type { Flags } from "./flags";
 import type { PlanCtl } from "./plan";
 import type { Mark } from "./watch";
+import type { Lens } from "./lens";
+import { partFor } from "./parts";
 import { fnId, quiet, tally, type Arrow, type Call } from "./model";
 import { WORD, type Data, type Mod, type Mode, type View } from "./types";
 
@@ -18,7 +20,23 @@ export interface Props {
   plan: PlanCtl | null;
   /** boxes just changed in a live session, by box id */
   marks: Map<string, Mark>;
+  /** how the map is drawn: by part or by folder, with or without the agent's flows */
+  lens: Lens;
   go: (view: View) => void;
+}
+
+/** The root of every trail: the opening picture. */
+export const ROOT = "Whole change";
+
+/**
+ * Where a module or function sits, as a trail: the whole change, then the part or the package it is in, then the
+ * module, then the function. Every name on it goes there.
+ */
+export function trail(data: Data, lens: Lens, modId: string, fn?: string): [string, View | null][] {
+  const m = data.mods[modId];
+  const part = lens.parts && fn ? partFor(data, lens.agent, modId, fn) : undefined;
+  const up: [string, View | null][] = part ? [[part.title, part.flow === null ? { kind: "loose" } : { kind: "flow", index: part.flow }]] : m.group ? [[m.group, { kind: "pkg", group: m.group }]] : [];
+  return [[ROOT, { kind: "overview" }], ...up, [m.leaf, fn ? { kind: "mod", id: modId } : null], ...(fn ? ([[fn, null]] as [string, View | null][]) : [])];
 }
 
 export const MarksContext = createContext<Map<string, Mark>>(new Map());

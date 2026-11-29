@@ -35,6 +35,8 @@ export interface Fn {
   guessed?: string[];
   /** callees this function only names (stored in a table, passed as a callback), in the same "module · function" form; also in `ch`/`cb` */
   refs?: string[];
+  /** lines added and removed in this function, from the diff */
+  lines?: [number, number];
   /** plan only: the planned signature, such as "main(args)"; `name` alone when absent */
   sig?: string;
   /** plan against built: planned and found in the code ("yes"), planned and not found ("no") */
@@ -45,6 +47,8 @@ export interface Fn {
 
 export interface Mod {
   name: string;
+  /** the full module name that ids of the form "module:Function" use; absent on boxes of untouched code */
+  module?: string;
   leaf: string;
   group: string | null;
   file: string | null;
@@ -130,6 +134,18 @@ export interface Data {
   hidden: number;
   counts: { new: number; gone: number; changed: number };
   flows?: Flow[];
+  /** changed functions on no flow, as "module:Function" */
+  loose?: string[];
+  /** with an agent's flows: changed functions that none of them names, as "module:Function" */
+  unclaimed?: string[];
+  /** problems with the agent's flows file, one sentence each */
+  flow_notes?: string[];
+  /** the author's own commit subjects, oldest first */
+  commits?: Commit[];
+  /** the description of the pull request, when known: the author's words */
+  about?: string;
+  /** changed files the map does not draw: tests, docs, configuration, dependencies, migrations, CI */
+  other?: Other[];
   /** how many calls were linked for certain, by method name only, or not at all */
   plan?: Plan;
   /** plan against built: the data also carries the real change */
@@ -165,7 +181,23 @@ export interface SkippedFile {
 }
 export type Skipped = number | SkippedFile[] | { count: number; files?: SkippedFile[] };
 
+export interface Commit {
+  id: string;
+  subject: string;
+}
+
+/** A changed file that is not code on the map. `names` are the functions of the map the file mentions. */
+export interface Other {
+  path: string;
+  kind: string;
+  lines?: [number, number];
+  state?: string;
+  names?: string[];
+}
+
 export interface Step {
+  /** "module:Function"; the same text `loose` and `unclaimed` use */
+  id?: string;
   /** module id on the map, or null when the module is not drawn */
   m: string | null;
   mod: string;
@@ -178,6 +210,8 @@ export interface Step {
   g?: boolean;
   /** reached through a reference: the step above only names it, and it runs later */
   r?: true;
+  /** the agent says the step above calls this one; the script did not find the call */
+  claimed?: true;
 }
 
 export interface Flow {
@@ -187,6 +221,24 @@ export interface Flow {
   state: "added" | "removed" | "moved" | "touched";
   before: Step[];
   now: Step[];
+  /** written by an agent, not computed */
+  by?: "agent";
+  /** the agent's reason, one line */
+  why?: string;
+  /** the agent says it is mechanical and safe to skim */
+  skim?: true;
+  /** a computed flow that an agent's flow already covers */
+  covered?: true;
+  /** how many changed functions are on it */
+  changed?: number;
+  /** lines added and removed in them */
+  lines?: [number, number];
+  /** the modules it passes through, the most changed first */
+  spans?: string[];
+  /** how many unchanged callers reach into it */
+  reached?: number;
+  /** names the agent used that are not in the code */
+  unknown?: string[];
 }
 
 export type BuiltGroup = "built" | "missing" | "unplanned";
@@ -204,9 +256,15 @@ export type View =
   | { kind: "step"; n: number }
   | { kind: "entry"; label: string }
   | { kind: "group"; of: BuiltGroup }
-  | { kind: "flow"; index: number }
-  | { kind: "part"; index: number }
+  | { kind: "flow"; index: number; stop?: Stop }
+  | { kind: "loose" }
   | { kind: "search"; q: string };
+
+/** A step of a flow that is being walked: the side it is on and its number there, as the map shows it. */
+export interface Stop {
+  side: "before" | "now";
+  n: number;
+}
 
 export const WORD: Record<Status | FnKind, string> = {
   new: "new",

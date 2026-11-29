@@ -193,9 +193,8 @@ Paste this into Claude Code, Cursor, Copilot, Codex or any coding agent:
   [`skills/changemap/references/data-file.md`](https://github.com/ankitkpandey1/changemap/blob/main/skills/changemap/references/data-file.md).
 - **The outline and the flows file.** `changemap --outline -` prints a short outline (at most
   about 60 KB, no code) of the change as flows an agent can read. The agent can name the parts
-  in a flows file; `changemap --flows FILE` checks it against the code and writes it first in the
-  data file and the outline (the page draws the flows that start at an entry point, not these
-  yet). See
+  in a flows file; `changemap --flows FILE` checks it against the code and draws it first (marked as
+  written by the agent). See
   [`flows-file.md`](https://github.com/ankitkpandey1/changemap/blob/main/skills/changemap/references/flows-file.md).
 
 The skill never gives a verdict. It writes a model summary only when you ask, from the data

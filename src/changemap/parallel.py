@@ -13,6 +13,7 @@ import contextlib
 import marshal
 import os
 import signal
+import sys
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
@@ -79,16 +80,16 @@ def _time_limit(seconds: float) -> Iterator[None]:
     """Raise TooSlow in this thread after `seconds`. Tree-sitter parses stop at the limit by themselves;
     where the system has timer signals (not Windows) Python code is stopped too."""
     ts.limit(seconds)
-    armed = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
-    before = signal.signal(signal.SIGALRM, _alarm) if armed else None
-    if armed:
-        signal.setitimer(signal.ITIMER_REAL, seconds + 0.5)
+    if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    before = signal.signal(signal.SIGALRM, _alarm)
+    signal.setitimer(signal.ITIMER_REAL, seconds + 0.5)
     try:
         yield
     finally:
-        if armed:
-            signal.setitimer(signal.ITIMER_REAL, 0)
-            signal.signal(signal.SIGALRM, before)
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
 
 
 def _alarm(_signal: int, _frame: object) -> None:

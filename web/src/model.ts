@@ -1,3 +1,5 @@
+import { BY_PART, isPartBox } from "./lens";
+import { partArrows, partName, partRep, partsTree } from "./parts";
 import type { Built, Data, FnKind, Link, Mod, Mode, Status } from "./types";
 
 /**
@@ -31,6 +33,8 @@ export interface Call {
   guess: boolean;
   /** the caller only names the callee (a table, a callback); it does not call it there */
   ref: boolean;
+  /** by part: the functions that are not edited, which the call runs through */
+  via?: string[];
   /** a link the plan makes a claim about; `fa` and `fb` are "" because a plan names no calling function */
   planned?: boolean;
   built?: Built;
@@ -260,14 +264,17 @@ export function drawnIn(data: Data, open: Set<string>, group: string) {
 
 export interface VNode {
   id: string;
-  kind: "pkg" | "mod" | "cls" | "fn";
+  kind: "part" | "pkg" | "mod" | "cls" | "fn";
   label: string;
+  /** a function box says which module it is in, when it is drawn without its module */
+  sub?: string;
   open: boolean;
   children: VNode[];
 }
 
 /** What is on the map for a set of opened boxes. Everything from both sides is included, so the layout is shared. */
 export function tree(data: Data, open: Set<string>): VNode[] {
+  if (open.has(BY_PART)) return partsTree(data, open);
   const mod = (id: string): VNode => {
     const m = data.mods[id];
     const isOpen = open.has(id) && fnsOf(data, id).length > 0;
@@ -309,6 +316,7 @@ export function tree(data: Data, open: Set<string>): VNode[] {
 
 /** The box that stands for a function right now: itself, its class, its module, or its package. */
 export function rep(data: Data, open: Set<string>, modId: string, fn: string) {
+  if (open.has(BY_PART)) return partRep(data, open, modId, fn);
   const m = data.mods[modId];
   if (m.group && (!open.has(pkgId(m.group)) || !shownMods(data, open).has(modId))) return pkgId(m.group);
   if (!open.has(modId) || fnsOf(data, modId).length === 0 || fn === WHOLE) return modId;
@@ -319,7 +327,7 @@ export function rep(data: Data, open: Set<string>, modId: string, fn: string) {
 
 /** The name a box goes by in words. */
 export function boxName(data: Data, id: string) {
-  return isPkg(id) ? id.slice(2) : isFn(id) ? parseFn(id).fn : isCls(id) ? parseCls(id).cls : data.mods[id].name;
+  return isPartBox(id) ? partName(data, id) : isPkg(id) ? id.slice(2) : isFn(id) ? parseFn(id).fn : isCls(id) ? parseCls(id).cls : data.mods[id].name;
 }
 
 export interface Arrow {
@@ -352,6 +360,7 @@ const holds = (data: Data, box: string, inner: string) => {
 
 /** Calls rolled up to the boxes that are on the map. */
 export function arrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
+  if (open.has(BY_PART)) return partArrows(data, open, mode);
   const out = new Map<string, Arrow>();
   for (const c of allCalls(data)) {
     if (callHidden(mode, c.when)) continue;
@@ -381,32 +390,6 @@ export function reveal(data: Data, modId: string, fn: string | boolean): string[
   const g = data.mods[modId]?.group;
   const c = typeof fn === "string" ? classOf(fn) : null;
   return [...(g ? [pkgId(g)] : []), ...(fn ? [modId] : []), ...(c && classesOf(data, modId).has(c) ? [clsId(modId, c)] : [])];
-}
-
-export interface Part {
-  label: string;
-  mods: string[];
-}
-
-/** Changed modules joined by a new or removed call belong to one part of the change. */
-export function parts(data: Data): Part[] {
-  const root = new Map<string, string>();
-  const find = (x: string): string => {
-    if (!root.has(x)) root.set(x, x);
-    return root.get(x) === x ? x : find(root.get(x)!);
-  };
-  for (const e of Object.values(data.edges)) if (e.when !== "both") root.set(find(e.a), find(e.b));
-  const groups = new Map<string, string[]>();
-  for (const id of [...root.keys()].sort()) groups.set(find(id), [...(groups.get(find(id)) ?? []), id]);
-  const name = (ids: string[]) => {
-    const names = [...new Set(ids.map((id) => data.mods[id].group ?? data.mods[id].name))];
-    return names.slice(0, 3).join(" + ") + (names.length > 3 ? ` + ${names.length - 3} more` : "");
-  };
-  const out = [...groups.values()].filter((ids) => ids.length > 1).map((ids) => ({ label: name(ids), mods: ids }));
-  const used = new Set(out.flatMap((p) => p.mods));
-  const rest = Object.keys(data.mods).filter((id) => data.mods[id].status !== "other" && !used.has(id));
-  if (rest.length) out.push({ label: "separate edits", mods: rest });
-  return out.sort((a, b) => (a.label === "separate edits" ? 1 : b.label === "separate edits" ? -1 : b.mods.length - a.mods.length));
 }
 
 /** Every function worth reading, in the order Previous and Next walk through them. */

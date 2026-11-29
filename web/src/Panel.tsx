@@ -1,17 +1,34 @@
 import { useState } from "react";
-import { ArrowRight, ClipboardCopy, Download, Flag as FlagIcon, Layers, Trash2 } from "lucide-react";
+import { ArrowRight, ClipboardCopy, Download, Flag as FlagIcon, Trash2 } from "lucide-react";
 import { toMarkdown } from "./flags";
 import { PlanBody } from "./PlanPanel";
 import { FlowRow, FlowsView, FlowView } from "./FlowPanel";
 import { FnView } from "./FnPanel";
 import { ClsView, ModView } from "./ModPanel";
-import { Counts, Crumbs, MarksContext, ModRow, Paged, RefTag, Row, n, whenWord, type Props } from "./common";
-import { BIG_PKG, boxName, drawnIn, ranked, clsId, fnId, packages, parts, pkgId, pkgLine, tally, type Arrow } from "./model";
+import { AuthorWords, OtherFiles } from "./Extras";
+import { AgentProblems, LooseView, PartsList } from "./PartsPanel";
+import { Counts, Crumbs, MarksContext, ModRow, Paged, ROOT, RefTag, Row, n, whenWord, type Props } from "./common";
+import { BIG_PKG, boxName, drawnIn, ranked, clsId, fnId, packages, pkgId, pkgLine, tally, type Arrow } from "./model";
+import { fnOfView } from "./nav";
+import { partsOf } from "./parts";
 import { WORD, type Data, type Flow, type Mod, type View } from "./types";
 
 /** What a flag on the current view points at. */
-function target(data: Data, view: View, arrow: Arrow | null): { key: string; title: string; where: string } | null {
+function target(data: Data, view: View, arrow: Arrow | null): { key: string; title: string; where: string; flow?: { title: string; step: number } } | null {
   const name = (id: string) => boxName(data, id);
+  // a stop of a flow is the function there; the flag remembers which flow it was reached from
+  const at = view.kind === "flow" ? fnOfView(data, view) : null;
+  if (view.kind === "flow" && view.stop && at) {
+    const m = data.mods[at.id];
+    const f = m.fns[at.index];
+    const line = f.hline ?? f.bline;
+    return {
+      key: fnId(at.id, f.name),
+      title: `Function \`${f.name}\` in \`${m.name}\` (${f.docs_only ? "only comments changed" : WORD[f.kind]})`,
+      where: m.file ? `${m.file}${line ? ":" + line : ""}` : "",
+      flow: { title: data.flows![view.index].label, step: view.stop.n },
+    };
+  }
   switch (view.kind) {
     case "pkg":
       return { key: pkgId(view.group), title: `Package \`${view.group}\``, where: "" };
@@ -35,6 +52,8 @@ function target(data: Data, view: View, arrow: Arrow | null): { key: string; tit
       return arrow ? { key: arrow.id, title: `Calls from \`${name(arrow.s)}\` to \`${name(arrow.t)}\``, where: arrow.calls.map((c) => `${c.fa} -> ${c.fb}`).join(", ") } : null;
     case "flow":
       return { key: "flow:" + data.flows![view.index].label, title: `Flow \`${data.flows![view.index].label}\``, where: "" };
+    case "loose":
+      return { key: "loose", title: "Separate edits", where: "" };
     default:
       return null;
   }
@@ -101,7 +120,7 @@ function FlagsView({ data, flags, go }: Props) {
       <Crumbs
         go={go}
         items={[
-          ["All packages", { kind: "overview" }],
+          [ROOT, { kind: "overview" }],
           ["Flags", null],
         ]}
       />
@@ -204,27 +223,111 @@ export function languages({ reader }: Data) {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : (names[0] ?? "");
 }
 
-function Overview({ data, go }: Props) {
+/** The size of the whole change in one line: functions by kind, and the lines when the data says. */
+function headline(data: Data) {
+  const mods = Object.values(data.mods);
+  const c = tally(mods);
+  const lines = mods.flatMap((m) => m.fns.filter((f) => !f.docs_only && f.lines)).reduce((t, f) => [t[0] + f.lines![0], t[1] + f.lines![1]], [0, 0]);
+  return { ...c, lines: lines[0] || lines[1] ? lines : null, mods: mods.length, fns: c.added + c.removed + c.changed };
+}
+
+function Overview({ data, go, lens }: Props) {
   const mods = Object.values(data.mods);
   const flows = data.flows ?? [];
-  const docs = tally(mods).docs;
+  const h = headline(data);
+  const parts = partsOf(data, lens.agent);
+  const showParts = lens.parts && !!parts;
   const newPkgs = [...packages(data)].filter(([, ids]) => ids.every((id) => data.mods[id].status === "new"));
-  const ps = parts(data);
   const size = (m: Mod) => m.fns.filter((f) => !f.docs_only).length;
   const big = Object.keys(data.mods)
     .filter((id) => size(data.mods[id]) > 0)
     .sort((a, b) => size(data.mods[b]) - size(data.mods[a]) || a.localeCompare(b))
     .slice(0, 6);
-  const count = (s: Flow["state"]) => flows.filter((f) => f.state === s).length;
+  const entries = flows.flatMap((f, i) => (f.kind === "group" || f.by ? [] : [i]));
+  const count = (s: Flow["state"]) => entries.filter((i) => flows[i].state === s).length;
+  const groups = [...packages(data)];
   return (
     <>
-      <h2>What this change does</h2>
-      <p className="mut small">Worked out from the code of the two commits. No AI wrote this.</p>
-      {data.notice && Object.keys(data.mods).length > 0 && (
+      <h2>The change at a glance</h2>
+      <p className="mut small">The numbers, the parts and the biggest changes are worked out from the code of the two commits. No AI wrote them.</p>
+      {data.notice && mods.length > 0 && (
         <p className="note" role="note">
           {data.notice}
         </p>
       )}
+      <AuthorWords data={data} />
+      <p className="headline">
+        <b>{h.fns.toLocaleString()}</b> {h.fns === 1 ? "function" : "functions"} changed in <b>{h.mods.toLocaleString()}</b> {h.mods === 1 ? "module" : "modules"}:{" "}
+        <span className="c-add">+{h.added.toLocaleString()} new</span>, <span className="c-chg">~{h.changed.toLocaleString()} edited</span>,{" "}
+        <span className="c-del">−{h.removed.toLocaleString()} removed</span>
+        {h.lines ? (
+          <>
+            {" "}
+            · +{h.lines[0].toLocaleString()} −{h.lines[1].toLocaleString()} lines
+          </>
+        ) : null}
+        .
+      </p>
+
+      {showParts && (
+        <>
+          <h3>The change in {parts!.list.filter((p) => p.by !== "loose").length === 1 ? "one part" : `${parts!.list.filter((p) => p.by !== "loose").length} parts`}</h3>
+          <p className="mut small">
+            {parts!.inParts.toLocaleString()} of {parts!.total.toLocaleString()} changed functions are in a part, which is changed functions that call each other. The map draws the same boxes. Click
+            one to open it.
+          </p>
+          <PartsList data={data} agent={lens.agent} go={go} />
+          <AgentProblems data={data} go={go} />
+        </>
+      )}
+
+      {!showParts && (
+        <>
+          <h3>Packages</h3>
+          <p className="mut small">The map draws these. Click one to open it.</p>
+          {groups.slice(0, 12).map(([g, ids]) => (
+            <Row key={g} onClick={() => go({ kind: "pkg", group: g })} right={<Counts mods={ids.map((id) => data.mods[id])} />}>
+              <code>{g}</code>
+              <span className="mut small">{pkgLine(data, ids)}</span>
+            </Row>
+          ))}
+          {groups.length > 12 && <p className="mut small">and {groups.length - 12} more packages, on the map.</p>}
+        </>
+      )}
+
+      {entries.length > 0 && (
+        <>
+          <h3>Entry points that run changed code</h3>
+          <p className="mut small">
+            {[
+              count("added") && `${n(count("added"), "entry point")} new`,
+              count("moved") && `${count("moved")} moved`,
+              count("removed") && `${count("removed")} removed`,
+              count("touched") && `${count("touched")} run changed code`,
+            ]
+              .filter(Boolean)
+              .join(", ")}
+            . Open one to see what it runs, before and now.
+          </p>
+          {entries.slice(0, 5).map((i) => (
+            <FlowRow key={i} data={data} index={i} go={go} />
+          ))}
+          {entries.length > 5 && (
+            <button className="more" onClick={() => go({ kind: "flows" })}>
+              All {entries.length} entry points <ArrowRight size={14} aria-hidden="true" />
+            </button>
+          )}
+        </>
+      )}
+
+      <h3>Biggest changes</h3>
+      {big.map((id) => (
+        <ModRow key={id} data={data} id={id} go={go} />
+      ))}
+
+      <OtherFiles data={data} />
+
+      <h3>Also</h3>
       <ul className="story">
         <li>
           <b>{data.counts.new}</b> modules are new, <b>{data.counts.gone}</b> deleted, <b>{data.counts.changed}</b> changed.
@@ -239,26 +342,8 @@ function Overview({ data, go }: Props) {
             New package <code>{g}</code> with {n(ids.length, "module")}.
           </li>
         ))}
-        {flows.length > 0 && (
-          <li>
-            {[
-              count("added") && `${n(count("added"), "entry point")} new`,
-              count("moved") && `${count("moved")} moved`,
-              count("removed") && `${count("removed")} removed`,
-              count("touched") && `${count("touched")} run changed code`,
-            ]
-              .filter(Boolean)
-              .join(", ")}
-            .
-          </li>
-        )}
-        {flows.length === 0 && (
-          <li>
-            No web route, command or event that runs this code was found, so there is no before and after run order. Open a module under “Biggest changes”, then a function, to see what calls it and
-            what it calls.
-          </li>
-        )}
-        {docs > 0 && <li>{n(docs, "function")} changed only in comments. They are drawn grey.</li>}
+        {entries.length === 0 && <li>No web route, command or event that runs this code was found, so there is no before and after run order for an entry point.</li>}
+        {h.docs > 0 && <li>{n(h.docs, "function")} changed only in comments. They are drawn grey.</li>}
         {data.reader && (
           <li>
             {languages(data) ? `Read: ${languages(data)}. ` : ""}How the calls were found:
@@ -285,45 +370,6 @@ function Overview({ data, go }: Props) {
       </ul>
 
       <Skipped data={data} />
-
-      {ps.length > 1 && (
-        <>
-          <h3>Parts of this change</h3>
-          <p className="mut small">Modules joined by a new or removed call. Click one to light it up on the map.</p>
-          <div className="cards">
-            {ps.map((p, i) => (
-              <button key={i} className="card" onClick={() => go({ kind: "part", index: i })}>
-                <Layers size={15} aria-hidden="true" />
-                <span className="card-main">
-                  <b>{p.label}</b>
-                  <span className="mut">{n(p.mods.length, "module")}</span>
-                </span>
-                <Counts mods={p.mods.map((id) => data.mods[id])} />
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-
-      {flows.length > 0 && (
-        <>
-          <h3>How it runs · before and now</h3>
-          <p className="mut small">Each row is a way code starts running, such as a web route, a command or an event. Open one to see what it runs, before and now.</p>
-          {flows.slice(0, 5).map((_, i) => (
-            <FlowRow key={i} data={data} index={i} go={go} />
-          ))}
-          {flows.length > 5 && (
-            <button className="more" onClick={() => go({ kind: "flows" })}>
-              All {flows.length} entry points <ArrowRight size={14} aria-hidden="true" />
-            </button>
-          )}
-        </>
-      )}
-
-      <h3>Biggest changes</h3>
-      {big.map((id) => (
-        <ModRow key={id} data={data} id={id} go={go} />
-      ))}
     </>
   );
 }
@@ -335,7 +381,7 @@ function PkgView({ data, view, go }: Props & { view: { kind: "pkg"; group: strin
       <Crumbs
         go={go}
         items={[
-          ["All packages", { kind: "overview" }],
+          [ROOT, { kind: "overview" }],
           [view.group, null],
         ]}
       />
@@ -368,7 +414,7 @@ function LinkView({ data, arrow, go }: Props) {
       <Crumbs
         go={go}
         items={[
-          ["All packages", { kind: "overview" }],
+          [ROOT, { kind: "overview" }],
           ["arrow", null],
         ]}
       />
@@ -400,26 +446,6 @@ function LinkView({ data, arrow, go }: Props) {
             <span className={`when w-${c.when}`}>{whenWord(c)}</span>
           </div>
         ))}
-    </>
-  );
-}
-
-function PartView({ data, view, go }: Props & { view: { kind: "part"; index: number } }) {
-  const p = parts(data)[view.index];
-  return (
-    <>
-      <Crumbs
-        go={go}
-        items={[
-          ["All packages", { kind: "overview" }],
-          [p.label, null],
-        ]}
-      />
-      <h2>{p.label}</h2>
-      <p className="sum">{n(p.mods.length, "module")}, lit on the map.</p>
-      {p.mods.map((id) => (
-        <ModRow key={id} data={data} id={id} go={go} />
-      ))}
     </>
   );
 }
@@ -485,10 +511,14 @@ export function Body(p: Props) {
       return <LinkView {...p} />;
     case "flows":
       return <FlowsView {...p} />;
-    case "flow":
+    case "flow": {
+      // a stop of the flow is its function, with the flow's place kept above it
+      const at = v.stop ? fnOfView(p.data, v) : null;
+      if (v.stop && at) return <FnView key={`${v.index}:${v.stop.side}:${v.stop.n}`} {...p} view={{ kind: "fn", id: at.id, index: at.index }} flow={{ index: v.index, stop: v.stop }} />;
       return <FlowView {...p} view={v} />;
-    case "part":
-      return <PartView {...p} view={v} />;
+    }
+    case "loose":
+      return <LooseView {...p} />;
     case "search":
       return <SearchView {...p} view={v} />;
     default:

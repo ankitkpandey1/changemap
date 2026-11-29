@@ -80,8 +80,7 @@ When the change is large and the user wants it told as a few parts, do not read 
 (it can be many megabytes). Run `changemap BASE HEAD --outline -`, read the outline, write a flows
 file and run again with `--flows FILE`. The format and what the tool checks are in
 `references/flows-file.md`. Mark flows `skim` only for mechanical code, and name every changed
-function you can. The page does not draw parts or your flows yet: they are in the data file and
-the outline, so tell the user where to read them.
+function you can. The page draws the parts and your flows, marked as written by the agent.
 
 ## 5. Summary, only if asked
 

@@ -1,7 +1,7 @@
 import ELK from "elkjs/lib/elk-api.js";
 import workerSource from "elkjs/lib/elk-worker.min.js?raw";
 import type { ElkNode } from "elkjs/lib/elk-api";
-import { arrows, packages, pkgLine, tree, type Arrow, type VNode } from "./model";
+import { arrows, classOf, packages, parseCls, pkgLine, tree, type Arrow, type VNode } from "./model";
 import type { Data } from "./types";
 
 export interface Box {
@@ -30,15 +30,18 @@ export interface Placed {
   routes: Record<string, Route>;
   /** the boxes that were open when this was made */
   open: Set<string>;
+  /** arrows between the functions of a big part: routed here without the layout engine, and drawn quietly */
+  plain: Set<string>;
 }
 
 /**
  * ELK runs in a worker made from its own source, so a big layout does not freeze the page: the panel
  * and the search box keep answering while the map is drawn. One worker serves every layout.
  */
-let elk: InstanceType<typeof ELK> | null = null;
-const engine = () =>
-  (elk ??= new ELK({
+const engines: (InstanceType<typeof ELK> | undefined)[] = [];
+/** One worker answers clicks. A second one lays out the boxes a click is likely to open, so a click never waits behind it. */
+const engine = (spare = false) =>
+  (engines[+spare] ??= new ELK({
     workerFactory: () => new Worker(URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }))),
   }));
 
@@ -57,6 +60,8 @@ interface Laid {
 export const HEAD = 38;
 /** More boxes than this in one package or class are laid out in a grid, not one column. */
 const GRID_AT = 10;
+/** A part that draws more functions than this is a grid in run order: the calls inside it are not given to the layout engine. */
+export const BIG_PART = 40;
 const GRID = "grid:";
 /** Room kept at the right of an open box, where arrows between its own functions bend out. */
 const BEND = 40;
@@ -69,18 +74,68 @@ export function arrowWords(a: Arrow) {
   return [a.added && `${a.added} new`, a.gone && `${a.gone} gone`].filter(Boolean).join(" · ");
 }
 
-function size(n: VNode, line = ""): { width: number; height: number } {
-  if (n.kind === "pkg") return { width: Math.max(210, n.label.length * 9.5 + 110, line.length * 6.9 + 30), height: 84 };
-  if (n.kind === "cls") return { width: Math.max(190, n.label.length * 9.5 + 110), height: 62 };
-  if (n.kind === "mod") return { width: Math.max(120, n.label.length * 8.6 + 64), height: 54 };
-  return { width: Math.max(120, n.label.length * 7.6 + 46), height: 34 };
+const MONO = () => getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace";
+let canvas: CanvasRenderingContext2D | null | undefined;
+const widths = new Map<string, number>();
+
+/** How wide the browser draws a text in the monospace font of the boxes, so a box can be made to fit its name. */
+function textWidth(text: string, weight: number, px: number): number {
+  const key = `${weight} ${px} ${text}`;
+  const hit = widths.get(key);
+  if (hit !== undefined) return hit;
+  if (canvas === undefined) {
+    try {
+      canvas = document.createElement("canvas").getContext("2d");
+    } catch {
+      canvas = null;
+    }
+  }
+  let w = text.length * px * 0.62;
+  if (canvas) {
+    canvas.font = `${weight} ${px}px ${MONO()}`;
+    w = canvas.measureText(text).width;
+  }
+  widths.set(key, w);
+  return w;
+}
+
+/** The +new −removed ~changed numbers a box shows at its right, as wide as they are drawn. */
+function countsWidth(data: Data, mods: string[], only?: (fn: string) => boolean): number {
+  const c = { added: 0, removed: 0, changed: 0 };
+  for (const id of mods)
+    for (const f of data.mods[id]?.fns ?? []) {
+      if (f.docs_only || (only && !only(f.name))) continue;
+      if (f.kind === "new") c.added++;
+      else if (f.kind === "gone") c.removed++;
+      else c.changed++;
+    }
+  const words = [c.added && `+${c.added}`, c.removed && `−${c.removed}`, c.changed && `~${c.changed}`].filter(Boolean) as string[];
+  return words.length ? words.reduce((t, w) => t + textWidth(w, 600, 12), 0) + 7 * (words.length - 1) + 8 : 0;
+}
+
+/** Room for the box's own padding, the marks that may sit beside the name, and a little to spare. */
+const SPARE = 40;
+
+function size(n: VNode, data: Data, line = ""): { width: number; height: number } {
+  if (n.kind === "part") return { width: 280, height: 124 };
+  if (n.kind === "fn" && n.sub) return { width: Math.min(420, Math.max(130, textWidth(n.label, 500, 12.5) + 30, textWidth(n.sub, 400, 12.5) + 34)), height: 46 };
+  if (n.kind === "pkg") {
+    const mods = packages(data).get(n.label) ?? [];
+    return { width: Math.min(520, Math.max(210, textWidth(n.label, 600, 15.5) + 20 + countsWidth(data, mods) + SPARE, textWidth(line, 400, 12.5) + 30)), height: 84 };
+  }
+  if (n.kind === "cls") {
+    const { mod, cls: name } = parseCls(n.id);
+    return { width: Math.min(460, Math.max(190, textWidth(n.label, 600, 14) + 20 + countsWidth(data, [mod], (f) => classOf(f) === name) + SPARE)), height: 62 };
+  }
+  if (n.kind === "mod") return { width: Math.min(460, Math.max(120, textWidth(n.label, 600, 14) + 20 + countsWidth(data, [n.id]) + SPARE)), height: 54 };
+  return { width: Math.min(420, Math.max(120, textWidth(n.label, 500, 12.5) + 30)), height: 34 };
 }
 
 function elkNode(n: VNode, data: Data): ElkNode {
-  if (!n.open) return { id: n.id, ...size(n, n.kind === "pkg" ? pkgLine(data, packages(data).get(n.label) ?? []) : "") };
+  if (!n.open) return { id: n.id, ...size(n, data, n.kind === "pkg" ? pkgLine(data, packages(data).get(n.label) ?? []) : "") };
   const kids = n.children.map((c) => elkNode(c, data));
   // boxes of one module or class get one width, so they read as a list
-  if (n.kind !== "pkg") {
+  if (n.kind !== "pkg" && n.kind !== "part") {
     const widest = Math.max(...kids.filter((k) => !k.children).map((k) => k.width ?? 0), 0);
     for (const k of kids) if (!k.children) k.width = widest;
   }
@@ -88,9 +143,9 @@ function elkNode(n: VNode, data: Data): ElkNode {
     id: n.id,
     children: kids,
     layoutOptions: {
-      "elk.padding": `[top=${HEAD + 8},left=14,bottom=14,right=${n.kind === "pkg" ? 14 : BEND}]`,
+      "elk.padding": `[top=${HEAD + 8},left=14,bottom=14,right=${n.kind === "pkg" || n.kind === "part" ? 14 : BEND}]`,
       "elk.nodeSize.constraints": "MINIMUM_SIZE",
-      "elk.nodeSize.minimum": `(${Math.round(n.label.length * 8.6 + 190)},${HEAD + 30})`,
+      "elk.nodeSize.minimum": `(${Math.round(Math.min(n.label.length, 30) * 8.6 + 190)},${HEAD + 30})`,
     },
   };
 }
@@ -144,9 +199,56 @@ function placeLabels(routes: Placed["routes"], words: Record<string, string>, bo
  * Arrows between functions of one module are not part of it: they are drawn only for the
  * function the reader picked, so the boxes of a big module stay in one list.
  */
-export async function layout(data: Data, open: Set<string>): Promise<Placed> {
+const made = new WeakMap<Data, Map<string, Placed | Promise<Placed>>>();
+/** The layouts kept for each page of data: enough for Back and Forward to be instant for a long walk. */
+const KEEP = 40;
+const keyOf = (open: Set<string>) => [...open].sort().join(" ");
+
+/** A layout already made for these boxes, or null. Back and Forward find theirs here and draw at once. */
+export function peek(data: Data, open: Set<string>): Placed | null {
+  const hit = made.get(data)?.get(keyOf(open));
+  return hit && !(hit instanceof Promise) ? hit : null;
+}
+
+/** The layout for these open boxes: kept when it was made before, so going back does not lay it out again. */
+export function layout(data: Data, open: Set<string>, spare = false): Promise<Placed> {
+  const per = made.get(data) ?? new Map<string, Placed | Promise<Placed>>();
+  made.set(data, per);
+  const key = keyOf(open);
+  const hit = per.get(key);
+  if (hit) {
+    // most recently used last
+    per.delete(key);
+    per.set(key, hit);
+    return Promise.resolve(hit);
+  }
+  const t0 = performance.now();
+  const run = lay(data, open, spare).then(
+    (l) => {
+      per.set(key, l);
+      // read in the browser's performance panel, and by the speed checks
+      performance.measure("changemap:layout", { start: t0, detail: { boxes: Object.keys(l.boxes).length, routes: Object.keys(l.routes).length } });
+      return l;
+    },
+    (e) => {
+      per.delete(key);
+      throw e;
+    },
+  );
+  per.set(key, run);
+  while (per.size > KEEP) per.delete(per.keys().next().value!);
+  return run;
+}
+
+async function lay(data: Data, open: Set<string>, spare: boolean): Promise<Placed> {
   const top = tree(data, open);
-  const links = arrows(data, open, "change").filter((a) => !a.inner);
+  const every = arrows(data, open, "change").filter((a) => !a.inner);
+  // the functions of a big part sit in a grid in run order; the calls between them are routed afterwards
+  const big = new Map<string, string>();
+  for (const n of top) if (n.kind === "part" && n.open && n.children.length > BIG_PART) for (const c of n.children) big.set(c.id, n.id);
+  const plain = every.filter((a) => big.has(a.s) && big.get(a.s) === big.get(a.t));
+  const own = new Set(plain.map((a) => a.id));
+  const links = every.filter((a) => !own.has(a.id));
 
   // which top-level box each box sits in
   const home = new Map<string, string>();
@@ -165,10 +267,14 @@ export async function layout(data: Data, open: Set<string>): Promise<Placed> {
   // A list of many boxes would be one tall column. Edges that are never drawn, from each box to the one a row
   // below, make the layered layout put it in a grid of columns instead.
   const grid: { id: string; sources: string[]; targets: string[] }[] = [];
+  // functions inside a part that no arrow joins are laid out in a grid too
+  const joined = new Set(links.flatMap((l) => [l.s, l.t]));
   const spread = (n: VNode) => {
-    const kids = n.children.filter((c) => c.kind !== "fn");
+    const wide = n.kind === "part" && n.children.length > BIG_PART;
+    const kids = n.children.filter((c) => (n.kind === "part" ? wide || !joined.has(c.id) : c.kind !== "fn"));
     if (n.open && kids.length > GRID_AT) {
-      const rows = Math.ceil(Math.sqrt(kids.length / 1.6));
+      // a big part is a screen-shaped grid read down, then across; the rest have a few columns
+      const rows = wide ? Math.ceil(Math.sqrt(kids.length * 3)) : Math.ceil(Math.sqrt(kids.length / (n.kind === "part" ? 4 : 1.6)));
       kids.forEach((k, i) => i + rows < kids.length && grid.push({ id: `${GRID}${k.id}`, sources: [k.id], targets: [kids[i + rows].id] }));
     }
     n.children.forEach(spread);
@@ -178,7 +284,7 @@ export async function layout(data: Data, open: Set<string>): Promise<Placed> {
   const parts = await Promise.all(
     [...new Set(top.map((n) => find(n.id)))].map(
       (r) =>
-        engine().layout({
+        engine(spare).layout({
           id: "root",
           layoutOptions: {
             "elk.algorithm": "layered",
@@ -235,9 +341,42 @@ export async function layout(data: Data, open: Set<string>): Promise<Placed> {
     rowH = Math.max(rowH, p.height);
   }
   const where = absolute(boxes);
+  for (const l of plain) routes[l.id] = { points: elbow(where[l.s], where[l.t]) };
   const words = Object.fromEntries(links.map((l) => [l.id, arrowWords(l)]).filter(([, w]) => w));
   placeLabels(routes, words, Object.fromEntries(Object.entries(where).map(([id, b]) => [id, { ...b, leaf: !open.has(id) }])));
-  return { boxes, routes, open };
+  return { boxes, routes, open, plain: own };
+}
+
+/** A line from one box to another that bends twice: out of the side facing the other box, or the bottom or top when they share a column. */
+function elbow(a: Rect, b: Rect): Pt[] {
+  if (b.x >= a.x + a.w + 8) {
+    const [y1, y2, mx] = [a.y + a.h / 2, b.y + b.h / 2, (a.x + a.w + b.x) / 2];
+    return [
+      { x: a.x + a.w, y: y1 },
+      { x: mx, y: y1 },
+      { x: mx, y: y2 },
+      { x: b.x, y: y2 },
+    ];
+  }
+  if (a.x >= b.x + b.w + 8) {
+    const [y1, y2, mx] = [a.y + a.h / 2, b.y + b.h / 2, (b.x + b.w + a.x) / 2];
+    return [
+      { x: a.x, y: y1 },
+      { x: mx, y: y1 },
+      { x: mx, y: y2 },
+      { x: b.x + b.w, y: y2 },
+    ];
+  }
+  const down = b.y >= a.y;
+  const [x1, x2] = [a.x + a.w * 0.7, b.x + b.w * 0.7];
+  const [y1, y2] = down ? [a.y + a.h, b.y] : [a.y, b.y + b.h];
+  const my = (y1 + y2) / 2;
+  return [
+    { x: x1, y: y1 },
+    { x: x1, y: my },
+    { x: x2, y: my },
+    { x: x2, y: y2 },
+  ];
 }
 
 /** Every box with its place on the whole map, not inside its parent. */
