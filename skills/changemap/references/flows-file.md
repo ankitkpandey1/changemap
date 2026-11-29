@@ -20,7 +20,8 @@ the code and says what it could not find. It never changes your words.
 ## The outline
 
 Plain text. One id is `module:Function`, written in full wherever it appears, and you copy it
-exactly. A line for a changed function reads
+exactly. A package's own file (`__init__.py`, `index.js`) is named for its folder: `lib/auth/index.js`
+is the module `lib.auth`, so its function is `lib.auth:login`. A line for a changed function reads
 
     <mark><id>  :<line>  +<added> -<removed>  ?<calls not followed>
 

@@ -21,7 +21,12 @@ export type Edit = { say: string } & (
 );
 
 const file = (m: Mod) => m.file ?? m.name;
-const stem = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "");
+/** The module's short name: its file name, or for a package's own file (`index.js`, `__init__.py`) its folder's. */
+const stem = (path: string) => {
+  const parts = path.split("/");
+  const name = parts[parts.length - 1].replace(/\.[^.]*$/, "");
+  return (name === "index" || name === "__init__") && parts.length > 1 ? parts[parts.length - 2] : name;
+};
 
 function place(m: Mod, path: string, group: string | null) {
   m.file = path;

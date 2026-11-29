@@ -299,6 +299,30 @@ def test_linker_follows_objects_made_by_assignment_and_what_a_function_returns()
     assert index.calls["lib.make:Part"] == {"lib.make:Part.start"}  # `this` in a constructor function
 
 
+def test_linker_follows_what_a_module_exports_as_a_whole() -> None:
+    files = {
+        "index.js": "module.exports = require('./lib/express');",
+        "lib/express.js": (
+            "var proto = require('./application');\nvar mixin = require('merge-descriptors');\n"
+            "exports = module.exports = createApplication;\n"
+            "function createApplication() {\n  var app = function (req, res) { app.handle(req, res); };\n"
+            "  mixin(app, proto, false);\n  return app;\n}"
+        ),
+        "lib/application.js": (
+            "var app = exports = module.exports = {};\n"
+            "app.handle = function () { this.use(); };\napp.use = function () {};"
+        ),
+        "examples/a/index.js": (
+            "var express = require('../..');\nvar app = module.exports = express();\napp.use();\n"
+            "function hidden(app) { app.use(); }"
+        ),
+    }
+    index = Index({path: READER.finish(path, read(text)) for path, text in files.items()})
+    assert index.calls["lib.express:createApplication"] == {"lib.application:app.handle"}
+    assert index.calls["examples.a:<module>"] == {"lib.express:createApplication", "lib.application:app.use"}
+    assert index.guessed == {("examples.a:hidden", "lib.application:app.use")}  # a parameter is never typed by its name
+
+
 def entries(source: str, path: str = "a.ts") -> dict[str, tuple[str, str] | None]:
     record = READER.finish(path, read(source))
     return {f.qual: f.entry for f in record.funcs}

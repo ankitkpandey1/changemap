@@ -15,7 +15,8 @@ module and including the modules that include or implement them (a header's sour
 more than one module offers is never followed. A method call `x.f()` goes:
 
 1. a route request, a module call and a function named but not called (`ref`) have their own ways;
-2. `x` is an import: a function of that module, or a method of the class imported;
+2. `x` is an import: a function of that module, or a method of the class imported (an import of a whole module
+   or of its `default` is the class `default` of that module; a call of it runs the module's `default`);
 3. what `x` is, from the caller's own class, its typed names and fields (also those of its parents), or
    from a chain (`a.b.c`, `make().f()`): a class of the project, or an object of a library class, whose
    methods are not the project's;
@@ -259,7 +260,9 @@ class Index:
                     found = self._offered(mod, want, implementers=False)
                     if len(found) == 1:
                         return found[0]
-                    if (again := self._imports[mod].get(want)) and mod not in self._modules(again.rpartition(":")[0]):
+                    if (again := self._imports[mod].get(want)) and (
+                        want == "default" or mod not in self._modules(again.rpartition(":")[0])
+                    ):
                         module, _, member = again.rpartition(":")  # `pub use a::f;` offers a's f
                         if member and (qual := self._exported(self._modules(module, mod), member, want, depth + 1)):
                             return qual
@@ -287,11 +290,14 @@ class Index:
             there = self._modules(module, mod)
             if not there and not found:
                 return None
-            want = name if name and name != "default" else cls
-            for in_module in there:
-                for m in self._declaring(in_module, want):
-                    if m in self._classes.get(want, ()) or not self._exact[m]:  # exactly: no class, no home
-                        found.append((m, want))
+            before = len(found)
+            for want in [name] if name and name != "default" else [cls, "default"]:
+                for in_module in there:
+                    for m in self._declaring(in_module, want):
+                        if m in self._classes.get(want, ()) or (want != "default" and not self._exact[m]):
+                            found.append((m, want))  # exactly: no class, no home
+                if len(found) > before:
+                    break
         elif not found:
             sees = self._sees(mod)
             found = [(m, cls) for m in self._classes.get(cls, ()) if sees(m)]
@@ -694,9 +700,9 @@ class Index:
         if imported:
             module, _, member = imported.rpartition(":")
             found = self._modules(module, mod)
-            if not found or not member:
+            if not found:
                 return None
-            qual = self._exported(found, member, name)
+            qual = self._exported(found, member or "default", "" if not member else name)
             return (qual, False) if qual else None
         seen = self._offered(mod, name)
         if not seen:
