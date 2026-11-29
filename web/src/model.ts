@@ -270,6 +270,10 @@ export interface VNode {
   sub?: string;
   open: boolean;
   children: VNode[];
+  /** by part: a smaller part, drawn as a compact card in the grid below the layered picture */
+  small?: boolean;
+  /** by part: the folder a smaller part is grouped under */
+  folder?: string;
 }
 
 /** What is on the map for a set of opened boxes. Everything from both sides is included, so the layout is shared. */

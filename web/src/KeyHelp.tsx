@@ -5,6 +5,7 @@ const KEYS: [string, string][] = [
   ["/", "Find a module or function"],
   ["Tab, then Enter or Space", "Move between the boxes and arrows of the map, and open one"],
   ["j and k", "Next and previous changed function, while a function is open"],
+  ["n and p", "Next and previous step of a flow, while a flow is open"],
   ["Esc", "Close this list, then the panel, then go back to the whole picture"],
   ["Alt + left or right arrow", "Back and Forward"],
   ["Ctrl + Z, Ctrl + Shift + Z", "Undo and redo an edit, on a plan"],

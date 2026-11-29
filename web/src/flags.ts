@@ -21,6 +21,8 @@ export interface Flags {
   get: (key: string) => Flag | undefined;
   set: (...flags: Flag[]) => void;
   remove: (key: string) => void;
+  /** put each key back to the given flag, or to no flag when there is none; all at once */
+  restore: (changes: [string, Flag | null][]) => void;
   /** a renamed item keeps its answer */
   rekey: (from: string, to: string) => void;
 }
@@ -79,6 +81,10 @@ export function useFlags(data: Data): Flags {
       save([...raw.filter((f) => !keys.has(f.key)), ...flags.map((f) => ({ ...f, key: enc(f.key) }))]);
     },
     remove: (key) => save(raw.filter((f) => f.key !== enc(key))),
+    restore: (changes) => {
+      const keys = new Set(changes.map(([k]) => enc(k)));
+      save([...raw.filter((f) => !keys.has(f.key)), ...changes.flatMap(([, f]) => (f ? [{ ...f, key: enc(f.key) }] : []))]);
+    },
     rekey: (from, to) => save(raw.map((f) => (f.key === enc(from) ? { ...f, key: enc(to) } : f))),
   };
 }

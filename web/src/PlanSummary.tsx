@@ -4,7 +4,7 @@ import { Built, Crumbs, Row, n } from "./common";
 import { FlowRow, Label } from "./FlowPanel";
 import { Skipped } from "./Panel";
 import type { P } from "./PlanPanel";
-import { BUILT_WORD, answerCounts, builtSets, flagOf, planFile, planMarkdown, VERDICT, type Thing } from "./plan";
+import { say, BUILT_WORD, answerCounts, builtSets, planFile, planMarkdown, VERDICT, type Thing } from "./plan";
 import { entryMod } from "./nav";
 
 function save(name: string, text: string, type: string) {
@@ -57,7 +57,7 @@ export function AnswersView({ p }: { p: P }) {
         </button>
       </div>
       {open.length > 0 && (
-        <button className="btn" onClick={() => flags.set(...open.map((i) => flagOf(i, flags, { verdict: "accept" })))}>
+        <button className="btn" onClick={() => plan.edits.push(say.acceptAll(open, flags))}>
           <CircleCheck size={14} aria-hidden="true" /> Accept everything not yet answered ({open.length})
         </button>
       )}

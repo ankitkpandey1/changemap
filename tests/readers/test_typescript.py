@@ -310,9 +310,18 @@ def test_every_name_given_in_one_statement_is_a_method() -> None:
     }
     index = Index({path: READER.finish(path, read(text)) for path, text in files.items()})
     assert index.calls["lib.res:res.send"] == {"lib.res:res.type", "lib.res:res.header"}
-    assert index.calls["lib.res:res.type"] == {"lib.res:res.contentType"}  # the second name runs the first
-    assert index.calls["lib.res:res.contentType"] == {"lib.res:res.set"}
-    assert index.calls["lib.res:res.header"] == {"lib.res:res.set"}
+    assert index.calls["lib.res:res.type"] == index.calls["lib.res:res.contentType"] == {"lib.res:res.set"}
+    assert index.calls["lib.res:res.header"] == index.calls["lib.res:res.set"] == set()  # one body, no invented hop
+
+
+def test_exported_aliases_share_one_body_and_invent_no_call() -> None:
+    files = {
+        "lib/m.js": "exports.a = exports.b = function () { save(); };\nfunction save() {}\n",
+        "lib/use.js": "const m = require('./m');\nexports.x = function () { m.b(); };\n",
+    }
+    index = Index({path: READER.finish(path, read(text)) for path, text in files.items()})
+    assert index.calls["lib.m:a"] == index.calls["lib.m:b"] == {"lib.m:save"}
+    assert index.calls["lib.use:x"] == {"lib.m:b"}
 
 
 def test_linker_follows_what_a_module_exports_as_a_whole() -> None:

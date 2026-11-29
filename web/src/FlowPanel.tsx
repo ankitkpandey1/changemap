@@ -3,7 +3,9 @@ import { Bot, ChevronRight, Play, Route as RouteIcon, Terminal, Zap } from "luci
 import { Crumbs, ROOT, Row, n, type Props } from "./common";
 import { stopsOf } from "./nav";
 import { ReadButton } from "./ReadAll";
+import { partBox } from "./lens";
 import { isPartFlow, partsOf } from "./parts";
+import { PartLinks } from "./PartsPanel";
 import type { Data, Flow, Step } from "./types";
 
 /** What an entry point is, in words. A kind the page does not know reads as a plain "Entry point". */
@@ -185,6 +187,7 @@ export function FlowView({ data, view, go, mode, lens }: Props & { view: { kind:
       <p className="sum">
         {kindWord(f.kind)}: {flowWord(f)}. {flowSize(f)}.
       </p>
+      {lens.parts && isPartFlow(f) && <PartLinks data={data} lens={lens} id={partBox(view.index)} mode={mode} go={go} />}
       {first && (
         <button className="btn primary" onClick={() => go({ kind: "flow", index: view.index, stop: first.stop })} title="Open the first changed step. Then n and p move along the flow.">
           Start at step {first.stop.n} <ChevronRight size={14} aria-hidden="true" />

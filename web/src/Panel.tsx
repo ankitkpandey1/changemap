@@ -273,8 +273,8 @@ function Overview({ data, go, lens }: Props) {
         <>
           <h3>The change in {parts!.list.filter((p) => p.by !== "loose").length === 1 ? "one part" : `${parts!.list.filter((p) => p.by !== "loose").length} parts`}</h3>
           <p className="mut small">
-            {parts!.inParts.toLocaleString()} of {parts!.total.toLocaleString()} changed functions are in a part, which is changed functions that call each other. The map draws the same boxes. Click
-            one to open it.
+            {parts!.total.toLocaleString()} functions · {parts!.list.filter((p) => p.by !== "loose").length} parts · {(parts!.total - parts!.inParts).toLocaleString()} on their own.{" "}
+            {parts!.inParts.toLocaleString()} of them are in a part: changed functions that call each other. The map draws the first parts, and the smaller ones in a grid below. Click one to open it.
           </p>
           <PartsList data={data} agent={lens.agent} go={go} />
           <AgentProblems data={data} go={go} />
@@ -457,8 +457,14 @@ export function searchHits(data: Data, q: string) {
   return { mods, fns };
 }
 
+/** Function matches drawn at first. */
+const SHOWN = 40;
+
 function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: string } }) {
   const { mods, fns } = searchHits(data, view.q);
+  // the reader asks for the rest of one search; a new search starts short again
+  const [all, setAll] = useState<string | null>(null);
+  const shown = all === view.q ? fns : fns.slice(0, SHOWN);
   return (
     <>
       <h2>Found “{view.q}”</h2>
@@ -468,12 +474,22 @@ function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: str
         <ModRow key={id} data={data} id={id} go={go} />
       ))}
       {fns.length > 0 && <h3>Functions that changed</h3>}
-      {fns.slice(0, 40).map((f) => (
+      {fns.length > shown.length && (
+        <p className="mut small">
+          {shown.length} of {fns.length} functions.
+        </p>
+      )}
+      {shown.map((f) => (
         <Row key={f.id + f.index} onClick={() => go({ kind: "fn", id: f.id, index: f.index })}>
           <span className="mut">{data.mods[f.id].name}</span>
           <code>{f.name}</code>
         </Row>
       ))}
+      {fns.length > shown.length && (
+        <button className="btn" onClick={() => setAll(view.q)}>
+          Show the rest ({fns.length - shown.length} more)
+        </button>
+      )}
     </>
   );
 }

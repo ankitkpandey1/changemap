@@ -130,10 +130,11 @@ is the product; if research shows a better form for some part, the builder may u
 - "CG-Diff" (arXiv 2609.32057) organises a change around the call graph and is the closest
   published work found. It is cited in the README.
 
-- **What a box is at the top zoom level.** Decision: packages, the code's own structure,
-  because that is the picture developers already carry in their heads and it is always true.
-  The separate jobs inside one pull request are shown as a way to light up part of that same
-  map, not as a second layout.
+- **What a box is at the top zoom level.** Decision: the page opens on the parts of the
+  change: the separate jobs inside one pull request, each a box that holds the functions it
+  touches. The folder view, packages as the code's own structure, is one click away ("By
+  folder") and stays what the reader sees when they choose it. Both are drawn from the same
+  data; a reader's choice is kept.
 
 ## Quality bar
 

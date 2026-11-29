@@ -14,7 +14,7 @@ before you rely on them.
 | `title` | The pull request title when known; else for a range of one commit its subject, and for more than one "N commits"; for a plan, its title. |
 | `commits` | `[{id, subject}]`: the author's own commit subjects, oldest first, at most 200 (`commits_more`: how many more). Left out when git cannot list them (a shallow clone). Read these before the code: they are the author's own words. |
 | `about` | Only when the pull request description is known without extra requests: plain text, comments removed, at most 2,000 characters. |
-| `other` | `[{path, kind, lines: [added, removed], state, from?, names?, names_more?}]`: every changed file the map does not draw, sorted by kind then path (at most 1,000; `other_more` counts the rest). `kind` is `test`, `ci`, `migration`, `docs`, `dependencies`, `config`, `source` (source the map does not read) or `data`, chosen from the path and name. `state` is `new`, `changed`, `deleted` or `renamed` (`from` is the old path). Counts come from `git diff --numstat`. A `test` file in a language the readers know also has `names`: ids of changed functions (same language) whose name it uses as a word, at most 50 (`names_more` counts the rest). It is a fact about names, not a verdict. |
+| `other` | `[{path, kind, lines?: [added, removed], state, from?, names?}]`: the changed files the map does not draw, sorted by kind then path (at most 1,000, except that a test file with `names` is always listed). `other_total` is `{files, kinds: {kind: count}}`: the true totals of all such files, listed or not; `other_more` counts the files not listed. `kind` is `test`, `ci`, `migration`, `docs`, `dependencies`, `config`, `source` (source the map does not read) or `data`, chosen from the path and name. `state` is `new`, `changed`, `deleted` or `renamed` (`from` is the old path). `lines` comes from `git diff --numstat` and is absent when git cannot count (a binary file); `[0, 0]` is a measured zero, as in a pure rename. A `test` file in a language the readers know also has `names`: the ids of all changed functions (same language) whose name it uses as a word (not capped). `tests_unknown` (absent when empty) lists the function ids no name search can answer for: a name under 3 characters, or a changed test file of their language that could not be read. A function id in no `names` and not in `tests_unknown` is named by no changed test file. It is a fact about names, not a verdict. |
 | `repo` | The repository URL, when known (else an empty string). |
 | `bsha`, `hsha` | The two commits: before and now. For a plan drawn on the code, `hsha` is `"plan"`. |
 | `counts` | `{new, gone, changed}`: number of modules new, deleted and changed. |
@@ -80,9 +80,14 @@ method). Three kinds sit in one list, in this order:
    function below several starting functions is shared: it belongs to none of those parts, and the same
    rule is applied among the shared functions, so shared code is cut into parts too. A part over 60
    functions is cut again the same way below its starting function. Steps list every member once, in the
-   order the calls are written. Changed functions with no changed neighbour are in no part: see `loose`.
+   order the calls are written. A part is named by where it lives, then what starts it: `report, budget: run`
+   (the modules with most changed lines, then the starting function); no two parts have one name.
+   Changed functions that are on no part and call no changed function are grouped by module (by class in a
+   module with over 60 of them) into a part `report: 14 separate edits`, which has `together`: `"module"` or
+   `"class"`: the same file, and they do not call each other. A function alone in its module is in no
+   part: see `loose`.
 
-Each flow has `label`, `kind`, `state` (`added`, `removed`, `moved`, `touched`) and ordered
+Each flow has `label`, `kind`, (on a part, `title`: the label and `and N more`), `state` (`added`, `removed`, `moved`, `touched`) and ordered
 `before` and `now` step lists. Fields:
 
 - `changed`: how many changed functions are on the flow. `lines`: `[added, removed]` over them.

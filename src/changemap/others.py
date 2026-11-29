@@ -7,6 +7,7 @@ judged: it is the list of what else changed, so that a change outside functions 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import PurePosixPath
 from typing import Any
@@ -15,8 +16,7 @@ from changemap import readers
 from changemap.git import Repo
 
 Data = dict[str, Any]
-MAX_FILES = 1000  # files listed; the data says how many more
-MAX_NAMES = 50  # functions a test file is said to name
+MAX_FILES = 1000  # files listed; the data says how many more (test files that name a function are always listed)
 MIN_NAME = 3  # shorter function names are too common to say anything
 STATES = {"A": "new", "D": "deleted", "M": "changed", "R": "renamed", "T": "changed"}
 DOCS = {".md", ".rst", ".txt", ".adoc", ".markdown"}
@@ -57,7 +57,9 @@ def kind_of(path: str) -> str:
 
 
 def collect(repo: Repo, base: str, head: str, data: Data, need: Callable[[Sequence[str]], object] | None) -> Data:
-    """`other`: the changed files that the map does not draw, by kind then path (and `other_more` past MAX_FILES)."""
+    """`other`: the changed files that the map does not draw, by kind then path. `other_total` counts them all
+    (files and per kind), `other_more` how many are not listed, `tests_unknown` the functions that a name search
+    cannot answer for."""
     drawn = {m["file"] for m in data["mods"].values() if m.get("file")}
     files = repo.changed_files(base, head)
     if need is not None:  # a repository that does not hold every file: ask for the changed ones first
@@ -81,39 +83,60 @@ def collect(repo: Repo, base: str, head: str, data: Data, need: Callable[[Sequen
         rows.append(row)
     rows.sort(key=lambda r: (r["kind"], r["path"]))
     out: Data = {}
+    unknown: list[str] = []
     if rows:
-        _name_functions([r for r in rows if r["kind"] == "test" and r["state"] != "deleted"], repo, head, data, need)
-        out["other"] = rows[:MAX_FILES]
-        if len(rows) > MAX_FILES:
-            out["other_more"] = len(rows) - MAX_FILES
+        unknown = _name_functions(
+            [r for r in rows if r["kind"] == "test" and r["state"] != "deleted"], repo, head, data, need
+        )
+        kinds = Counter(r["kind"] for r in rows)
+        listed = rows[:MAX_FILES] + [r for r in rows[MAX_FILES:] if r.get("names")]
+        out["other"] = listed
+        out["other_total"] = {"files": len(rows), "kinds": dict(sorted(kinds.items()))}
+        if len(rows) > len(listed):
+            out["other_more"] = len(rows) - len(listed)
+        if unknown:
+            out["tests_unknown"] = unknown
     return out
 
 
 def _name_functions(
     tests: list[Data], repo: Repo, head: str, data: Data, need: Callable[[Sequence[str]], object] | None
-) -> None:
-    """Give each test file `names`: the changed functions (of its language) whose name it uses as a word."""
+) -> list[str]:
+    """Give each test file `names`: all the changed functions (of its language) whose name it uses as a word.
+    Return the ids of the functions whose tests cannot be told: a name too short to match, or a test file of
+    their language that could not be read."""
     if not tests:
-        return
+        return []
     changed: dict[str, list[tuple[str, str]]] = {}  # reader name -> [(simple name, function id)]
+    unknown: dict[str, set[str]] = {}  # reader name -> function ids that no name search can answer for
     for mod in data["mods"].values():
         reader = readers.for_path(mod["file"]) if mod.get("file") and mod.get("module") else None
         if not reader:
             continue
+        language = type(reader).__name__
         for fn in mod["fns"]:
             simple = fn["name"].rsplit(".", 1)[-1]
-            if not fn["docs_only"] and len(simple) >= MIN_NAME:
-                changed.setdefault(type(reader).__name__, []).append((simple, f"{mod['module']}:{fn['name']}"))
+            ident = f"{mod['module']}:{fn['name']}"
+            if len(simple) < MIN_NAME:
+                unknown.setdefault(language, set()).add(ident)
+            elif not fn["docs_only"]:
+                changed.setdefault(language, []).append((simple, ident))
     tree = repo.tree(head)
     blobs = {t["path"]: tree[t["path"]] for t in tests if t["path"] in tree and readers.for_path(t["path"])}
     text = dict(repo.blobs(sorted(set(blobs.values()))))
+    unread: set[str] = set()  # languages with a test file that was not read
     for t in tests:
         reader = readers.for_path(t["path"])
         body = text.get(blobs.get(t["path"], ""))
-        if not reader or body is None:
+        if not reader:
+            continue
+        language = type(reader).__name__
+        if body is None:
+            unread.add(language)
             continue
         words = set(re.findall(r"[A-Za-z_]\w*", body.decode("utf-8", "replace")))
-        found = sorted({ident for simple, ident in changed.get(type(reader).__name__, []) if simple in words})
-        t["names"] = found[:MAX_NAMES]
-        if len(found) > MAX_NAMES:
-            t["names_more"] = len(found) - MAX_NAMES
+        t["names"] = sorted({ident for simple, ident in changed.get(language, []) if simple in words})
+    return sorted(
+        {i for lang, ids in unknown.items() for i in ids}
+        | {ident for lang in unread for _, ident in changed.get(lang, [])}
+    )

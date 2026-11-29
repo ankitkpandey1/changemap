@@ -7,7 +7,7 @@
       "name": "changemap",
       "source": "./",
       "description": "Skill for the changemap command: make the map of a pull request, answer from its data file, draw a plan before code, act on review notes.",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "license": "Apache-2.0",
       "homepage": "https://github.com/ankitkpandey1/changemap"
     }

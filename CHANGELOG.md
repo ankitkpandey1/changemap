@@ -4,6 +4,38 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.2]
+
+### Changed
+- The opening picture is laid out by who calls whom and draws only the strongest call of each
+  part. The other calls show when a part is picked, and the part's panel lists them.
+- A part is named by where it lives, then by what starts it. No two parts share a name.
+- Changed functions in the same file that do not call each other form a part of their own, and
+  the smaller parts sit in a grid under the picture. "Separate edits" holds only functions on
+  their own.
+- Inside a big part, boxes are grouped by module, arrows go around boxes, and with a step picked
+  only its own arrows are strong.
+- Search says how many functions matched and can show the rest.
+- Accepting every plan answer at once can be undone.
+- On a narrow screen the key starts folded.
+- React 19, @xyflow/react 13 and TypeScript 7.
+
+### Fixed
+- A diff no longer hides a real change as "changed only in spacing" (a space inside a string, or
+  a Python line moved to another indent).
+- A call that was reversed (`a` called `b`, now `b` calls `a`) is shown in the right order on
+  each side.
+- A function named by a changed test file is no longer reported as in no test. Where a name
+  search cannot tell, the page says so.
+- JavaScript: `exports.a = exports.b = function` gives both names the same body, with no
+  made-up call between them.
+- `--watch` rebuilds when a file outside the map changes, such as a README, and lists deleted and
+  new files.
+- Counts of files outside the map are true totals, and a binary file shows no line counts.
+- "Ask" on a planned arrow has a place to write the question.
+- A link to a nested package opens that package in a new tab.
+- Keys do nothing on the page behind an open dialog.
+
 ## [1.0.1]
 
 ### Added

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from changemap import pipeline
+import pytest
+
+from changemap import others, pipeline
 from changemap.git import Repo
 from conftest import Project
 
@@ -80,3 +82,32 @@ def test_a_command_whose_first_branches_are_long_still_shows_the_changed_code(pr
     flow = next(f for f in data["flows"] if f["kind"] != "group")
     ids = [s["id"] for s in flow["now"]]
     assert len(ids) == 16 and "cli:changed" in ids and ids[0] == "cli:__main__"  # the changed step is not cut off
+
+
+def test_every_changed_function_has_its_tests_even_past_fifty_or_says_it_is_unknown(project: Project) -> None:
+    funcs = "".join(f"def unit_{i}():\n    return {{n}}\n\n" for i in range(51))
+    base = project.commit({"pkg/a.py": funcs.format(n=1), "pkg/__init__.py": ""})
+    tests = "from pkg.a import *\n" + "".join(f"unit_{i}()\n" for i in range(51))
+    head = project.commit({"pkg/a.py": funcs.format(n=2) + "def ab():\n    return 1\n", "tests/test_a.py": tests})
+    data = run(project, base, head)
+    row = next(r for r in data["other"] if r["kind"] == "test")
+    assert len(row["names"]) == 51 and "pkg.a:unit_50" in row["names"] and "names_more" not in row
+    assert data["tests_unknown"] == ["pkg.a:ab"]  # too short a name to look for
+
+
+def test_the_data_carries_true_totals_beside_the_listed_rows(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(others, "MAX_FILES", 2)
+    base = project.commit({"a.md": "x\n"})
+    head = project.commit({f"d{i}.md": "x\n" for i in range(4)} | {"cfg.toml": "a = 1\n"})
+    data = run(project, base, head)
+    assert data["other_total"] == {"files": 5, "kinds": {"config": 1, "docs": 4}}
+    assert len(data["other"]) == 2 and data["other_more"] == 3
+
+
+def test_a_binary_file_has_no_line_count_but_a_pure_rename_keeps_zero(project: Project) -> None:
+    base = project.commit({"img.png": b"\0one", "keep.md": "same\nlines\n"})
+    project.git("mv", "keep.md", "kept.md")
+    head = project.commit({"img.png": b"\0two"})
+    rows = {r["path"]: r for r in run(project, base, head)["other"]}
+    assert "lines" not in rows["img.png"] and rows["img.png"]["state"] == "changed"
+    assert rows["kept.md"]["lines"] == [0, 0] and rows["kept.md"]["state"] == "renamed"
