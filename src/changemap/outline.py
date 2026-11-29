@@ -221,8 +221,9 @@ def _other(data: Data) -> list[str]:
         rows = by_kind[kind]
         shown = [f"{r['path']}{_named(r)}" for r in rows[:MAX_PATHS]]
         more = f" ... {len(rows) - MAX_PATHS} more" if len(rows) > MAX_PATHS else ""
-        added, removed = sum(r["lines"][0] for r in rows), sum(r["lines"][1] for r in rows)
-        out.append(f"other  {kind}  {len(rows)} files  +{added} -{removed}  {', '.join(shown)}{more}")
+        known = [r["lines"] for r in rows if "lines" in r]
+        counted = f"  +{sum(n[0] for n in known)} -{sum(n[1] for n in known)}" if known else ""
+        out.append(f"other  {kind}  {len(rows)} files{counted}  {', '.join(shown)}{more}")
     if data.get("other_more"):
         out.append(f"other  {data['other_more']} more files not listed")
     return out

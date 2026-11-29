@@ -119,9 +119,14 @@ class Repo:
         return found, max(0, total - len(found))
 
     def changed_files(self, base: str, head: str) -> list[tuple[str, str, str, int, int]]:
-        """Every file that differs, as (status, path, old path, lines added, lines removed). Status is A, D, M or R."""
+        """Every file that differs, as (status, path, old path, lines added, lines removed). Status is A, D, M or R.
+
+        The lines are -1 when they are not known (a read without file contents)."""
         names = self._out_raw("diff", "--name-status", "-z", "-M", base, head)
         counts = self._out_raw("diff", "--numstat", "-z", "-M", base, head)
+        if not names:  # a copy without file contents (a remote read) cannot look for renames or count lines
+            names = self._out_raw("diff", "--name-status", "-z", "--no-renames", base, head)
+            counts = ""  # the counts are then -1: not known
         rows: list[tuple[str, str, str, int, int]] = []
         words = names.split("\0")
         sums = counts.split("\0")
@@ -131,17 +136,18 @@ class Repo:
             old = words[i + 1] if status in "RC" else ""
             path = words[i + 2] if status in "RC" else words[i + 1]
             i += 3 if status in "RC" else 2
-            head_row = sums[j]
-            j += 3 if head_row.endswith("\t") else 1  # a rename is "a\tr\t", old path, new path
-            added, _, rest = head_row.partition("\t")
+            head_row = sums[j] if j < len(sums) else None
+            j += 3 if (head_row or "").endswith("\t") else 1  # a rename is "a\tr\t", old path, new path
+            unknown = head_row is None
+            added, _, rest = (head_row or "").partition("\t")
             removed = rest.partition("\t")[0]
             rows.append(
                 (
                     "R" if status == "C" else status,
                     path,
                     old,
-                    int(added) if added.isdigit() else 0,
-                    int(removed) if removed.isdigit() else 0,
+                    -1 if unknown else int(added) if added.isdigit() else 0,
+                    -1 if unknown else int(removed) if removed.isdigit() else 0,
                 )
             )
         return rows

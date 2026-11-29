@@ -63,6 +63,8 @@ def collect(repo: Repo, base: str, head: str, data: Data, need: Callable[[Sequen
     if need is not None:  # a repository that does not hold every file: ask for the changed ones first
         trees = repo.tree(base), repo.tree(head)
         need(sorted({t[p] for t in trees for _, a, b, _, _ in files for p in (a, b) if p in t}))
+        if any(row[3] < 0 for row in files):  # with the files here, git can count lines and find renames
+            files = repo.changed_files(base, head)
     rows: list[Data] = []
     for status, path, old, added, removed in files:
         if path in drawn or old in drawn:
@@ -70,9 +72,10 @@ def collect(repo: Repo, base: str, head: str, data: Data, need: Callable[[Sequen
         row: Data = {
             "path": path,
             "kind": kind_of(path),
-            "lines": [added, removed],
             "state": STATES.get(status, "changed"),
         }
+        if added >= 0:
+            row["lines"] = [added, removed]
         if old:
             row["from"] = old
         rows.append(row)
