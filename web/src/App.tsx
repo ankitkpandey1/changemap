@@ -508,7 +508,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
             <input
               ref={search}
               type="search"
-              placeholder={data.plan ? "Find by name" : "Find a module or function"}
+              placeholder={data.plan ? "Find" : "Find a module or function"}
               aria-label="Find a module or function"
               value={q}
               onChange={(e) => go({ mode: loc.mode, view: e.target.value ? { kind: "search", q: e.target.value } : { kind: "overview" } })}

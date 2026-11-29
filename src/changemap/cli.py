@@ -31,6 +31,10 @@ examples:
   changemap --plan plan.json BASE HEAD
                                      the plan against what was built from BASE to HEAD
   changemap --plan plan.json URL     the same, for a pull request or compare link on a server
+  changemap --plan plan.json --watch --open
+                                     serve the plan, wait for the developer's answers, print them and end
+  changemap --plan plan.json --answers
+                                     print the developer's last answers again
   changemap --watch [BASE]           serve the working tree and redraw the page as files change
   changemap doctor                   check git, Python, the language packages, gh and the cache folder
   changemap feedback                 draft an issue about changemap itself
@@ -86,7 +90,11 @@ def _parser() -> argparse.ArgumentParser:
         "--watch", action="store_true", help="serve the working tree against BASE and redraw as files change"
     )
     parser.add_argument(
-        "--port", type=int, default=0, metavar="N", help="with --watch, the port to serve on (default: a free one)"
+        "--port",
+        type=int,
+        default=0,
+        metavar="N",
+        help="with --watch, the port to serve on (default: a free one; for a plan, one worked out from its path)",
     )
     parser.add_argument(
         "--stay", action="store_true", help="with --plan --watch, keep serving after the developer answers"

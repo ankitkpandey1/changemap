@@ -67,14 +67,24 @@ export function SendBar({ plan, short }: { plan: Answers; short?: boolean }) {
           {short ? "" : " to the agent"}
         </button>
       )}
-      <button
-        className={`btn${plan.asked ? "" : " primary"}`}
-        disabled={plan.busy || plan.gone}
-        onClick={() => plan.send("approved")}
-        title={plan.asked ? "The agent makes your changes and then writes the code, without showing the plan again" : "The agent writes the code from this plan"}
-      >
-        <Check size={14} aria-hidden="true" /> {plan.asked ? (short ? "Approve with them" : "Approve with these changes") : "Approve the plan"}
-      </button>
+      {/* the header keeps one button, so it stays one row when the first change is made; the other is in the panel, with what it does */}
+      {!(short && plan.asked > 0) && (
+        <button
+          className={`btn${plan.asked ? "" : " primary"}`}
+          disabled={plan.busy || plan.gone}
+          onClick={() => plan.send("approved")}
+          title={plan.asked ? "The agent makes your changes and then writes the code, without showing the plan again" : "The agent writes the code from this plan"}
+        >
+          <Check size={14} aria-hidden="true" /> {plan.asked ? "Approve with these changes" : "Approve the plan"}
+        </button>
+      )}
+      {!short && !plan.lost && (
+        <span className="mut small">
+          {plan.asked
+            ? "Send: the agent changes the plan and shows the new one on this page. Approve with these changes: the agent makes them and writes the code, without showing the plan again."
+            : "Approve: the agent writes the code from this plan. To change the plan first, answer a part, a function or a call."}
+        </span>
+      )}
       {plan.lost && !short && (
         <span className="note small" role="alert">
           The command that serves this page has stopped, so it cannot send. Your answers are kept on this page. Ask the agent to open the plan again and the buttons work again, or{" "}

@@ -1734,6 +1734,21 @@ aside {
     flex-basis: 180px;
     container-type: inline-size;
   }
+  /* a long name takes two short lines in the same row before it is cut */
+  header.planning .what {
+    align-items: center;
+  }
+  header.planning .what .title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    line-height: 1.2;
+  }
+  /* the commit gives up all of its room before the name gives up any: a name a hair short would wrap */
+  header.planning .what .mut {
+    flex-shrink: 1000000;
+  }
   /* no room for both: the name of the plan stays, the commit it was drawn on is in the panel */
   @container (max-width: 340px) {
     header.planning .what .mut {
@@ -1748,6 +1763,25 @@ aside {
     white-space: normal;
     line-height: 1.2;
     font-size: 12px;
+  }
+}
+/* on a laptop the name of the plan needs the room more than the name of the tool: the mark stays */
+@media (min-width: 801px) and (max-width: 1380px) {
+  header.planning .brand {
+    font-size: 0;
+  }
+}
+/* and the rest of the row gives up what a reader does not miss: the word before the choice, a wide search box */
+@media (min-width: 801px) and (max-width: 1340px) {
+  header.planning .show > span {
+    display: none;
+  }
+  header.planning .find {
+    flex-basis: 140px;
+    min-width: 140px;
+  }
+  header.planning .live {
+    max-width: 100px;
   }
 }
 .show {

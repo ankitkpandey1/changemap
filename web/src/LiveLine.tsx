@@ -37,7 +37,7 @@ export function LiveLine({ data, link, answers }: { data: Data; link: Link; answ
           </>
         ) : (
           <>
-            <WifiOff size={14} aria-hidden="true" /> Not connected · answers kept here
+            <WifiOff size={14} aria-hidden="true" /> Not connected · answers kept
           </>
         )}
       </span>
