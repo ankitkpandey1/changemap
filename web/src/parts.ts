@@ -37,6 +37,8 @@ export interface Part {
   flow: number | null;
   title: string;
   by: "agent" | "computed" | "loose";
+  /** the functions are in one file or class and call no other changed function */
+  together?: "module" | "class";
   skim: boolean;
   why?: string;
   /** how it is started, in words */
@@ -75,8 +77,8 @@ export interface Parts {
 
 /** A part that is open draws this many functions; the panel lists the rest. */
 export const PART_MAX = 120;
-/** The map shows at most this many parts besides the separate edits; the smallest computed groups join the separate edits. */
-export const MAX_PARTS = 11;
+/** The map shows at most this many computed parts besides the separate edits (about two screens at the fit zoom, with the minimap); the smallest groups join the separate edits, which open grouped by module. */
+export const MAX_PARTS = 24;
 
 const entryName = (f: Flow) => (f.kind === "main" ? f.label : f.label.split(" · ")[0]);
 const NOUN: Record<string, string> = { command: "command ", event: "", route: "", main: "", task: "task " };
@@ -182,7 +184,8 @@ function build(data: Data, withAgent: boolean): Parts | null {
       {
         id: partBox(i),
         flow: i,
-        title: isAgent(f) ? f.label : `${plainName(f.label.split(" · ")[0])}${rest ? ` and ${rest} more` : ""}${f.label.includes(" · ") ? "" : where}`,
+        title: isAgent(f) ? f.label : (f.title ?? `${plainName(f.label.split(" · ")[0])}${rest ? ` and ${rest} more` : ""}${f.label.includes(" · ") ? "" : where}`),
+        together: f.together,
         by: isAgent(f) ? "agent" : "computed",
         skim: !!f.skim,
         why: f.why,
@@ -206,6 +209,10 @@ function build(data: Data, withAgent: boolean): Parts | null {
   });
   for (const p of list) {
     if (p.by === "agent") continue;
+    if (p.together) {
+      p.starts = `Changed functions in the same ${p.together === "class" ? "class" : "file"}. They do not call each other.`;
+      continue;
+    }
     if (!p.entries.length) {
       // no entry point runs it: say where it lives, the file for one module and the names for several
       const mods = p.mods.map((id) => data.mods[id]);
@@ -217,7 +224,7 @@ function build(data: Data, withAgent: boolean): Parts | null {
       named.slice(0, 2).map((f) => NOUN[f.kind] + entryName(f)),
       named.length - 2,
     )}`;
-    if (named.length <= 2) p.title = named.map(entryName).join(" and ") + (p.fns.length > 1 ? ` and ${p.fns.length - 1} more` : "");
+    if (named.length <= 2 && !flows[p.flow!].title) p.title = named.map(entryName).join(" and ") + (p.fns.length > 1 ? ` and ${p.fns.length - 1} more` : "");
   }
 
   // changed functions in none of them
@@ -226,6 +233,12 @@ function build(data: Data, withAgent: boolean): Parts | null {
     m.fns.forEach((f, index) => {
       if (!f.docs_only && !home.has(key(mod, f.name))) loose.push({ mod, name: f.name, index, kind: f.kind, docs: false });
     });
+  // the separate edits are read from the most edited down
+  const edited = (f: PartFn) => {
+    const l = data.mods[f.mod].fns[f.index]?.lines;
+    return l ? l[0] + l[1] : 0;
+  };
+  loose.sort((x, y) => edited(y) - edited(x));
   const total = Object.values(data.mods).reduce((n, m) => n + m.fns.filter((f) => !f.docs_only).length, 0);
   if (loose.length) {
     const onEntry = new Set(flows.filter((f) => !isPartFlow(f)).flatMap((f) => [...f.now, ...f.before].flatMap((s) => (s.m && s.st !== "same" ? [key(s.m, s.fn)] : []))));
@@ -251,12 +264,35 @@ export function worthParts(data: Data): boolean {
   const p = partsOf(data, true);
   if (!p) return false;
   const real = p.list.filter((x) => x.by !== "loose");
-  return real.length >= 2 && p.inParts >= p.total * 0.25 && p.list.length <= 14;
+  return real.length >= 2 && p.inParts >= p.total * 0.25 && p.list.length <= 60;
 }
 
 /** The part that draws a function. */
 export const partFor = (data: Data, agent: boolean, mod: string, fn: string): Part | undefined => partsOf(data, agent)?.home.get(key(mod, fn));
 const partOf = (data: Data, open: Set<string>, mod: string, fn: string) => partFor(data, !open.has(NO_AGENT), mod, fn);
+
+/** The boxes inside an open part: its functions. The separate edits have no calls to follow, so they are grouped by module, the most edited first. */
+function partChildren(data: Data, p: Part): VNode[] {
+  const fns = p.fns
+    .filter((f) => p.drawn.has(key(f.mod, f.name)))
+    .map((f) => ({
+      mod: f.mod,
+      node: { id: fnId(f.mod, f.name), kind: "fn" as const, label: f.name, sub: data.mods[f.mod].group ? data.mods[f.mod].leaf : data.mods[f.mod].name, open: false, children: [] as VNode[] },
+    }));
+  // a part of more than a screenful of functions is read by module first
+  if (p.by !== "loose" && (fns.length <= 25 || new Set(fns.map((f) => f.mod)).size < 2)) return fns.map((f) => f.node);
+  const by = new Map<string, VNode[]>();
+  for (const f of fns) (by.get(f.mod) ?? by.set(f.mod, []).get(f.mod)!).push(f.node);
+  const sum = new Map<string, number>();
+  for (const f of p.fns) {
+    const l = f.index >= 0 ? data.mods[f.mod].fns[f.index]?.lines : null;
+    sum.set(f.mod, (sum.get(f.mod) ?? 0) + (l ? l[0] + l[1] : 0));
+  }
+  const lines = (mod: string) => sum.get(mod) ?? 0;
+  return [...by.keys()]
+    .sort((x, y) => lines(y) - lines(x) || x.localeCompare(y))
+    .map((mod) => ({ id: mod, kind: "mod" as const, label: data.mods[mod].leaf || data.mods[mod].name, open: true, children: by.get(mod)! }));
+}
 
 export function partsTree(data: Data, open: Set<string>): VNode[] {
   const parts = partsOf(data, !open.has(NO_AGENT));
@@ -268,11 +304,7 @@ export function partsTree(data: Data, open: Set<string>): VNode[] {
       kind: "part",
       label: p.title,
       open: isOpen,
-      children: isOpen
-        ? p.fns
-            .filter((f) => p.drawn.has(key(f.mod, f.name)))
-            .map((f) => ({ id: fnId(f.mod, f.name), kind: "fn" as const, label: f.name, sub: data.mods[f.mod].group ? data.mods[f.mod].leaf : data.mods[f.mod].name, open: false, children: [] }))
-        : [],
+      children: isOpen ? partChildren(data, p) : [],
     };
   });
 }

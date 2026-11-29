@@ -267,7 +267,18 @@ aside {
   transition: opacity 0.15s;
 }
 .react-flow__edge.dim {
-  opacity: 0.08;
+  opacity: 0.12;
+}
+/* lines at rest are quiet until the box they touch is picked or hovered */
+.react-flow__edge.thin {
+  opacity: 0.6;
+}
+/* with a box picked, the arrows that do not touch it are a background */
+.react-flow__edge.thin.dim {
+  opacity: 0.12;
+}
+.react-flow__edge.thin.a-both path {
+  opacity: 0.7;
 }
 .react-flow__edge-textbg {
   fill: var(--card);

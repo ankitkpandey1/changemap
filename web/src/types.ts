@@ -216,6 +216,10 @@ export interface Step {
 
 export interface Flow {
   label: string;
+  /** a computed part's full name, "place: start and N more"; `label` is the short form */
+  title?: string;
+  /** a part of changed functions in one file or class that call no other changed function */
+  together?: "module" | "class";
   /** "route", "task", "event", "command", "main", ... */
   kind: string;
   state: "added" | "removed" | "moved" | "touched";
