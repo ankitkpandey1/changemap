@@ -4,7 +4,9 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0]
+
+First release.
 
 ### Added
 
@@ -24,17 +26,10 @@ All notable changes are listed here. The format follows
 - The page draws the parts ("By part" or "By folder"), the flows an agent wrote (marked as
   written by the agent and not checked), the changed functions on no flow, the commits, the
   description, the files it does not draw, and why each skipped file was skipped.
-
-## [1.0.0]
-
-First release.
-
-### Added
-
 - The `changemap` command: one offline HTML page from the current branch, two commits
   (`changemap BASE HEAD`), a GitHub pull request (`changemap pr NUMBER`), a plan file
-  (`--plan`), or the working tree (`--watch`). Options: `--out`, `--open`, `--json`, `--repo`,
-  `--port`, `--no-cache`, `--version`. Commands: `doctor` and `feedback`.
+  (`--plan`), or the working tree (`--watch`). Options: `--out`, `--open`, `--json`, `--outline`, `--flows`, `--repo`,
+  `--remote`, `--port`, `--no-cache`, `--version`. Commands: `doctor` and `feedback`.
 - Pull requests by web address, with no clone: `changemap URL` for a pull request or compare
   link on GitHub, or a merge or pull request on GitLab, Gitea, Forgejo, Codeberg, Azure DevOps
   or Bitbucket Cloud, and `changemap --remote URL BASE HEAD` for two commits on any git
@@ -56,7 +51,11 @@ First release.
   marks what just changed.
 - Side-by-side diffs, code that moved inside a function tagged as moved, a list of keys (`?`),
   and a page that stays usable on very large maps.
-- A parse cache keyed by git blob id, so a second run re-reads only what changed.
+- A parse cache keyed by git blob id, so a second run re-reads only what changed. Above 15,000
+  source files only the files the change can reach are read, and the page says so.
+- One call-following step for all six languages: a call is followed when it is certain, matched
+  by name when only the name agrees, and counted as not followed otherwise. Places that only
+  refer to a function (a table, a callback) are counted apart from calls.
 - The agent skill `skills/changemap/` (Agent Skills format) and the Claude Code plugin in
   `.claude-plugin/`.
 - Documentation, issue forms and a security policy.

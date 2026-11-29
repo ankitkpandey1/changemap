@@ -11,10 +11,10 @@ A page made from a public pull request:
 project is MIT licensed. The page shows names, signatures and the code of changed functions
 from it.
 
-The map starts at packages. Click one to open it into modules, a module into functions, a
-function to see its diff. "Summary" lists the parts of the change and "How it runs" lists the
-routes and event listeners with their steps, before and now. The reader totals on it are 136
-calls followed, 63 matched by name and 10 not followed (one source file could not be read, and
+The page draws the change by part, with the flows (routes and event listeners, with their
+steps, before and now). "By folder" starts at packages. Click a box to open it into modules, a
+module into functions, a function to see its diff. The reader totals on it are 848
+calls followed, 9 matched by name and 1 not followed (one source file could not be read, and
 the page says so).
 
 To make it again, from a clone of litestar-fullstack:

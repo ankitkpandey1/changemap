@@ -6,9 +6,11 @@
 [![Licence](https://img.shields.io/pypi/l/changemap)](https://github.com/ankitkpandey1/changemap/blob/main/LICENSE)
 
 **Code review for AI-written code.** `changemap` turns a pull request of 1,000 to 15,000
-lines into one offline HTML page: a map you click through, from packages to modules to
-functions, with Before, Now and What changed, per-function diffs, and the order things run in.
-It is a call-graph diff and PR visualisation made by a script. Your code is sent nowhere, no
+lines into one offline HTML page. It opens on the parts of the change (when it has them), each a group of changed
+functions that belong together, and on the flows: the order things run in, before and now. Click
+down from a part to its modules, functions and per-function diffs, with Before, Now and What
+changed. For agents, `--outline` prints the change as flows in plain text and `--flows` draws the
+flows an agent wrote. It is a call-graph diff and PR visualisation made by a script. Your code is sent nowhere, no
 model is used, no tokens are spent, and it gives no verdict. It works on a repository you have
 not cloned: give it a pull request address. It also ships as an agent skill for Claude Code,
 Cursor, GitHub Copilot, Codex and any agent that reads [Agent Skills](https://agentskills.io).
@@ -75,6 +77,8 @@ exact lines only where you choose.
   <img alt="changemap on a real pull request: a package opened to a function, with its signatures and a side-by-side diff" src="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot.png">
 </picture>
 
+- **Parts first.** When the change has parts, the page opens on them and the flows through
+  them. "By folder" switches to the code's own layout.
 - **A map you open in place.** Boxes are packages. Click one and it opens into its modules,
   a module into its functions and the calls between them. Neighbours keep their places.
 - **Before, Now and What changed.** One layout for all three, so you see what appears and
@@ -165,7 +169,7 @@ three groups, and the page shows all three totals:
 - **Not followed.** Calls through values it cannot type, library calls that may run your code,
   and the like. They are counted and, per function, listed.
 
-On the public example above: 136 calls followed, 63 matched by name, 10 not followed. They count
+On the public example above: 848 calls followed, 9 matched by name, 1 not followed. They count
 the calls inside the functions the page draws; calls into libraries are not counted. The same
 three numbers are in the data file (`reader`). A missing arrow is not proof that no call exists. Read
 [`docs/how-it-works.md`](https://github.com/ankitkpandey1/changemap/blob/main/docs/how-it-works.md)
