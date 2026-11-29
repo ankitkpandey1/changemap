@@ -10,11 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from changemap import parallel, readers, scope
+from changemap import parallel, readers, scope, snapshot
 from changemap.cache import Cache, Entry
+from changemap.git import Repo
 from changemap.readers import _skip, python
 from changemap.readers import _treesitter as ts
-from conftest import IDENTITY, Project, compare, links, module
+from conftest import IDENTITY, Project, compare, module
 
 
 def test_a_hand_written_file_with_long_lines_is_read_and_a_bundle_is_not() -> None:
@@ -105,25 +106,25 @@ def test_a_changed_reader_makes_only_its_language_be_read_again(
     assert sorted(seen) == ["a.py", "a.py"]  # the two versions of a.py; b.ts was kept
 
 
-def test_a_big_repository_links_only_files_next_to_the_change(
+def test_a_big_repository_reads_only_files_next_to_the_change_and_draws_the_same_map(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(scope, "FILES", 20)
     others = {f"pkg/other{i}.py": f"def other{i}():\n    return {i}\n" for i in range(30)}
     start = {
         "pkg/core.py": "def work():\n    return 1\n",
-        "pkg/use.py": "from pkg.core import work\n\n\ndef run():\n    return work()\n",
+        "pkg/use.py": "from pkg.core import work\n\n\ndef launch():\n    return work()\n",
+        "pkg/main.py": "from pkg.use import launch\n\n\ndef main():\n    return launch()\n",
         **others,
     }
     base = project.commit(start)
     head = project.commit({"pkg/core.py": "def work():\n    return 2\n\n\ndef extra():\n    return 3\n"})
+    full = compare(project, base, head)
+    monkeypatch.setattr(scope, "FILES", 20)
     data = compare(project, base, head)
-    said = data["reader"]["scope"]
-    assert (
-        said["files"] == 33
-    )  # core.py has two versions and 2 <= said["linked"] < 12 and "were not read" in said["said"]
-    assert ("pkg/core.py", "pkg/core.py", "both") not in links(data)  # nothing to say about a file and itself
-    assert module(data, "pkg/core.py")["status"] == "changed"
+    said = data["reader"].pop("scope")
+    assert said["files"] == 34 and said["linked"] == 4  # core (two versions), its caller and the caller's caller
+    assert "were read" in said["said"] and not said["capped"]
+    assert data == full  # the same map as when every file is read
 
 
 def test_small_repositories_say_nothing_about_scope(project: Project) -> None:
@@ -184,3 +185,18 @@ def test_the_same_two_commits_are_not_worked_out_twice(project: Project, monkeyp
     first = compare(project, base, head, cache=True)
     monkeypatch.setattr(parallel, "read_file", lambda *_: pytest.fail("read a file again"))
     assert compare(project, base, head, cache=True) == first
+
+
+def test_a_repository_that_lacks_files_gets_them_asked_for_before_they_are_read(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scope, "FILES", 3)
+    base = project.commit(
+        {"a/x.py": "def f():\n    pass\n", "a/y.py": "def g():\n    pass\n", "b/z.py": "def h():\n    pass\n"}
+    )
+    head = project.commit({"a/x.py": "def f():\n    return 1\n"})
+    asked: list[str] = []
+    snaps, _ = snapshot.load(Repo(project.path), [base, head], Cache(enabled=False), asked.extend)
+    assert snaps[1].scope is not None and not snaps[1].scope.by_name
+    assert "same folders" in snaps[1].scope.said
+    assert len(asked) == len(set(asked)) == 3  # both versions of x.py, then its neighbour y.py; not b/z.py
