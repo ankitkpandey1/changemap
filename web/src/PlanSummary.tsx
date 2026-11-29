@@ -200,8 +200,15 @@ export function PlanOverview({ p }: { p: P }) {
     <>
       <h2>{plan_.title}</h2>
       <p className="plan-lead">
-        A plan, drawn before any code is written. <b>{n(count("new"), "file")}</b> to add, <b>{count("changed")}</b> to change, <b>{count("gone")}</b> to delete · <b>{kinds(["new"])}</b>{" "}
-        {kinds(["new"]) === 1 ? "function" : "functions"} to add, <b>{kinds(["sig", "body"])}</b> to change, <b>{kinds(["gone"])}</b> to delete.
+        A plan, drawn before any code is written
+        {data.bsha ? (
+          <>
+            {" "}
+            on commit <code>{data.bsha.slice(0, 7)}</code>
+          </>
+        ) : null}
+        . <b>{n(count("new"), "file")}</b> to add, <b>{count("changed")}</b> to change, <b>{count("gone")}</b> to delete · <b>{kinds(["new"])}</b> {kinds(["new"]) === 1 ? "function" : "functions"} to
+        add, <b>{kinds(["sig", "body"])}</b> to change, <b>{kinds(["gone"])}</b> to delete.
       </p>
       {plan_.note && <p className="plan-why">{plan_.note}</p>}
       <SendBar plan={plan} />

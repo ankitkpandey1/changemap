@@ -446,7 +446,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
       <button className="skip" onClick={() => document.querySelector<HTMLElement>(".react-flow__node")?.focus()}>
         Skip to the map
       </button>
-      <header>
+      <header className={data.plan ? "planning" : undefined}>
         <div className="nav">
           <button className="icon" onClick={() => history.back()} aria-label="Back" title="Back (Alt + left arrow)">
             <ArrowLeft size={17} aria-hidden="true" />
@@ -508,7 +508,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
             <input
               ref={search}
               type="search"
-              placeholder="Find a module or function"
+              placeholder={data.plan ? "Find by name" : "Find a module or function"}
               aria-label="Find a module or function"
               value={q}
               onChange={(e) => go({ mode: loc.mode, view: e.target.value ? { kind: "search", q: e.target.value } : { kind: "overview" } })}

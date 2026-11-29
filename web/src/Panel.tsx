@@ -507,7 +507,7 @@ function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: str
   return (
     <>
       <h2>Found “{view.q}”</h2>
-      {!mods.length && !fns.length && <p className="mut">Nothing in this change has that name.</p>}
+      {!mods.length && !fns.length && <p className="mut">{data.plan && !data.built ? "Nothing in this plan has that name." : "Nothing in this change has that name."}</p>}
       {mods.length > 0 && <h3>Modules</h3>}
       {mods.length > shownMods.length && (
         <p className="mut small">
@@ -522,7 +522,7 @@ function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: str
           {rest(mods.length - shownMods.length)}
         </button>
       )}
-      {fns.length > 0 && <h3>Functions that changed</h3>}
+      {fns.length > 0 && <h3>{data.plan && !data.built ? "Functions in the plan" : "Functions that changed"}</h3>}
       {fns.length > shown.length && (
         <p className="mut small">
           {shown.length} of {fns.length.toLocaleString()} functions.

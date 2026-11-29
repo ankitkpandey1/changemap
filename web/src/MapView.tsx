@@ -574,6 +574,22 @@ export function MapView({
         };
         gone = fnHidden(mode, f.kind) || modHidden(mode, data.mods[mod].status);
       }
+      // Today is the code as it is: no planned counts on a box, and a part says how much of it is there already
+      if (plan && !data.built && mode === "before") {
+        d = { ...d, added: 0, removed: 0, changed: 0 };
+        if (n.kind === "part" && d.part) {
+          const p = partsOf(data, !open.has(NO_AGENT))!.list.find((x) => x.id === n.id)!;
+          const real = p.fns.filter((f) => f.index >= 0 && !f.docs);
+          const there = p.fns.filter((f) => f.kind !== "new").length;
+          const planned = real.filter((f) => f.kind === "new").length;
+          d = {
+            ...d,
+            status: "other",
+            mini: "other",
+            part: { ...d.part, built: `${there} function${there === 1 ? "" : "s"} of it ${there === 1 ? "is" : "are"} in the code today${planned ? `, ${planned} to add` : ""}` },
+          };
+        }
+      }
       const at = nodes.length;
       nodes.push({
         id: n.id,

@@ -1726,6 +1726,29 @@ aside {
     width: auto;
     min-width: 170px;
   }
+  /* a plan page has more in its header: the search box is narrower so the name of the plan can be read */
+  header.planning .find {
+    flex-basis: 170px;
+  }
+  header.planning .what {
+    flex-basis: 180px;
+    container-type: inline-size;
+  }
+  /* no room for both: the name of the plan stays, the commit it was drawn on is in the panel */
+  @container (max-width: 340px) {
+    header.planning .what .mut {
+      display: none;
+    }
+  }
+  /* the state of the answers is a few words: two short lines in the same row, not a row of its own */
+  header.planning .live {
+    max-width: 128px;
+    padding: 2px 10px;
+    border-radius: 10px;
+    white-space: normal;
+    line-height: 1.2;
+    font-size: 12px;
+  }
 }
 .show {
   display: inline-flex;
