@@ -66,6 +66,11 @@ def _stamp(module: str) -> str:
     return hasher.hexdigest()[:16]
 
 
+def globs() -> list[str]:
+    """A path pattern for each file ending some reader reads, for `git grep`."""
+    return [f"*{ending}" for reader in READERS for ending in reader.extensions]
+
+
 def source_paths(files: dict[str, str]) -> list[str]:
     """The files of a commit that some reader reads, tests left out."""
     found = []

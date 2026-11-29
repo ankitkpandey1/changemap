@@ -16,6 +16,7 @@ from changemap.errors import ChangemapError
 
 # `git cat-file --batch` is fed this many object names per call. It bounds memory on huge repos.
 BATCH = 400
+GREP_NAMES = 1_200  # names in one `git grep` pattern (a pattern over about 40 KB is refused)
 
 
 def run(args: Sequence[str], cwd: Path | None = None, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
@@ -135,3 +136,19 @@ class Repo:
                     size = int(header[2])
                     yield blob, out[eol + 1 : eol + 1 + size]
                     pos = eol + 1 + size + 1
+
+    def grep(self, sha: str, names: Sequence[str], globs: Sequence[str]) -> set[str]:
+        """The paths of the files of a commit (named by `globs`) that contain one of the names as a whole word.
+        Git searches the stored files directly, so this takes seconds even on the Linux kernel. Names are
+        searched together, as one pattern, a thousand at a time (git is slow with many separate patterns)."""
+        found: set[str] = set()
+        words = [n for n in names if re.fullmatch(r"\w{4,}", n)]
+        for start in range(0, len(words), GREP_NAMES):
+            pattern = r"\b(" + "|".join(words[start : start + GREP_NAMES]) + r")\b"
+            done = self.git("grep", "-I", "-l", "-z", "-P", "-e", pattern, sha, "--", *globs)
+            if done.returncode > 1:  # 1 only means that nothing matched
+                raise ChangemapError("Git could not search the files of that commit. Is the repository complete?")
+            found.update(
+                entry.decode("utf-8", "replace").partition(":")[2] for entry in done.stdout.split(b"\0") if entry
+            )
+        return found

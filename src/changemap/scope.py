@@ -1,45 +1,53 @@
-"""Which files of a very large repository are linked.
+"""Which files of a very large repository are read and linked.
 
-Linking costs time and memory in proportion to the number of calls, and a map only draws the modules that
-changed and the code next to them. Above `FILES` source files the linker is given the calls of only those
-files that can matter, found from what every file says about itself (the names it defines and the names it
-calls), which the cache keeps: the changed files; the files that call a name a changed file defines, and
-their callers; the files that define a name a changed file calls. Every other file is still known to the
-linker by its definitions, so a name that two files offer is as ambiguous as in a full run.
+A full link costs memory in proportion to the files (about 2 GB at 14,000 C files, which include a lot).
+Above `FILES` source files only the files that can matter are read, found by walking outwards from the
+change: the callers of the changed code, and their callers, up to the entry points; the files the changed
+code calls; and the files that all of these include or import. A file is found by the names it contains
+(`git grep` on a local repository), or, where files cannot be searched, by sitting in the same folder.
 
-The choice over-includes (a name is matched without asking which file it means) and never reads a file.
+The walk over-includes (a name is matched without asking which file it means) and stops at `CAP` files.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import os
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from changemap import parallel
 from changemap.readers.base import Record
 
-FILES = 1_000  # source files (both commits together, tests left out) above which the choice is made
-LIMIT = 3_000  # the most files linked; the rest of a very wide change is left out and said so
-BACK = 1  # steps from a changed file to its callers, and their callers
+FILES = int(os.environ.get("CHANGEMAP_SCOPE_FILES", "15000"))  # source files above which only some are read
+CAP = 5_000  # the most files read; a wider change is cut short and says so
+STEP = 1_250  # the most files one step of the walk adds, so that no step uses up the others' room
+HOPS = 8  # steps from the changed code out to its callers' callers
+
+Find = Callable[[set[str], set[str]], set[str]]  # (names, the blobs the walk is at) -> blobs that have a name
 
 
 @dataclass(frozen=True)
 class Scope:
-    """What was linked, for the page to say."""
+    """What was read, for the page to say."""
 
     files: int  # source files of the two commits, each blob once
-    linked: int  # of them, the files whose calls were linked
-    capped: bool  # True when LIMIT cut the choice short
+    linked: int  # of them, the files that were read and linked
+    capped: bool  # True when CAP cut the walk short
+    by_name: bool  # False when files were found by folder alone
 
     @property
     def said(self) -> str:
-        left = self.files - self.linked
+        found = (
+            "the files that call the changed code, and their callers up to the entry points, and the files it calls"
+            if self.by_name
+            else "the files in the same folders as the changed files (this server cannot search inside files)"
+        )
         text = (
-            f"This repository is large, so only the {self.linked:,} files that can affect the change were linked:"
-            f" the changed files, the files that call them or are called by them. {left:,} others were not read."
+            f"This repository is large, so only {self.linked:,} of its {self.files:,} files were read: the changed"
+            f" files, {found}, and the files these include or import."
         )
         if self.capped:
-            text += " The change reaches more files than that, so the farthest callers are left out."
+            text += f" The change reaches more files than the limit of {CAP:,}, so the farthest are left out."
         return text
 
     def data(self) -> dict[str, object]:
@@ -59,88 +67,71 @@ def moved_names(pairs: Iterable[tuple[Record | None, Record | None]]) -> set[str
     return names
 
 
-def pick(
+def walk(
     changed: set[str],
-    moved: set[str],
     records: Mapping[str, Record],
-    used: Mapping[str, str],
-    module_of: Mapping[str, str],
+    read: Callable[[set[str]], None],
+    find: Find,
+    pairs: Callable[[], Iterable[tuple[Record | None, Record | None]]],
+    includes: Callable[[set[str]], set[str]],
+    order: Callable[[set[str], set[str]], list[str]],
 ) -> tuple[set[str], bool]:
-    """The blobs to link: the blobs that changed, and the blobs next to them.
+    """The blobs to link, and whether CAP cut the walk short.
 
-    `records` holds the definitions of every blob, `used` the names each calls, `module_of` the module name
-    of each blob (from one of its paths), `moved` the names of the functions that changed. A file next to a
-    changed one calls a name that moved, or is called by it, and the linker could tell which file it means:
-    the files see each other through an import, or the name has one definition in the whole project. The
-    callers' own callers are looked for through plain imports only.
+    `read(blobs)` makes their records (with calls) appear in `records`; `find` gives the blobs that contain
+    any of some names; `pairs` the (before, now) records of the changed files; `includes` the blobs the given
+    ones include or import; `order(found, at)` sorts blobs, nearest to the blobs `at` first (names often
+    match files far away that cannot be meant).
     """
-    defined = {blob: parallel.names_defined(record) for blob, record in records.items()}
-    inside = set(changed)
-    capped = False
-    callers = changed
-    wanted = moved
-    for hop in range(BACK):
-        ends = _ends(module_of[b] for b in callers)
-        alone = _alone(wanted, defined)
-        found = set()
-        for blob, text in used.items():
-            if blob in inside:
-                continue
-            names = text.split("\n")
-            if parallel.LATER in names or (
-                (hit := wanted.intersection(names)) and (hit & alone or _imports(records[blob], hop == 0) & ends)
-            ):
-                found.add(blob)
-        callers, over = _take(found, inside)
-        capped |= over
-        inside |= callers
-        wanted = set().union(*(defined[b] for b in callers))
-    calls = set().union(*(used[b].split("\n") for b in changed))
-    keys = set().union(*(_imports(records[b], True) for b in changed))
-    alone = _alone(calls, defined)
-    found = {
-        blob
-        for blob, names in defined.items()
-        if blob not in inside and (hit := calls & names) and (hit & alone or keys & _ends([module_of[blob]]))
+    read(changed)
+    inside, capped = set(changed), False
+
+    def add(found: set[str], at: set[str], most: int = STEP) -> set[str]:
+        nonlocal capped
+        new = found - inside
+        take = set(order(new, at)[: min(most, max(CAP - len(inside), 0))])
+        capped |= len(new) > len(take)
+        read(take)
+        inside.update(take)
+        return take
+
+    moved = moved_names(pairs())
+    called = {  # what the changed functions call, apart from what the files read so far define
+        c.name
+        for b in changed & records.keys()
+        for f in records[b].funcs
+        if parallel.func_names(f) & moved
+        for c in f.calls
+        if c.kind in ("name", "attr")
     }
-    more, over = _take(found, inside)
-    return inside | more, capped or over
+    called -= {n for b in inside & records.keys() for n in parallel.names_defined(records[b])}
+    names, frontier = moved, set(changed)
+    for step in range(HOPS):  # who calls the changed code, who calls them, and so on; first also what it calls
+        found = find(names | called if step == 0 else names, frontier)
+        frontier = add(found, frontier, 2 * STEP if step == 0 else STEP)
+        if not frontier:
+            break
+        names = {
+            name
+            for blob in frontier & records.keys()
+            for func in records[blob].funcs
+            if any(call.name in names for call in func.calls)
+            for name in parallel.func_names(func)
+        }
+    for _ in range(2):  # what all of these include or import, and what that includes
+        if not add(includes(inside), changed):
+            break
+    return inside, capped
 
 
-def _take(found: set[str], inside: set[str]) -> tuple[set[str], bool]:
-    """The first of `found` that fit under LIMIT, in blob order so that a run is the same every time."""
-    room = max(LIMIT - len(inside), 0)
-    return set(sorted(found)[:room]), len(found) > room
-
-
-def _alone(wanted: set[str], defined: Mapping[str, frozenset[str]]) -> set[str]:
-    """The names of `wanted` that only one file of the project defines."""
-    seen: dict[str, int] = {}
-    for names in defined.values():
-        for name in wanted & names:
-            seen[name] = seen.get(name, 0) + 1
-    return {name for name, count in seen.items() if count == 1}
-
-
-def _ends(modules: Iterable[str]) -> set[str]:
-    """What an import can say to mean one of these modules or the folder it sits in: each end of the dotted name."""
-    ends: set[str] = set()
-    for module in modules:
-        parts = module.split(".")
-        ends.update(".".join(parts[i:]) for i in range(len(parts)))
-        ends.update(".".join(parts[i:-1]) for i in range(len(parts) - 1))
-    return ends
-
-
-def _imports(record: Record, stars: bool) -> set[str]:
+def imports(record: Record, stars: bool) -> set[str]:
     """The modules a file imports, as it writes them (and with the name, for `from pkg import mod`). With
-    `stars`, also the folders and modules a star import names (and Java's own package, `#include`s)."""
+    `stars`, also the ones a star import names (and Java's own package, `#include`s)."""
     keys: set[str] = set()
     for value in record.imports.values():
         module, _, name = value.rpartition(":")
         if name == "*" and not stars:
             continue
-        module = module.lstrip("/")
         keys.add(module)
         keys.add(f"{module}.{name}")
     return keys
