@@ -1,6 +1,8 @@
 import ELK from "elkjs/lib/elk-api.js";
 import workerSource from "elkjs/lib/elk-worker.min.js?raw";
 import type { ElkNode } from "elkjs/lib/elk-api";
+import { BY_PART, LOOSE } from "./lens";
+import { routeAround } from "./route";
 import { arrows, classOf, packages, parseCls, pkgLine, tree, type Arrow, type VNode } from "./model";
 import type { Data } from "./types";
 
@@ -21,6 +23,8 @@ export interface Pt {
 export interface Route {
   points: Pt[];
   label?: Pt;
+  /** corner radius for drawing: arrows between parts bend smoothly */
+  round?: number;
 }
 
 export interface Placed {
@@ -32,6 +36,8 @@ export interface Placed {
   open: Set<string>;
   /** arrows between the functions of a big part: routed here without the layout engine, and drawn quietly */
   plain: Set<string>;
+  /** by part: the arrows between parts that are drawn at rest, the strongest two of each part; the others come with the box under the pointer */
+  rest?: Set<string>;
 }
 
 /**
@@ -61,7 +67,6 @@ export const HEAD = 38;
 /** More boxes than this in one package or class are laid out in a grid, not one column. */
 const GRID_AT = 10;
 /** A part that draws more functions than this is a grid in run order: the calls inside it are not given to the layout engine. */
-export const BIG_PART = 40;
 const GRID = "grid:";
 /** Room kept at the right of an open box, where arrows between its own functions bend out. */
 const BEND = 40;
@@ -153,7 +158,7 @@ function elkNode(n: VNode, data: Data): ElkNode {
 const LABEL_H = 22;
 const labelWidth = (text: string) => Math.round(text.length * 6.6 + 18);
 
-type Rect = { x: number; y: number; w: number; h: number };
+export type Rect = { x: number; y: number; w: number; h: number };
 const touch = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /**
@@ -242,13 +247,20 @@ export function layout(data: Data, open: Set<string>, spare = false): Promise<Pl
 
 async function lay(data: Data, open: Set<string>, spare: boolean): Promise<Placed> {
   const top = tree(data, open);
-  const every = arrows(data, open, "change").filter((a) => !a.inner);
-  // the functions of a big part sit in a grid in run order; the calls between them are routed afterwards
-  const big = new Map<string, string>();
-  for (const n of top) if (n.kind === "part" && n.open && n.children.length > BIG_PART) for (const c of n.children) big.set(c.id, n.id);
-  const plain = every.filter((a) => big.has(a.s) && big.get(a.s) === big.get(a.t));
-  const own = new Set(plain.map((a) => a.id));
-  const links = every.filter((a) => !own.has(a.id));
+  if (open.has(BY_PART) && top.length > 1 && top.every((n) => n.kind === "part")) return layParts(data, open, spare, top);
+  return layCore(data, open, spare, top);
+}
+
+/** Layout of the boxes `top`, with everything inside them. */
+async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode[]): Promise<Placed> {
+  const inTop = new Set<string>();
+  const seen = (n: VNode) => {
+    inTop.add(n.id);
+    n.children.forEach(seen);
+  };
+  top.forEach(seen);
+  const every = arrows(data, open, "change").filter((a) => !a.inner && inTop.has(a.s) && inTop.has(a.t));
+  const links = every;
 
   // which top-level box each box sits in
   const home = new Map<string, string>();
@@ -270,7 +282,7 @@ async function lay(data: Data, open: Set<string>, spare: boolean): Promise<Place
   // functions inside a part that no arrow joins are laid out in a grid too
   const joined = new Set(links.flatMap((l) => [l.s, l.t]));
   const spread = (n: VNode) => {
-    const wide = n.kind === "part" && n.children.length > BIG_PART;
+    const wide = false;
     const kids = n.children.filter((c) => (n.kind === "part" ? wide || !joined.has(c.id) : c.kind !== "fn"));
     if (n.open && kids.length > GRID_AT) {
       // a big part is a screen-shaped grid read down, then across; the rest have a few columns
@@ -309,8 +321,7 @@ async function lay(data: Data, open: Set<string>, spare: boolean): Promise<Place
             "elk.spacing.edgeEdge": "30",
             "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
             "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
-            "elk.layered.crossingMinimization.forceNodeModelOrder": "true",
-            "elk.layered.wrapping.strategy": "MULTI_EDGE",
+            "elk.layered.crossingMinimization.forceNodeModelOrder": "false",
             "elk.aspectRatio": "1.7",
           },
           children: top.filter((n) => find(n.id) === r).map((n) => elkNode(n, data)),
@@ -350,65 +361,257 @@ async function lay(data: Data, open: Set<string>, spare: boolean): Promise<Place
     x += p.width + GAP;
     rowH = Math.max(rowH, p.height);
   }
-  // Inside a part the boxes of one column go top to bottom in step order, so 3 never sits below 9.
-  // The arrows that touch a moved box are drawn again from where the boxes now are.
-  const moved = new Set<string>();
-  for (const n of top) {
-    if (n.kind !== "part" || !n.open || n.children.length > BIG_PART) continue;
-    // a column is the boxes whose left edges lie within a box's width of each other (ELK centres a column)
-    const layers: string[][] = [];
-    let first = -1e9;
-    for (const c of n.children.filter((k) => boxes[k.id]).sort((p, q) => boxes[p.id].x - boxes[q.id].x)) {
-      if (boxes[c.id].x - first > 60) {
-        layers.push([]);
-        first = boxes[c.id].x;
-      }
-      layers[layers.length - 1].push(c.id);
-    }
-    for (const ids of layers) {
-      if (ids.length < 2) continue;
-      const ys = ids.map((id) => boxes[id].y).sort((a, b) => a - b);
-      [...ids].sort((a, b) => order.get(a)! - order.get(b)!).forEach((id, i) => ((boxes[id].y = ys[i]), moved.add(id)));
-    }
-  }
   const where = absolute(boxes);
-  for (const l of links) if (moved.has(l.s) || moved.has(l.t)) routes[l.id] = { points: elbow(where[l.s], where[l.t]) };
-  for (const l of plain) routes[l.id] = { points: elbow(where[l.s], where[l.t]) };
+  if (open.has(BY_PART)) {
+    // between the functions of a part the arrows go round every box
+    const parents = new Set(Object.values(boxes).map((b) => b.parent));
+    const leaf = Object.fromEntries(Object.entries(where).filter(([id]) => !parents.has(id) && !open.has(id)));
+    const around = routeAround(leaf, links.filter((k) => leaf[k.s] && leaf[k.t]));
+    for (const [id, points] of around) routes[id] = { points, round: 10 };
+  }
   const words = Object.fromEntries(links.map((l) => [l.id, arrowWords(l)]).filter(([, w]) => w));
   placeLabels(routes, words, Object.fromEntries(Object.entries(where).map(([id, b]) => [id, { ...b, leaf: !open.has(id) }])));
-  return { boxes, routes, open, plain: own };
+  return { boxes, routes, open, plain: new Set() };
 }
 
-/** A line from one box to another that bends twice: out of the side facing the other box, or the bottom or top when they share a column. */
-function elbow(a: Rect, b: Rect): Pt[] {
-  if (b.x >= a.x + a.w + 8) {
-    const [y1, y2, mx] = [a.y + a.h / 2, b.y + b.h / 2, (a.x + a.w + b.x) / 2];
-    return [
-      { x: a.x + a.w, y: y1 },
-      { x: mx, y: y1 },
-      { x: mx, y: y2 },
-      { x: b.x, y: y2 },
-    ];
+const PART_W = 290;
+/** The heaviest calls of each part that are drawn at rest and shape the layers. */
+const BACKBONE = 1;
+const pairKey = (s?: string, t?: string) => (!s || !t ? "" : s < t ? `${s}>${t}` : `${t}>${s}`);
+const PART_H = 112;
+
+type Side = "l" | "r" | "t" | "b";
+
+/** The point `dist` along a line of points, from its end (negative: from its start). */
+function along(pts: Pt[], dist: number): Pt {
+  const seg = pts.slice(1).map((q, i) => ({ a: pts[i], b: q, len: Math.hypot(q.x - pts[i].x, q.y - pts[i].y) }));
+  let left = dist >= 0 ? dist : -dist;
+  const order = dist >= 0 ? [...seg].reverse() : seg;
+  for (const { a, b, len } of order) {
+    const [from, to] = dist >= 0 ? [b, a] : [a, b];
+    if (left <= len) return { x: from.x + ((to.x - from.x) * left) / (len || 1), y: from.y + ((to.y - from.y) * left) / (len || 1) };
+    left -= len;
   }
-  if (a.x >= b.x + b.w + 8) {
-    const [y1, y2, mx] = [a.y + a.h / 2, b.y + b.h / 2, (b.x + b.w + a.x) / 2];
-    return [
-      { x: a.x, y: y1 },
-      { x: mx, y: y1 },
-      { x: mx, y: y2 },
-      { x: b.x + b.w, y: y2 },
-    ];
+  return dist >= 0 ? pts[0] : pts[pts.length - 1];
+}
+
+/**
+ * The picture by part: the parts that call each other are laid out in layers, callers at the left and what they share at
+ * the right, by the layout engine; parts nothing joins are packed in a grid below, and the separate edits come last.
+ * Between parts there is one arrow for each pair, leaving the box where its neighbours are, in the order of where they go.
+ */
+async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNode[]): Promise<Placed> {
+  const subs = new Map<string, Placed>();
+  await Promise.all(top.filter((n) => n.open).map(async (n) => subs.set(n.id, await layCore(data, open, spare, [n]))));
+  const dims = (n: VNode) => {
+    const b = subs.get(n.id)?.boxes[n.id];
+    return { width: b?.w ?? PART_W, height: b?.h ?? PART_H };
+  };
+  const every = arrows(data, open, "change").filter((a) => !a.inner);
+  const home = new Map<string, string>();
+  const walk = (n: VNode, t: string) => {
+    home.set(n.id, t);
+    n.children.forEach((c) => walk(c, t));
+  };
+  top.forEach((n) => walk(n, n.id));
+
+  // one edge for each pair of parts, pointing the way most of its calls go; the separate edits are not part of the calls
+  const pairs = new Map<string, { a: string; b: string; w: number; fwd: number }>();
+  for (const l of every) {
+    const [s, t] = [home.get(l.s), home.get(l.t)];
+    if (!s || !t || s === t || s === LOOSE || t === LOOSE) continue;
+    const [a, b] = s < t ? [s, t] : [t, s];
+    const p = pairs.get(`${a}>${b}`) ?? { a, b, w: 0, fwd: 0 };
+    p.w += l.calls.length;
+    if (s === a) p.fwd += l.calls.length;
+    pairs.set(`${a}>${b}`, p);
   }
-  const down = b.y >= a.y;
-  const [x1, x2] = [a.x + a.w * 0.7, b.x + b.w * 0.7];
-  const [y1, y2] = down ? [a.y + a.h, b.y] : [a.y, b.y + b.h];
-  const my = (y1 + y2) / 2;
-  return [
-    { x: x1, y: y1 },
-    { x: x1, y: my },
-    { x: x2, y: my },
-    { x: x2, y: y2 },
-  ];
+  // the layout follows the strongest calls only, the two heaviest of each part; fewer lines make shallower, calmer layers
+  const kept = new Map<string, number>();
+  const backbone = new Set<string>();
+  for (const [id, p] of [...pairs].sort(([, p], [, q]) => q.w - p.w || (p.a + p.b).localeCompare(q.a + q.b))) {
+    if ((kept.get(p.a) ?? 0) >= BACKBONE && (kept.get(p.b) ?? 0) >= BACKBONE) continue;
+    kept.set(p.a, (kept.get(p.a) ?? 0) + 1);
+    kept.set(p.b, (kept.get(p.b) ?? 0) + 1);
+    backbone.add(id);
+  }
+  const linked = new Set([...pairs].filter(([id]) => backbone.has(id)).flatMap(([, p]) => [p.a, p.b]));
+  const wired = top.filter((n) => linked.has(n.id));
+  const alone = top.filter((n) => !linked.has(n.id) && n.id !== LOOSE);
+  const rest = top.find((n) => n.id === LOOSE);
+
+  const at = new Map<string, Pt>();
+  const bends = new Map<string, { from: string; pts: Pt[] }>();
+  // each group of parts that call each other is laid out alone: callers at the left, what they share at the right
+  const root = new Map<string, string>(wired.map((n) => [n.id, n.id]));
+  const find = (x: string): string => (root.get(x) === x ? x : find(root.get(x)!));
+  for (const [id, p] of pairs) if (backbone.has(id)) root.set(find(p.a), find(p.b));
+  const groups = [...new Set(wired.map((n) => find(n.id)))].map((r) => wired.filter((n) => find(n.id) === r));
+  const laids = await Promise.all(
+    groups.map(
+      (g) =>
+        engine(spare).layout({
+          id: "root",
+          layoutOptions: {
+            "elk.algorithm": "layered",
+            "elk.direction": "RIGHT",
+            "elk.edgeRouting": "POLYLINE",
+            "elk.json.edgeCoords": "ROOT",
+            "elk.layered.spacing.nodeNodeBetweenLayers": "110",
+            "elk.layered.spacing.edgeNodeBetweenLayers": "30",
+            "elk.spacing.nodeNode": "28",
+            "elk.spacing.edgeNode": "24",
+            "elk.layered.cycleBreaking.strategy": "GREEDY",
+            "elk.layered.layering.strategy": "NETWORK_SIMPLEX",
+            "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
+            "elk.layered.thoroughness": "30",
+            "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
+            "elk.layered.nodePlacement.favorStraightEdges": "true",
+          },
+          children: g.map((n) => ({ id: n.id, ...dims(n) })),
+          edges: [...pairs]
+            .filter(([id, p]) => backbone.has(id) && find(p.a) === find(g[0].id))
+            .map(([, p]) => p)
+            .map((p) => ({ id: `${p.a}>${p.b}`, ...(p.fwd * 2 >= p.w ? { sources: [p.a], targets: [p.b] } : { sources: [p.b], targets: [p.a] }) })),
+        }) as unknown as Promise<Laid>,
+    ),
+  );
+  const GAP = 56;
+  // the biggest group first, then rows up to a width that makes the picture screen-shaped
+  laids.sort((p, q) => q.width * q.height - p.width * p.height);
+  const area = laids.reduce((t, l) => t + (l.width + GAP) * (l.height + GAP), 0);
+  const maxW = Math.max(laids[0]?.width ?? 0, Math.sqrt(area * 1.6));
+  let [x, y, rowH, right] = [0, 0, 0, 0];
+  for (const l of laids) {
+    if (x > 0 && x + l.width > maxW) [x, y, rowH] = [0, y + rowH + GAP, 0];
+    for (const c of l.children ?? []) at.set(c.id, { x: c.x + x, y: c.y + y });
+    for (const e of l.edges ?? []) {
+      const sec = e.sections?.[0];
+      if (sec) bends.set(e.id, { from: (e as { sources?: string[] }).sources?.[0] ?? "", pts: (sec.bendPoints ?? []).map((q) => ({ x: q.x + x, y: q.y + y })) });
+    }
+    right = Math.max(right, x + l.width);
+    x += l.width + GAP;
+    rowH = Math.max(rowH, l.height);
+  }
+  const bottom = laids.length ? y + rowH : 0;
+
+  // the rest in rows as wide as the layered part, or as a screen when that is narrow
+  const wide = Math.max(right, 4 * (PART_W + GAP));
+  [x, y, rowH] = [0, wired.length ? bottom + 70 : 0, 0];
+  const row = (n: VNode) => {
+    const d = dims(n);
+    if (x > 0 && x + d.width > wide) [x, y, rowH] = [0, y + rowH + GAP, 0];
+    at.set(n.id, { x, y });
+    x += d.width + GAP;
+    rowH = Math.max(rowH, d.height);
+  };
+  alone.sort((p, q) => dims(q).width * dims(q).height - dims(p).width * dims(p).height).forEach(row);
+  if (rest) {
+    [x, y] = [0, y + (alone.length ? rowH + 70 : 0)];
+    row(rest);
+  }
+
+  const boxes: Placed["boxes"] = {};
+  const routes: Placed["routes"] = {};
+  const plain = new Set<string>();
+  for (const n of top) {
+    const p = at.get(n.id)!;
+    const sub = subs.get(n.id);
+    if (!sub) {
+      boxes[n.id] = { x: p.x, y: p.y, w: PART_W, h: PART_H };
+      continue;
+    }
+    const [ox, oy] = [p.x - sub.boxes[n.id].x, p.y - sub.boxes[n.id].y];
+    for (const [id, b] of Object.entries(sub.boxes)) boxes[id] = b.parent ? b : { ...b, x: b.x + ox, y: b.y + oy };
+    for (const [id, r] of Object.entries(sub.routes)) routes[id] = { ...r, points: r.points.map((q) => ({ x: q.x + ox, y: q.y + oy })), label: r.label && { x: r.label.x + ox, y: r.label.y + oy } };
+    sub.plain.forEach((id) => plain.add(id));
+  }
+  const where = absolute(boxes);
+
+  // the arrows between parts: ports along the side of a box, in the order of where the other end is
+  type Plan = { a: Arrow; s: Side; t: Side; fwd: boolean };
+  const plans: Plan[] = [];
+  for (const a of every) {
+    if (routes[a.id] || !where[a.s] || !where[a.t]) continue;
+    const [rs, rt] = [where[a.s], where[a.t]];
+    const [hs, ht] = [home.get(a.s), home.get(a.t)];
+    const wide = hs !== LOOSE && ht !== LOOSE;
+    if (wide && rs.x + rs.w + 20 <= rt.x) plans.push({ a, s: "r", t: "l", fwd: true });
+    else if (rt.x + rt.w + 20 <= rs.x) plans.push({ a, s: "l", t: "r", fwd: false });
+    else if (rt.y + rt.h / 2 >= rs.y + rs.h / 2) plans.push({ a, s: "b", t: "t", fwd: false });
+    else plans.push({ a, s: "t", t: "b", fwd: false });
+  }
+  const ends = new Map<string, { plan: Plan; end: "s" | "t"; key: number }[]>();
+  const list = (id: string, side: Side, plan: Plan, end: "s" | "t", other: Rect) => {
+    const k = `${id}|${side}`;
+    const horizontal = side === "l" || side === "r";
+    (ends.get(k) ?? ends.set(k, []).get(k)!).push({ plan, end, key: horizontal ? other.y + other.h / 2 : other.x + other.w / 2 });
+  };
+  for (const p of plans) {
+    list(p.a.s, p.s, p, "s", where[p.a.t]);
+    list(p.a.t, p.t, p, "t", where[p.a.s]);
+  }
+  const port = (plan: Plan, end: "s" | "t"): Pt => {
+    const id = end === "s" ? plan.a.s : plan.a.t;
+    const side = end === "s" ? plan.s : plan.t;
+    const group = ends.get(`${id}|${side}`)!.sort((p, q) => p.key - q.key || p.plan.a.id.localeCompare(q.plan.a.id));
+    const f = 0.18 + (0.64 * (group.findIndex((g) => g.plan === plan && g.end === end) + 0.5)) / group.length;
+    const r = where[id];
+    return side === "l" ? { x: r.x, y: r.y + r.h * f } : side === "r" ? { x: r.x + r.w, y: r.y + r.h * f } : side === "t" ? { x: r.x + r.w * f, y: r.y } : { x: r.x + r.w * f, y: r.y + r.h };
+  };
+  const placed: Rect[] = Object.values(where);
+  const labels: Rect[] = [];
+  // an arrow that leaves or reaches a function inside an open part goes round the boxes of it
+  const parents = new Set(Object.values(boxes).map((b) => b.parent));
+  const leaf = Object.fromEntries(Object.entries(where).filter(([id]) => !parents.has(id) && !open.has(id)));
+  const inner = routeAround(
+    leaf,
+    plans.filter((p) => home.get(p.a.s) !== p.a.s || home.get(p.a.t) !== p.a.t).map((p) => ({ id: p.a.id, s: p.a.s, t: p.a.t })),
+  );
+  for (const plan of plans) {
+    const [p0, p1] = [port(plan, "s"), port(plan, "t")];
+    let pts: Pt[];
+    const pair = (() => {
+      const [s, t] = [home.get(plan.a.s)!, home.get(plan.a.t)!];
+      const [a, b] = s < t ? [s, t] : [t, s];
+      return bends.get(`${a}>${b}`);
+    })();
+    if (inner.has(plan.a.id)) pts = inner.get(plan.a.id)!;
+    else if (plan.fwd) {
+      // the bends the layout engine found run clear of the boxes between; they are read from the source to the target
+      const mid = pair ? (pair.from === home.get(plan.a.s) ? pair.pts : [...pair.pts].reverse()) : [];
+      pts = [p0, { x: p0.x + 26, y: p0.y }, ...mid, { x: p1.x - 26, y: p1.y }, p1];
+      if (!mid.length) {
+        const mx = (p0.x + p1.x) / 2;
+        pts = [p0, { x: mx, y: p0.y }, { x: mx, y: p1.y }, p1];
+      }
+    } else if (plan.s === "l" || plan.s === "r") {
+      const mx = (p0.x + p1.x) / 2;
+      pts = [p0, { x: mx, y: p0.y }, { x: mx, y: p1.y }, p1];
+    } else {
+      const my = (p0.y + p1.y) / 2;
+      pts = [p0, { x: p0.x, y: my }, { x: p1.x, y: my }, p1];
+    }
+    const route: Route = { points: pts, round: inner.has(plan.a.id) ? 10 : 40 };
+    const words = arrowWords(plan.a);
+    if (words) {
+      const w = labelWidth(words);
+      const len = pts.slice(1).reduce((t, q, i) => t + Math.hypot(q.x - pts[i].x, q.y - pts[i].y), 0);
+      const tries = [90, 130, 170, 60, 210].filter((d) => d < len - 30);
+      const hit = (c: Pt) => {
+        const r = { x: c.x - w / 2 - 3, y: c.y - LABEL_H / 2 - 3, w: w + 6, h: LABEL_H + 6 };
+        return placed.filter((b) => touch(r, b)).length * 10 + labels.filter((b) => touch(r, b)).length * 100;
+      };
+      const spots = tries.map((d) => along(pts, d));
+      const costs = spots.map(hit);
+      const c = spots[costs.indexOf(Math.min(...costs))] ?? along(pts, Math.min(60, len / 2));
+      route.label = c;
+      labels.push({ x: c.x - w / 2, y: c.y - LABEL_H / 2, w, h: LABEL_H });
+    }
+    routes[plan.a.id] = route;
+  }
+  const restIds = new Set(every.filter((a) => routes[a.id] && backbone.has(pairKey(home.get(a.s), home.get(a.t))) && home.get(a.s) !== home.get(a.t)).map((a) => a.id));
+  return { boxes, routes, open, plain, rest: restIds };
 }
 
 /** Every box with its place on the whole map, not inside its parent. */

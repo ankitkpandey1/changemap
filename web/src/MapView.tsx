@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Background, BaseEdge, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, useReactFlow, useStoreApi, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import { Bot, ChevronDown, ChevronRight, Check, CircleCheck, CircleHelp, CircleX, Flag } from "lucide-react";
 import { absolute, arrowWords, type Placed, type Pt } from "./layout";
-import { BY_PART, NO_AGENT } from "./lens";
+import { BY_PART, LOOSE, NO_AGENT } from "./lens";
 import { partsOf } from "./parts";
 import { arrows, boxName, classesOf, clsStatus, drawnIn, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, tree, type VNode } from "./model";
 import type { Verdict } from "./flags";
@@ -213,6 +213,13 @@ function RouteEdge({ id, data, style, markerEnd, interactionWidth }: EdgeProps<E
   );
 }
 
+/** The box at the top of the picture that holds this one: a part, or the box itself when it is one. */
+function topOf(l: Placed, id: string) {
+  let cur = id;
+  for (let b = l.boxes[cur]; b?.parent; b = l.boxes[cur]) cur = b.parent;
+  return cur;
+}
+
 const nodeTypes = { box: BoxNode };
 const edgeTypes = { route: RouteEdge };
 
@@ -246,6 +253,8 @@ function bend(a: Rect, b: Rect) {
 const READ = 0.8;
 /** The smallest zoom of the whole picture: a bigger picture is read by panning, not by shrinking it until nothing can be read. */
 const WHOLE = 0.45;
+/** By part the names are the picture, so it is never drawn smaller than they can be read; the minimap shows the rest. */
+const PARTS_READ = 0.7;
 /** Room kept free around what is brought into view: buttons at the top, the key at the bottom. */
 const INSET = { top: 56, right: 72, bottom: 96, left: 28 };
 
@@ -319,8 +328,24 @@ export function MapView({
   const boxes = useMemo(() => absolute(layout.boxes), [layout]);
   // an arrow that only says "this was already there" is drawn for the box under the pointer, so a big picture stays readable
   const [hover, setHover] = useState<string | null>(null);
-  const calm = !plan && !open.has(BY_PART);
+  const partsLens = open.has(BY_PART);
+  const calm = !plan && !partsLens;
+  // the box the pointer is on, or the picked one: its arrows and neighbours are lit and the rest recedes
+  const hot = hover ?? picked ?? null;
+  const hotTop = hot && layout.boxes[hot] ? topOf(layout, hot) : null;
 
+  // by part, a line between two parts is drawn at rest only when it is among the strongest; the rest come with the box
+  const rest = useMemo(() => new Set([...(layout.rest ?? [])].filter((id) => !id.startsWith(LOOSE) && !id.includes(`>${LOOSE}`))), [layout]);
+  const neighbours = useMemo(() => {
+    const out = new Set<string>();
+    if (!partsLens || !hotTop) return out;
+    for (const a of arrows(data, open, mode)) {
+      const [x, y] = [topOf(layout, a.s), topOf(layout, a.t)];
+      if (x === hotTop) out.add(y);
+      if (y === hotTop) out.add(x);
+    }
+    return out;
+  }, [data, open, mode, layout, partsLens, hotTop]);
   // when a function is picked: the boxes it calls (where the flow goes next) and the ones that call it
   const around = useMemo(() => {
     const next = new Set<string>();
@@ -452,7 +477,7 @@ export function MapView({
         hidden: gone,
         ariaLabel: `${{ part: "Part", pkg: "Package", mod: "Module", cls: "Class", fn: "Function" }[n.kind]} ${n.label}, ${WORD[d.status]}${d.line ? `. ${d.line}` : ""}`,
         draggable: false,
-        zIndex: { part: 0, pkg: 0, mod: 1, cls: 2, fn: 3 }[n.kind],
+        zIndex: n.kind === "part" ? (n.open ? 0 : 30) : { pkg: 0, mod: 1, cls: 2, fn: 30 }[n.kind],
         data: {
           ...d,
           kind: n.kind,
@@ -472,14 +497,17 @@ export function MapView({
       // a box is lit when it, or anything inside it, is in focus
       let on = !focus || focus.has(n.id);
       for (const c of n.children) on = add(c, n.id) || on;
-      nodes[at].data.dim = !on || (n.kind === "fn" && around.next.size > 0 && n.id !== picked && !around.next.has(n.id) && !around.from.has(n.id));
+      nodes[at].data.dim =
+        !on ||
+        (n.kind === "fn" && (around.next.size > 0 || around.from.size > 0) && n.id !== picked && !around.next.has(n.id) && !around.from.has(n.id)) ||
+        (partsLens && n.kind === "part" && !n.open && !!hotTop && n.id !== hotTop && !neighbours.has(n.id));
       if (gone) hidden.add(n.id);
       else if (on) lit.add(n.id);
       return on;
     };
     tree(data, open).forEach((n) => add(n));
     return { nodes, lit, hidden, counts: new Map(nodes.map((n) => [n.id, n.data.added + n.data.removed + n.data.changed])) };
-  }, [data, layout, open, mode, focus, picked, badges, seen, flagged, plan, verdicts, fresh, around]);
+  }, [data, layout, open, mode, focus, picked, badges, seen, flagged, plan, verdicts, fresh, around, partsLens, hotTop, neighbours]);
 
   // The arrows leaving the picked box each get a port of their own on its right side, ordered by where the target is,
   // and a vertical run of their own, so no two share a segment and each can be followed by eye to its target.
@@ -535,8 +563,12 @@ export function MapView({
   }, [data, open, mode, picked, boxes, around, layout]);
 
   const edges = useMemo<Edge[]>(() => {
-    const drawn = (a: ReturnType<typeof arrows>[number]) =>
-      (!calm && !layout.plain.has(a.id)) ||
+    const lit0 = (a: ReturnType<typeof arrows>[number]) => !!hot && (a.s === hot || a.t === hot || topOf(layout, a.s) === hot || topOf(layout, a.t) === hot);
+    const between = (a: ReturnType<typeof arrows>[number]) => topOf(layout, a.s) !== topOf(layout, a.t);
+    const drawn = (a: ReturnType<typeof arrows>[number]): boolean =>
+      partsLens && between(a)
+        ? lit0(a) || picked === a.id || (rest.has(a.id) && topOf(layout, a.s) !== LOOSE && topOf(layout, a.t) !== LOOSE)
+        : (!calm && !layout.plain.has(a.id)) ||
       a.added > 0 ||
       a.gone > 0 ||
       picked === a.id ||
@@ -586,12 +618,18 @@ export function MapView({
             ? { extra: "var(--blue)", no: "var(--ink)", yes: "var(--green)", mixed: "var(--amber-line)" }[built]
             : { mixed: "var(--amber-line)", now: "var(--green)", before: "var(--red)", both: "var(--edge)" }[kind];
           const way = a.s === picked && around.next.has(a.t);
+          const into = a.t === picked && !!picked?.startsWith("f:");
           // the way forward is heavy; a call that is not new or removed gets the ink colour so it is as plain as a new one
-          const color = way && kind === "both" ? "var(--ink)" : color0;
+          const color = (way || into) && kind === "both" ? "var(--ink)" : color0;
           const verdict = arrowVerdicts.get(a.id);
           const dashed = built ? built === "no" : plan ? a.planned > 0 && mode !== "before" && kind !== "both" : kind === "before" && mode === "change";
-          const sel = around.next.size > 0;
-          const on = way || (sel ? a.t === picked : !focus || (focus.has(a.s) && focus.has(a.t)) || (lit.has(a.s) && lit.has(a.t)));
+          const sel = around.next.size > 0 || around.from.size > 0;
+          // the step picked: the arrows into it and out of it are strong, every other arrow recedes
+          const touching = partsLens && lit0(a);
+          const on = partsLens && !sel ? !hot || touching || picked === a.id : way || (sel ? a.t === picked : !focus || (focus.has(a.s) && focus.has(a.t)) || (lit.has(a.s) && lit.has(a.t)));
+          const strong = way || into || (partsLens && !!hot && touching);
+          const w = a.calls.length;
+          const thin = partsLens && !strong && picked !== a.id;
           const route = layout.routes[a.id];
           const words = plan ? (verdict ? GLYPH[verdict] : "") : mode === "change" ? arrowWords(a) : "";
           return {
@@ -600,18 +638,33 @@ export function MapView({
             type: "route",
             source: a.s,
             target: a.t,
-            zIndex: way ? 20 : 5,
+            zIndex: way ? 9 : into ? 8 : thin ? 3 : 6,
             interactionWidth: 22,
             data: {
-              path: wayRoutes.has(a.id) ? rounded(wayRoutes.get(a.id)!.pts, 8) : a.inner ? bend(boxes[a.s], boxes[a.t]) : rounded(route.points),
+              path: wayRoutes.has(a.id) ? rounded(wayRoutes.get(a.id)!.pts, 8) : a.inner ? bend(boxes[a.s], boxes[a.t]) : rounded(route.points, route.round),
               color,
-              text: wayRoutes.has(a.id) ? wayRoutes.get(a.id)!.label : words || undefined,
+              // between parts the count is said on the strong lines and on the ones of the box in focus
+              text: wayRoutes.has(a.id) ? wayRoutes.get(a.id)!.label : partsLens && thin && w < 3 ? undefined : words || undefined,
               at: wayRoutes.has(a.id) ? wayRoutes.get(a.id)!.at : route?.label,
             },
-            className: `arrow a-${kind}${way ? " way" : ""}${on ? "" : " dim"}${picked === a.id ? " picked" : ""}${verdict === "reject" ? " rej" : ""}`,
+            className: `arrow a-${kind}${way ? " way" : ""}${thin ? " thin" : ""}${on ? "" : " dim"}${picked === a.id ? " picked" : ""}${verdict === "reject" ? " rej" : ""}`,
             style: {
               stroke: color,
-              strokeWidth: way ? (wayRoutes.get(a.id)?.stub ? 1.8 : 3.2) : picked === a.id ? 4 : kind === "both" ? 1.3 : 2.2,
+              strokeWidth: way
+                ? wayRoutes.get(a.id)?.stub
+                  ? 1.8
+                  : 3.2
+                : into
+                  ? 3
+                  : picked === a.id
+                    ? 4
+                    : partsLens
+                      ? strong
+                        ? 2 + Math.min(2.2, Math.log2(1 + w) * 0.6)
+                        : (kind === "both" ? 1 : 1.4) + Math.min(1.2, Math.log2(1 + w) * 0.35)
+                      : kind === "both"
+                        ? 1.3
+                        : 2.2,
               strokeDasharray: a.refs > 0 && a.refs === a.calls.length ? "10 3 2 3" : dashed ? "6 5" : a.guessed === a.calls.length ? "1.5 5" : undefined,
               strokeLinecap: a.guessed === a.calls.length ? "round" : undefined,
             },
@@ -620,7 +673,7 @@ export function MapView({
         }),
       ...claimed,
     ];
-  }, [data, layout, boxes, open, mode, focus, picked, lit, inside, plan, arrowVerdicts, calm, hover, trail, claims, hidden, around, wayRoutes]);
+  }, [data, layout, boxes, open, mode, focus, picked, lit, inside, plan, arrowVerdicts, calm, hover, trail, claims, hidden, around, wayRoutes, partsLens, rest, hot]);
 
   // Bring what is lit into view, but only when asked: a click on the map must not move it.
   // The picture is as large as the area allows. Lit boxes that cannot fit at a readable size
@@ -644,7 +697,8 @@ export function MapView({
       const most = focus ? 1.15 : 1.25;
       let zoom = zoomFor(r, most);
       let corner = false;
-      if (!focus && zoom < WHOLE) [zoom, corner] = [WHOLE, true];
+      const floor = partsLens ? PARTS_READ : WHOLE;
+      if (!focus && zoom < floor) [zoom, corner] = [floor, true];
       if (focus && zoom < READ) {
         // what does not fit gives way to what the view is about: the picked box with its neighbours in a flow,
         // else the most edited boxes inside a container, so the picture is never an empty corner
@@ -701,8 +755,8 @@ export function MapView({
       elementsSelectable={false}
       proOptions={{ hideAttribution: true }}
       onNodeClick={(_, n) => onBox(n.id)}
-      onNodeMouseEnter={(_, n) => (calm || layout.plain.size > 0) && setHover(n.id)}
-      onNodeMouseLeave={() => (calm || layout.plain.size > 0) && setHover(null)}
+      onNodeMouseEnter={(_, n) => (calm || partsLens || layout.plain.size > 0) && setHover(n.id)}
+      onNodeMouseLeave={() => (calm || partsLens || layout.plain.size > 0) && setHover(null)}
       onKeyDown={(e) => {
         // Tab reaches every box and arrow; Enter or Space on one does what a click does
         const el = e.target instanceof Element ? e.target.closest<HTMLElement>(".react-flow__node, .react-flow__edge") : null;
