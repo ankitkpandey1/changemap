@@ -34,7 +34,7 @@ Files: `.ts .tsx .mts .cts .js .jsx .mjs .cjs`.
   `@Cron`, `@Interval`, `@Timeout`, `@Process`; Next.js `app/**/route.ts`; `emitter.on("name")`
   handlers; queue workers.
 - Left out: test and spec files and folders, `.d.ts`, `.min.` files, generated folders.
-  Files over 2 MB, or with a line over 2,000 characters, are skipped.
+  Files over 1.5 MB, marked as generated, or made of very long lines are skipped.
 - Misses: dynamic `require`, calls through values whose type is not written.
 
 ## Java
