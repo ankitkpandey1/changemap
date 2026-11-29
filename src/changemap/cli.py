@@ -8,8 +8,9 @@ import sys
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
-from changemap import __version__, doctor, feedback, page, pipeline, plan, remote, snapshot, watch
+from changemap import __version__, doctor, feedback, outline, page, pipeline, plan, remote, snapshot, watch
 from changemap.cache import Cache
 from changemap.errors import ChangemapError
 from changemap.git import Repo, run
@@ -67,6 +68,15 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--open", action="store_true", help="open the page in the browser")
     parser.add_argument("--json", type=Path, metavar="FILE", help="also write the data file agents read")
     parser.add_argument(
+        "--outline",
+        type=Path,
+        metavar="FILE",
+        help="also write a short outline of the flows for an agent (- is stdout)",
+    )
+    parser.add_argument(
+        "--flows", type=Path, metavar="FILE", help="flows an agent wrote: named paths through the changed functions"
+    )
+    parser.add_argument(
         "--repo", type=Path, default=Path(), metavar="DIR", help="a repository other than the current folder"
     )
     parser.add_argument("--remote", metavar="URL", help="read BASE HEAD from this git server, with no clone")
@@ -119,7 +129,9 @@ def _compare(args: argparse.Namespace) -> int:
         if args.plan or len(args.refs) > 1:
             raise ChangemapError("--watch takes at most one commit: changemap --watch [BASE].")
         base = repo.commit(args.refs[0]) if args.refs else repo.merge_base(repo.default_branch(), "HEAD")
-        return watch.run(repo, base, port=args.port, open_browser=args.open, use_cache=not args.no_cache)
+        return watch.run(
+            repo, base, port=args.port, open_browser=args.open, use_cache=not args.no_cache, flows=args.flows
+        )
     cache = Cache(enabled=not args.no_cache)
     try:
         if args.plan:
@@ -128,14 +140,21 @@ def _compare(args: argparse.Namespace) -> int:
                     "--plan takes no commits (it draws the plan on HEAD), two, or a web address: "
                     "--plan FILE [BASE HEAD | URL]."
                 )
-            data, said = _plan(repo, cache, args.plan, args.refs, target)
+            data, said = _plan(repo, cache, args.plan, args.refs, target, args.flows)
         else:
             if target:
                 base, head, title, url, said = remote.fetch(repo, target, cache)
             else:
                 base, head, title, url, said = _commits(repo, args.refs, gh_info)
             data = pipeline.build(
-                repo, base, head, cache=cache, title=title, url=url, need=remote.needs(repo, target) if target else None
+                repo,
+                base,
+                head,
+                cache=cache,
+                title=title,
+                url=url,
+                agent_flows=args.flows,
+                need=remote.needs(repo, target) if target else None,
             )
     finally:
         cache.close()
@@ -144,33 +163,39 @@ def _compare(args: argparse.Namespace) -> int:
         page.write(data, out)
         if args.json:
             page.write_json(data, args.json)
+        if args.outline:
+            outline.write(data, args.outline)
     except OSError as problem:
         raise ChangemapError(
             f"Could not write {problem.filename}. Check that the folder exists and can be written."
         ) from None
     print(said, file=sys.stderr)
+    for note in data.get("flow_notes", []):
+        print(note, file=sys.stderr)
     skipped = data.get("skipped")
     if isinstance(skipped, list) and skipped:
         print(f"Skipped {len(skipped)} source file(s) that were not read; the page lists them.", file=sys.stderr)
-    print(out.resolve())
+    print(out.resolve(), file=sys.stderr if str(args.outline) == "-" else sys.stdout)
     if args.open:
         webbrowser.open(out.resolve().as_uri())
     return 0
 
 
 def _plan(
-    repo: Repo, cache: Cache, path: Path, refs: list[str], target: remote.Target | None
-) -> tuple[dict[str, object], str]:
+    repo: Repo, cache: Cache, path: Path, refs: list[str], target: remote.Target | None, flows: Path | None
+) -> tuple[dict[str, Any], str]:
     plan_file = plan.load(path)
     if target:
         base, head, _, url, said = remote.fetch(repo, target, cache)
         data = pipeline.build_against_plan(
-            repo, plan_file, base, head, cache=cache, url=url, need=remote.needs(repo, target)
+            repo, plan_file, base, head, cache=cache, url=url, agent_flows=flows, need=remote.needs(repo, target)
         )
         return data, f"{said} Judged the plan '{data['title']}' against it."
     if refs:
-        data = pipeline.build_against_plan(repo, plan_file, refs[0], refs[1], cache=cache)
+        data = pipeline.build_against_plan(repo, plan_file, refs[0], refs[1], cache=cache, agent_flows=flows)
         return data, f"Judged the plan '{data['title']}' against what was built from {refs[0]} to {refs[1]}."
+    if flows:
+        raise ChangemapError("--flows needs a change to read: give BASE HEAD (or a web address) after the plan.")
     head = repo.commit("HEAD")
     snaps, _ = snapshot.load(repo, [head], cache)
     data = plan.build(plan_file, snaps[0], "", repo.remote_url())

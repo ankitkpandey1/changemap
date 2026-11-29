@@ -186,3 +186,22 @@ def test_an_exported_plan_reads_back_unchanged(project: Project, tmp_path: Path,
     # what the page's "Download edited plan.json" writes for a function: its sig, else `name()`
     assert [f.get("sig", f["name"] + "()") for f in mod["fns"]] == plan["modules"][0]["functions"]
     assert mod["group"] == "billing"
+
+
+def test_the_agents_flows_are_carried_into_a_plan_judged_against_the_built_code(
+    project: Project, tmp_path: Path, run_cli: RunCli
+) -> None:
+    base = project.commit(BEFORE)
+    head = project.commit(AFTER, remove=("billing/old.py",))
+    plan_file, flows, out = tmp_path / "plan.json", tmp_path / "flows.json", tmp_path / "data.json"
+    plan_file.write_text(json.dumps(PLAN), encoding="utf-8")
+    flows.write_text(
+        json.dumps({"flows": [{"title": "Create bills", "steps": ["billing.api:create", "billing.service:total"]}]})
+    )
+    args = ("--plan", str(plan_file), base, head, "--repo", str(project.path), "--out", str(tmp_path / "p.html"))
+    code, _, err = run_cli(*args, "--flows", str(flows), "--json", str(out))
+    assert code == 0, err
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert [f["label"] for f in data["flows"] if f.get("by") == "agent"] == ["Create bills"]
+    assert data["flows"][0]["label"] == "Create bills"  # the agent's flows come first
+    assert data["unclaimed"] == data["loose"] == ["billing.extra:helper", "billing.old:legacy", "billing.service:extra"]

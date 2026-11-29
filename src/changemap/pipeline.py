@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
-from changemap import delta, plan, scope, snapshot
+from changemap import delta, flows, plan, scope, snapshot
 from changemap.cache import Cache, result_key
 from changemap.git import Repo
 
@@ -28,6 +29,8 @@ def build(
     cache: Cache | None = None,
     title: str | None = None,
     url: str | None = None,
+    agent_flows: Path | None = None,
+    watching: bool = False,
     need: Callable[[Sequence[str]], object] | None = None,
 ) -> dict[str, Any]:
     """The data the page draws for the change from `base` to `head`.
@@ -35,7 +38,9 @@ def build(
     `base` and `head` are commits or refs, read straight from git objects. Pass the same `cache`
     on every call to make repeat runs fast; with none, nothing is kept between calls. `need(blob ids)` is
     called before files are read, for a repository that does not hold them all (a remote one).
+    `agent_flows` is a flows file an agent wrote (see flows.py); `watching` lets it be missing or wrong.
     """
+    agent = flows.read(agent_flows, watching)
     own = cache is None
     store = Cache(enabled=False) if cache is None else cache
     try:
@@ -47,10 +52,12 @@ def build(
             if _is_commit(base_sha) and _is_commit(head_sha)
             else ""
         )
+        if agent:  # the flows an agent wrote are not in the kept page data
+            key = ""
         if key and (kept := store.result(key)) is not None:
             return dict(json.loads(kept))  # the same two commits, read by the same code, as the last time
         snaps, skipped = snapshot.load(repo, [base_sha, head_sha], store, need)
-        data: dict[str, Any] = delta.build(snaps[0], snaps[1], title, url, skipped)
+        data: dict[str, Any] = delta.build(snaps[0], snaps[1], title, url, skipped, agent)
         if snaps[1].scope:
             data["reader"]["partial"] = snaps[1].scope.said
             data["reader"]["read"] = [snaps[1].scope.linked, snaps[1].scope.files]
@@ -70,14 +77,16 @@ def build_against_plan(
     *,
     cache: Cache | None = None,
     url: str | None = None,
+    agent_flows: Path | None = None,
     need: Callable[[Sequence[str]], object] | None = None,
 ) -> dict[str, Any]:
     """The plan judged against what was built from `base` to `head`: built, not found, never planned."""
+    agent = flows.read(agent_flows)
     store = Cache(enabled=False) if cache is None else cache
     try:
         base_sha, head_sha = repo.commit(base), repo.commit(head)
         snaps, _ = snapshot.load(repo, [base_sha, head_sha], store, need)
-        data: dict[str, Any] = plan.against_built(plan_file, snaps[0], snaps[1], "", url or repo.remote_url())
+        data: dict[str, Any] = plan.against_built(plan_file, snaps[0], snaps[1], "", url or repo.remote_url(), agent)
         return data
     finally:
         if cache is None:

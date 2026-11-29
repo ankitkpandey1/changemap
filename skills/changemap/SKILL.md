@@ -74,6 +74,14 @@ Read `references/data-file.md` for the shape of the file. Then:
 - Say which part of the answer is from the map and which from the code you read.
 - If the file does not hold the answer, say so. Do not guess.
 
+## 4b. Name the parts of a big change, only if asked
+
+When the change is large and the user wants it told as a few parts, do not read the data file
+(it can be many megabytes). Run `changemap BASE HEAD --outline -`, read the outline, write a flows
+file and run again with `--flows FILE`. The format and what the tool checks are in
+`references/flows-file.md`. Mark flows `skim` only for mechanical code, and name every changed
+function you can.
+
 ## 5. Summary, only if asked
 
 Do not write a summary unprompted. If the user asks for one, write at most five plain

@@ -81,6 +81,25 @@ Entry points are found by patterns per language (see [`languages.md`](languages.
 the router or controller prefix where the code states it. A flow is listed when its entry point is new, removed, moved (the same label now handled by a
 different function) or runs changed code; a flow whose steps are all unchanged is left out.
 
+## Parts of the change that no entry point reaches
+
+Many changes have no route or job in them. For the changed functions that no entry flow reaches,
+the rule is one sentence: **a part is one starting function and the changed code below it.**
+
+A starting function is a changed function that no other changed function calls (inside a cycle that
+nothing else calls, the lowest id). Everything changed that it calls, directly or not, is its part. A
+changed function below two or more starting functions is shared code: it does not join any of them and
+does not glue them together. The same rule is applied to the shared functions, so they become parts
+of their own, marked `shared` with how many parts call into them, and each part lists the shared parts
+it `uses`. A part with more than 60 functions is cut again, the same way, below its starting function;
+it keeps the whole list and names the `parts` it was cut into. A changed function with no changed
+neighbour is in no part; the data lists it as `loose`.
+
+A call counts whether it was followed, matched by name, or only named, before or now. Parts are
+ordered after the entry flows, by changed lines. An agent can name the parts instead: see
+`skills/changemap/references/flows-file.md`. The tool checks each step against the map and
+marks a hop it cannot find as claimed by the agent.
+
 ## What is folded away
 
 - Test files, generated folders and vendored code, by common conventions per language.

@@ -17,18 +17,21 @@ before you rely on them.
 | `counts` | `{new, gone, changed}`: number of modules new, deleted and changed. |
 | `hidden` | How many arrows between boxes the map leaves off because neither end changed and the call is the same before and now. |
 | `reader` | `{scope, followed, guessed, missed, refs, languages}`: calls followed for certain, matched by method name only, and not followed; functions named but not called; and the languages read in these commits. Always tell the user the three numbers. They count the calls inside the functions the page draws; `scope` says so in words, and `refs` is counted over the same functions. `partial` (a sentence) and `read` (`[files read, source files]`) are present only when a very large repository was read in part. |
-| `skipped` | Only present when not zero: how many source files could not be read (too large, minified or broken). The map may lack what they hold. |
+| `skipped` | Only present when not empty: a list of `{path, why}`, the source files that were not read and the reason (too large, generated, minified, broken). The map may lack what they hold. |
 | `notice` | Only present when no source file changed (or none was found): a sentence saying so. |
 | `mods` | Modules by id. See below. |
 | `edges` | Links between two modules by id. See below. |
-| `flows` | Ordered "how it runs" lists. See below. |
+| `flows` | The parts of the change, each an ordered list of functions. See below. |
+| `loose` | Ids of changed functions that are on no flow at all. |
+| `unclaimed` | Only with `--flows`: ids of changed functions on no flow the agent wrote. |
+| `flow_notes` | Only when something was wrong with the flows file: plain sentences, also printed on stderr. |
 | `new_routes`, `gone_routes`, `touched_routes` | Entry points added, removed, or (routes, `main` and commands only) that now reach changed code. Each item is `[label, handler, module id, {before, now}]`, and `before` and `now` list the module ids (`nodes`) and link ids (`edges`) reached. |
 | `plan`, `built` | Only with `--plan`: the plan's `title`, `note`, `base_sha`, `steps` and `entries`; and, with two commits, `built: true`. |
 | `watch` | Only with `--watch`: what the server says about the build. |
 
 ## Modules (`mods`)
 
-Each module: `name`, `leaf` (its last part), `group` (its package, `null` for a package box),
+Each module: `name`, `module` (its full name, as function ids use it), `leaf` (its last part), `group` (its package, `null` for a package box),
 `file` (its path, `null` for a package box), `status` (`new`, `gone`, `changed`, `other` = a
 package box of modules not edited), `consts` (new named values), `file_before` and `file_now`
 (the whole file on each side, `null` when absent; not present on `other` boxes), and `fns`.
@@ -47,6 +50,7 @@ Each function in `fns`:
   for helpers.
 - `cb`, `ch`: what it calls before and now, as `"module · function"` text.
 - `docs_only`: only comments or docstrings differ.
+- `lines`: `[added, removed]` lines in this function.
 - `missed`: calls inside it the script could not follow, as written in the code.
 - `guessed`: callees linked by method name only.
 - `refs`: functions it names without calling (a callback, an entry of a table).
@@ -59,12 +63,46 @@ two packages before. `before`, `now`: the caller and callee function pairs on ea
 
 ## Flows (`flows`)
 
-Each flow has `label`, `kind` (`route`, `task`, `event`, `main`, `command`), `state` (`added`,
-`removed`, `moved`, `touched`), and ordered `before` and `now` step lists. A step has `m` (module
-id), `mod`, `fn`, `d` (depth in the call tree, 0 is the entry point), `st` (`same`, `changed`,
-`only`: only on this side) and, when true, `g` (reached through a call matched by name only). A
-list holds at most 16 steps, at most four calls deep. Step order is the order calls are written
-in the code. It does not follow branches or loops.
+A flow is one part of the change: a named, ordered path through the map. A function id is
+`module:Function` (`module` is the module's `module` key; `Function` is `Class.method` for a
+method). Three kinds sit in one list, in this order:
+
+1. Flows an agent wrote (`--flows`, see `flows-file.md`), in the file's order. `by` is `"agent"`
+   and `kind` is `"group"`.
+2. Entry flows, most changed functions first. `kind` is `route`, `task`, `event`, `command` or
+   `main`: a route or job and what it runs.
+3. Parts of the rest of the change, most changed lines first. `kind` is `"group"`. The rule: **a part
+   is one starting function and the changed code below it** (a starting function is a changed function
+   that no other changed function calls; in a cycle with no such function, the lowest id). A changed
+   function below several starting functions is shared: it belongs to none of those parts, and the same
+   rule is applied among the shared functions, so shared code is cut into parts too. A part over 60
+   functions is cut again the same way below its starting function. Steps list every member once, in the
+   order the calls are written. Changed functions with no changed neighbour are in no part: see `loose`.
+
+Each flow has `label`, `kind`, `state` (`added`, `removed`, `moved`, `touched`) and ordered
+`before` and `now` step lists. Fields:
+
+- `changed`: how many changed functions are on the flow. `lines`: `[added, removed]` over them.
+  `spans`: the module names they are in, most changed lines first.
+- `shared`: only on a part that other parts call: how many parts call into it. `uses`: labels of the shared
+  parts this part calls (draw part to shared arrows from these). `parts`: labels of the parts a big part was
+  cut into, and `of`: the label of the part this one was cut from. A part with `parts` still lists all of its
+  functions; each child lists its own subset.
+- `reached`: only on a group. How many functions outside it call into it, and did not have to
+  change. These are not steps.
+- `by`: `"agent"`, only on a flow the agent wrote. `why`: its one line. `skim`: true when the agent
+  says the flow is mechanical and can be skipped. `unknown`: names in the agent's flow that
+  are not in the map; they are not steps.
+- `covered`: true, only with `--flows`, on a computed flow whose every changed function is on an
+  agent flow.
+
+A step has `id`, `mod`, `fn`, `d` (depth in the call tree, 0 is the entry point; an agent flow is
+flat, all 0), `st` (`same`, `changed`, `only`) and `g` (true when reached through a call matched
+by name only), `r` (true when it is only named, not called). `claimed` (true) is on a step of an
+agent flow when the step before it has no call to it in the code: the agent said so, the code
+does not show it. Step order is the order calls are written in the code. It does not follow
+branches or loops. Entry flows list at most 16 steps and go 4 calls deep; a group lists all its
+members.
 
 ## With a plan (`--plan`)
 

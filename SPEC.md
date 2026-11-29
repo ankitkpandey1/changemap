@@ -39,8 +39,11 @@ Who uses it:
     changemap --version
 
 Options: `--out FILE` (default `changemap.html` in the current folder), `--open` (open the page
-in the browser), `--json FILE` (also write the data file agents read; section 4), `--repo DIR`,
-`--port N` (with `--watch`), `--no-cache`.
+in the browser), `--json FILE` (also write the data file agents read; section 4), `--outline FILE`
+(also write a short plain-text outline for an agent; `-` is standard output, and then the page's
+path goes to standard error), `--flows FILE` (flows an agent wrote, checked against the map; read
+again on every rebuild with `--watch`, where a missing or bad file is a note and not an error),
+`--repo DIR`, `--port N` (with `--watch`), `--no-cache`.
 
 - `BASE` defaults to the merge base of `HEAD` and the repo's default branch. `HEAD` defaults to
   the current commit.
@@ -176,7 +179,13 @@ shows it on a public pull request, and `examples/plan.html` shows the plan view.
 - **How it runs (flows).** Routes, tasks and event listeners that are new, moved, removed or
   run changed code are shown as ordered steps, before and now side by side, with added,
   removed and changed steps marked. Choosing a flow numbers its path on the map. Each step
-  opens its function. The order is the order calls are written in the code.
+  opens its function. The order is the order calls are written in the code. Changed functions
+  that no entry flow reaches become parts (`kind: "group"`): one starting function and the changed
+  code below it, with code shared by several parts made into parts of its own (`shared`, `uses`), and a
+  part over 60 functions cut again below its starting function (`parts`, `of`), so a change with no route
+  still has parts; each flow carries `changed`, `lines` and `spans`.
+  An agent may name, order and complete the flows (`--flows`); the tool drops steps it cannot
+  find and marks a hop with no call as claimed. `loose` lists changed functions on no flow.
 - **Parts of the change.** Modules joined by a new or removed call can be lit up together.
 - **Flags.** The reader can flag a box, an arrow or a flow and write a note. Notes are kept in
   the browser, listed in one place, and copied or downloaded as Markdown (`# Review notes:`,
