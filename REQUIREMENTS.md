@@ -170,9 +170,10 @@ Done:
 Still missing or limited:
 
 - Step order in a flow follows the order calls are written, not branches or loops.
-- A group of changed functions holds every one that calls another changed function, so a
-  refactor of one class can be one very large group; the tool does not split it. A changed
-  function that calls and is called by no changed function is in no flow (`loose`).
+- Parts are cut by calls between changed functions only. A mutual-recursion cycle or one hub that
+  everything calls can still make a part with many functions; it is then cut again below its starting
+  function, which may not match how a person would split it. A changed function that calls and is
+  called by no changed function is in no part (`loose`).
 - A flows file is checked for names that are not in the map and for hops with no call. It is
   not checked for whether the agent's account of the change is right.
 - The lines added or removed in a call are not drawn on its arrow.

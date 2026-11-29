@@ -60,16 +60,23 @@ method). Three kinds sit in one list, in this order:
    and `kind` is `"group"`.
 2. Entry flows, most changed functions first. `kind` is `route`, `task`, `event`, `command` or
    `main`: a route or job and what it runs.
-3. Group flows, largest first, then by label. `kind` is `"group"`. These are changed functions
-   that no entry flow reaches, joined when they call each other (followed, matched by name, or
-   only named; before or now). A group starts at the members no other member calls and lists every
-   member once. Changed functions that call no other changed function stay out: see `loose`.
+3. Parts of the rest of the change, most changed lines first. `kind` is `"group"`. The rule: **a part
+   is one starting function and the changed code below it** (a starting function is a changed function
+   that no other changed function calls; in a cycle with no such function, the lowest id). A changed
+   function below several starting functions is shared: it belongs to none of those parts, and the same
+   rule is applied among the shared functions, so shared code is cut into parts too. A part over 60
+   functions is cut again the same way below its starting function. Steps list every member once, in the
+   order the calls are written. Changed functions with no changed neighbour are in no part: see `loose`.
 
 Each flow has `label`, `kind`, `state` (`added`, `removed`, `moved`, `touched`) and ordered
 `before` and `now` step lists. Fields:
 
 - `changed`: how many changed functions are on the flow. `lines`: `[added, removed]` over them.
   `spans`: the module names they are in, most changed lines first.
+- `shared`: only on a part that other parts call: how many parts call into it. `uses`: labels of the shared
+  parts this part calls (draw part to shared arrows from these). `parts`: labels of the parts a big part was
+  cut into, and `of`: the label of the part this one was cut from. A part with `parts` still lists all of its
+  functions; each child lists its own subset.
 - `reached`: only on a group. How many functions outside it call into it, and did not have to
   change. These are not steps.
 - `by`: `"agent"`, only on a flow the agent wrote. `why`: its one line. `skim`: true when the agent

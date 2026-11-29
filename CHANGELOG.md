@@ -9,7 +9,7 @@ All notable changes are listed here. The format follows
 ### Added
 
 - Flows for changes with no entry point: changed functions that no route, job or `main` reaches
-  are joined by the calls between them into group flows. Every flow now carries `changed`,
+  become parts, group flows: a starting function and the changed code below it, with shared code as parts of its own. Every flow now carries `changed`,
   `lines` and `spans`; the data lists `loose` (changed functions on no flow). Steps carry `id`,
   functions carry `lines`, modules carry `module`.
 - `--outline FILE` (`-` for standard output): a short plain-text outline of the flows and changed

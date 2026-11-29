@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from changemap import outline, pipeline
+from changemap import flows, outline, pipeline
 from changemap.git import Repo
 from conftest import Project, RunCli, compare
 
@@ -183,8 +183,39 @@ def test_outline_keeps_what_has_most_changed_lines_when_over_the_cap(
     )
     assert code == 0 and out.startswith("changemap outline") and "~pkg.alone:alone" in out
     assert err.strip().endswith("p.html")  # standard output holds the outline, so the page's path goes to the other
-    monkeypatch.setattr(outline, "CAP", 1400)
+    monkeypatch.setattr(outline, "CAP", 1720)
     cut = outline.render(json.loads(data.read_text(encoding="utf-8")))
-    assert len(cut.encode()) <= 1400
+    assert len(cut.encode()) <= 1720
     assert "pkg.b:mid" in cut and "pkg.alone:alone" not in cut  # one changed line against six: it goes first
-    assert cut.splitlines()[-1].startswith("Left out to stay under 1.4 KB") and "1 function(s) in no flow" in cut
+    assert cut.splitlines()[-1].startswith("Left out to stay under") and "1 function(s) in no flow" in cut
+
+
+def share(n: int) -> str:
+    body = "def helper():\n    return {n}\n\ndef own():\n    return {n}\n\n"
+    body += "def one():\n    own()\n    helper()\n    return {n}\n\ndef two():\n    helper()\n    return {n}\n"
+    return body.replace("{n}", str(n))
+
+
+def test_two_roots_sharing_a_helper_are_two_parts_and_one_shared_part(project: Project) -> None:
+    base, head = project.commit({"pkg/m.py": share(1)}), project.commit({"pkg/m.py": share(2)})
+    data = compare(project, base, head)
+    rows = {f["label"]: f for f in data["flows"]}
+    assert set(rows) == {"one", "two", "helper"}
+    assert [s["id"] for s in rows["one"]["now"]] == ["pkg.m:one", "pkg.m:own"]  # the shared helper is not a step
+    assert [s["id"] for s in rows["two"]["now"]] == ["pkg.m:two"]
+    assert rows["one"]["uses"] == rows["two"]["uses"] == ["helper"]
+    assert rows["helper"]["shared"] == 2 and "uses" not in rows["helper"]
+    assert data["loose"] == []
+
+
+def test_a_part_over_the_size_limit_is_cut_again_below_its_root(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(flows, "BIG_PART", 1)
+    base, head = project.commit({"pkg/m.py": share(1)}), project.commit({"pkg/m.py": share(2)})
+    rows = {f["label"]: f for f in compare(project, base, head)["flows"]}
+    assert rows["one"]["parts"] == ["own"] and rows["own"]["of"] == "one"
+    assert [s["id"] for s in rows["one"]["now"]] == [
+        "pkg.m:one",
+        "pkg.m:own",
+    ]  # the whole part

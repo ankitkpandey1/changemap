@@ -173,8 +173,10 @@ shows it on a public pull request, and `examples/plan.html` shows the plan view.
   run changed code are shown as ordered steps, before and now side by side, with added,
   removed and changed steps marked. Choosing a flow numbers its path on the map. Each step
   opens its function. The order is the order calls are written in the code. Changed functions
-  that no entry flow reaches and that call each other become group flows (`kind: "group"`), so
-  a change with no route still has parts; each flow carries `changed`, `lines` and `spans`.
+  that no entry flow reaches become parts (`kind: "group"`): one starting function and the changed
+  code below it, with code shared by several parts made into parts of its own (`shared`, `uses`), and a
+  part over 60 functions cut again below its starting function (`parts`, `of`), so a change with no route
+  still has parts; each flow carries `changed`, `lines` and `spans`.
   An agent may name, order and complete the flows (`--flows`); the tool drops steps it cannot
   find and marks a hop with no call as claimed. `loose` lists changed functions on no flow.
 - **Parts of the change.** Modules joined by a new or removed call can be lit up together.

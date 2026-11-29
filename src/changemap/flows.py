@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 Data = dict[str, Any]
 MARKS = {"new": "+", "gone": "-", "sig": "~", "body": "~"}  # how a function changed, as the outline writes it
+BIG_PART = 60  # a part with more functions than this is cut again below its root
 BIG_DIFF = 250_000  # lines before x lines after; past this a function's lines are counted without matching them
 SHAPE = 'Expected {"flows": [{"title": "...", "steps": ["module:Function", ...]}]}.'
 
@@ -127,8 +128,7 @@ def arrange(delta: Delta, mods: Data, entry: list[Data], agent: Agent | None) ->
     for flow in entry:
         parts.append((flow, _stamp(flow, [s["id"] for s in flow["before"] + flow["now"]], changed)))
     on_entry = {i for _, ids in parts for i in ids}
-    groups = [_group(delta, members, changed) for members in _groups(delta, changed, on_entry)]
-    _name_apart(groups)
+    groups = _parts(delta, changed, on_entry)
     parts.sort(key=lambda p: (-p[0]["changed"], p[0]["label"]))
     groups.sort(key=lambda p: (-p[0]["changed"], p[0]["label"]))
     parts += groups
@@ -182,31 +182,83 @@ def _stamp(flow: Data, ids: Iterable[str], changed: dict[str, Change]) -> list[s
     return mine
 
 
-def _groups(delta: Delta, changed: dict[str, Change], on_entry: set[str]) -> list[list[str]]:
-    """Sets of two or more changed functions, on no entry flow, joined by calls in either direction, before or now."""
-    free = sorted(set(changed) - on_entry)
-    near: dict[str, set[str]] = defaultdict(set)
-    for q in free:
+def _parts(delta: Delta, changed: dict[str, Change], on_entry: set[str]) -> list[tuple[Data, list[str]]]:
+    """The parts of the change no entry flow reaches: a starting function and the changed code below it.
+
+    A root is a changed function that no changed function calls (in a cycle with no root, its lowest id).
+    A changed function below several roots is shared: it joins none of their parts, and the same rule is
+    applied among the shared functions. Each part records the shared parts it uses. A changed function with
+    no changed neighbour is on no part.
+    """
+    edge: dict[str, set[str]] = defaultdict(set)
+    for q in sorted(set(changed) - on_entry):
         for index in (delta.b, delta.h):
             for c in index.calls.get(q, ()):
                 if c != q and c in changed and c not in on_entry:
-                    near[q].add(c)
-                    near[c].add(q)
-    out: list[list[str]] = []
-    seen: set[str] = set()
-    for q in free:
-        if q in seen or q not in near:
-            continue
-        seen.add(q)
-        members, stack = [q], [q]
-        while stack:
-            for c in sorted(near[stack.pop()]):
-                if c not in seen:
-                    seen.add(c)
-                    members.append(c)
-                    stack.append(c)
-        out.append(sorted(members))
-    return out
+                    edge[q].add(c)
+    cuts: list[tuple[str, list[str], int]] = []  # root, members, index of the part it was cut from (-1: none)
+    _cut(edge, sorted(set(edge) | {c for cs in edge.values() for c in cs}), -1, cuts)
+    members = [group for _, group, _ in cuts]
+    owner = {n: i for i, group in enumerate(members) for n in group}
+    tree: list[set[int]] = [{i} for i in range(len(cuts))]  # the part and the parts cut from it, all the way down
+    above: list[set[int]] = [set() for _ in cuts]  # the parts it was cut from
+    for i in reversed(range(len(cuts))):
+        if (up := cuts[i][2]) >= 0:
+            tree[up] |= tree[i]
+    for i in range(len(cuts)):
+        for k in tree[i] - {i}:
+            above[k].add(i)
+    whole = [sorted(n for k in tree[i] for n in members[k]) for i in range(len(cuts))]
+    parts = [_group(delta, group, changed) for group in whole]
+    _name_apart(parts)
+    callers: dict[str, set[str]] = defaultdict(set)
+    for n, cs in edge.items():
+        for c in cs:
+            callers[c].add(n)
+    for i, (flow, _) in enumerate(parts):
+        users = {owner[n] for m in whole[i] for n in callers[m]} - tree[i] - above[i]
+        uses = {owner[c] for n in whole[i] for c in edge[n]} - tree[i]
+        if users:
+            flow["shared"] = len(users)
+        if uses:
+            flow["uses"] = sorted({parts[u][0]["label"] for u in uses})
+        if (up := cuts[i][2]) >= 0:
+            flow["of"] = parts[up][0]["label"]
+        if kids := [parts[k][0]["label"] for k, (_, _, from_) in enumerate(cuts) if from_ == i]:
+            flow["parts"] = kids
+    return parts
+
+
+def _cut(edge: dict[str, set[str]], level: list[str], up: int, out: list[tuple[str, list[str], int]]) -> None:
+    """Cut `level` into parts by the rule above; a part over BIG_PART functions is cut again below its root."""
+    while level:
+        reach = {n: _reach(edge, n, level) for n in level}
+        above: dict[str, set[str]] = defaultdict(set)  # who reaches each function
+        for n, down in reach.items():
+            for m in down:
+                above[m].add(n)
+        roots = [n for n in level if above[n] <= reach[n] and n == min(above[n])]
+        under = {n: [r for r in roots if n in reach[r]] for n in level}
+        for r in roots:
+            group = [n for n in level if under[n] == [r]]
+            if len(group) > BIG_PART:
+                out.append((r, [r], up))
+                _cut(edge, [n for n in group if n != r], len(out) - 1, out)
+            else:
+                out.append((r, group, up))
+        level = [n for n in level if len(under[n]) > 1]
+
+
+def _reach(edge: dict[str, set[str]], start: str, level: list[str]) -> set[str]:
+    """`start` and every function in `level` it calls, directly or not."""
+    seen, stack = {start}, [start]
+    inside = set(level)
+    while stack:
+        for c in edge.get(stack.pop(), ()):
+            if c in inside and c not in seen:
+                seen.add(c)
+                stack.append(c)
+    return seen
 
 
 def _group(delta: Delta, members: list[str], changed: dict[str, Change]) -> tuple[Data, list[str]]:

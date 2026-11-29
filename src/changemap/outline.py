@@ -22,6 +22,8 @@ LEGEND = """\
 changemap outline
 An id is MODULE:NAME, written in full wherever it appears.
 Marks: + new  - deleted  ~ changed  = not changed. Fields are separated by two spaces.
+A part of the change with `shared by N parts` is code several parts call; `uses` names the shared parts a part calls;
+`parts` names the parts a big part was cut into, and `of` is the part a part was cut from (its steps appear in both).
 A step is indented one space per level of calls. A changed function has its line `:N` in its module's file
 (the `files` lines say which), its changed lines, and `?name ...`: calls inside it the reader could not follow;
 a hop to or from such a call may be missing. `(not found)` on a step: the flow says the step before calls it,
@@ -207,6 +209,10 @@ def _flow_block(n: int, flow: Data, info: dict[str, Fn]) -> Block:
     head += f"  in {', '.join(spans[:4])}{' ...' if len(spans) > 4 else ''}" if spans else ""
     head += f"  reached from {flow['reached']} other places" if flow.get("reached") else ""
     head += f"  not in the map: {', '.join(flow['unknown'])}" if flow.get("unknown") else ""
+    head += f"  shared by {flow['shared']} parts" if flow.get("shared") else ""
+    head += f"  uses: {_names(flow['uses'])}" if flow.get("uses") else ""
+    head += f"  of: {flow['of']}" if flow.get("of") else ""
+    head += f"  parts: {_names(flow['parts'])}" if flow.get("parts") else ""
     steps: list[Data] = list(flow["now"])
     now = {s["id"] for s in steps}
     steps += [s for s in flow["before"] if s["id"] not in now]
@@ -226,6 +232,11 @@ def _flow_block(n: int, flow: Data, info: dict[str, Fn]) -> Block:
         return out
 
     return Block(lines[0] + lines[1], 1, text)
+
+
+def _names(labels: list[str]) -> str:
+    """Part names, the first few; the page and --json have the rest."""
+    return ", ".join(labels[:6]) + (f" ... {len(labels)} in all" if len(labels) > 6 else "")
 
 
 def _module_blocks(fns: list[Fn], with_line: bool) -> list[Block]:
