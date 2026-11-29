@@ -10,6 +10,9 @@ First release.
 
 ### Added
 
+- `install.sh`: one-line install for macOS and Linux (uses uv or pipx, installs uv if neither is there).
+- Reading aids: the calls a function makes next, in order, full names, calls in code as links, the flow
+  marked in the code, and "Read this part top to bottom".
 - Flows for changes with no entry point: changed functions that no route, job or `main` reaches
   become parts, group flows: a starting function and the changed code below it, with shared code as parts of its own. Every flow now carries `changed`,
   `lines` and `spans`; the data lists `loose` (changed functions on no flow). Steps carry `id`,

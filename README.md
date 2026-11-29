@@ -19,10 +19,12 @@ Cursor, GitHub Copilot, Codex and any agent that reads [Agent Skills](https://ag
 
 ## Install
 
-    uv tool install changemap
+macOS and Linux:
 
-or `pipx install changemap`, or `pip install changemap`. Try it without installing:
-`uvx changemap`.
+    curl -LsSf https://raw.githubusercontent.com/ankitkpandey1/changemap/main/install.sh | sh
+
+Any system, including Windows: `uv tool install changemap`, `pipx install changemap` or
+`pip install changemap`. To run it without installing: `uvx changemap`.
 
 Needs Python 3.10 or newer and `git`. The GitHub command-line tool `gh` is optional: it is used
 for `changemap pr NUMBER` when present (without it changemap reads the pull request from
@@ -79,6 +81,9 @@ exact lines only where you choose.
 
 - **Parts first.** When the change has parts, the page opens on them and the flows through
   them. "By folder" switches to the code's own layout.
+- **Reading order.** Each function shows the calls it makes next, in the order they run, with
+  full names; calls in the code are links, and a flow is marked in the code it runs through.
+  "Read this part top to bottom" walks a part in order.
 - **A map you open in place.** Boxes are packages. Click one and it opens into its modules,
   a module into its functions and the calls between them. Neighbours keep their places.
 - **Before, Now and What changed.** One layout for all three, so you see what appears and
