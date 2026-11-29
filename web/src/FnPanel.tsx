@@ -13,6 +13,8 @@ import { WORD, type Data, type Fn, type Mod, type Stop, type View } from "./type
 function Source({ data, side, file, line }: { data: Data; side: "before" | "now"; file: string | null; line: number | null }) {
   if (!data.repo || !file) return null;
   const sha = side === "before" ? data.bsha : data.hsha;
+  // uncommitted code has no address on the server: the Whole file tab above holds it
+  if (sha === "worktree") return <span className="src mut">Whole file {side === "before" ? "as it was" : "as it is now"}: see the Whole file tab above</span>;
   return (
     <a className="src" href={`${data.repo}/blob/${sha}/${file}${line ? "#L" + line : ""}`} target="_blank" rel="noreferrer">
       Whole file {side === "before" ? "as it was" : "as it is now"} <ExternalLink size={13} aria-hidden="true" />
@@ -27,7 +29,7 @@ export function FileDiff({ m, f }: { m: Mod; f?: Fn }) {
   if (before === null && now === null) return <p className="mut">The file is not in the page.</p>;
   if (before === null || now === null) return <Code text={(now ?? before)!} kind={now === null ? "del" : "add"} />;
   const there = (side: Side) => (f && fnSource(m, f, side) != null ? startLine(m, f, side) : null);
-  return <Diff before={before} now={now} scrollA={there("before")} scrollB={there("now")} />;
+  return <Diff before={before} now={now} scrollA={there("before")} scrollB={there("now")} path={m.file ?? ""} />;
 }
 
 type Tab = "diff" | "file" | "before" | "now";
@@ -53,7 +55,7 @@ export function FnCode({ m, f }: { m: Mod; f: Fn }) {
     <>
       <Tabs items={items} value={tab} onChange={setTab} />
       {tab === "diff" ? (
-        <Diff before={before} now={now} startBefore={startBefore} startNow={startNow} />
+        <Diff before={before} now={now} startBefore={startBefore} startNow={startNow} path={m.file ?? ""} />
       ) : tab === "file" ? (
         <FileDiff m={m} f={f} />
       ) : (
@@ -73,6 +75,7 @@ function Walk({ data, view, go }: { data: Data; view: { id: string; index: numbe
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
+      if (document.querySelector('[aria-modal="true"]')) return;
       const el = document.activeElement;
       if (e.ctrlKey || e.metaKey || e.altKey || (el instanceof HTMLElement && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)))) return;
       if (e.key === "j") step(1);

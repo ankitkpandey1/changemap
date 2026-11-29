@@ -2240,3 +2240,51 @@ select:focus-visible,
   background: var(--mut);
   color: var(--card) !important;
 }
+
+/* narrow screens: a short header, so the map gets the room */
+@media (max-width: 800px) {
+  header {
+    gap: 6px 8px;
+    padding: 6px 12px;
+  }
+  .what {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .what .mut {
+    display: none;
+  }
+  .tools {
+    width: 100%;
+    margin-left: 0;
+    gap: 6px;
+  }
+  .tools .seg {
+    flex: 1 1 100%;
+  }
+  .tools .seg button {
+    flex: 1;
+    min-height: 28px;
+    padding: 0 6px;
+  }
+  .find {
+    flex: 1 1 120px;
+    width: auto;
+    min-width: 0;
+    min-height: 34px;
+  }
+  .find kbd {
+    display: none;
+  }
+  .wide-icon {
+    width: auto;
+    padding: 0 8px;
+  }
+  header .icon {
+    width: 32px;
+    height: 32px;
+  }
+  header .pill {
+    min-height: 32px;
+  }
+}

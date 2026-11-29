@@ -23,7 +23,8 @@ export function toHash({ mode, view, panel }: Loc, data: Data) {
   const v = (() => {
     switch (view.kind) {
       case "pkg":
-        return `pkg/${view.group}`;
+        // one component, so a path with slashes is not cut apart on reading
+        return `pkg/${encodeURIComponent(view.group)}`;
       case "mod":
         return mod(view.id) && `mod/${mod(view.id)}`;
       case "cls":
@@ -60,14 +61,28 @@ export function toHash({ mode, view, panel }: Loc, data: Data) {
 
 export function fromHash(hash: string, data: Data): Loc {
   const [m, kind, a, b] = hash.replace(/^#/, "").split("/");
+  // a package is one component; an address shared before that wrote its slashes as they were
+  const pkg = (() => {
+    const rest = hash.replace(/^#/, "").split("/").slice(2);
+    const safe = (t: string) => {
+      try {
+        return decodeURIComponent(t);
+      } catch {
+        return t;
+      }
+    };
+    return [safe(rest[0] ?? ""), rest.join("/"), safe(rest.join("/"))].find((g) => g && packages(data).has(g)) ?? null;
+  })();
   // a page with no address opens with the summary beside the map
   const opening = !hash.replace(/^#/, "") && !data.plan;
-  const mode: Mode = m === "before" || m === "now" || (m === "built" && data.plan && data.built) ? m : "change";
+  // a page that carries the plan against what was built opens on that comparison; a link that names a view keeps it
+  const bare = !hash.replace(/^#/, "") && !!data.plan && !!data.built;
+  const mode: Mode = bare ? "built" : m === "before" || m === "now" || (m === "built" && data.plan && data.built) ? m : "change";
   let view: View = { kind: "overview" };
   // a module is named by its file; an older address names it by id
   const id = a === undefined ? null : (idOf(data, a) ?? (data.mods[a] ? a : null));
   const name = decodeURIComponent(b ?? "");
-  if (kind === "pkg" && packages(data).has(a)) view = { kind, group: a };
+  if (kind === "pkg" && pkg !== null) view = { kind, group: pkg };
   else if (kind === "mod" && id) view = { kind, id };
   else if (kind === "cls" && id && classesOf(data, id).has(name)) view = { kind, id, name };
   else if (kind === "fn" && id) {

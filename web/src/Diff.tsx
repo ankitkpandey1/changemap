@@ -131,12 +131,39 @@ function markWords(lines: Line[]) {
 /** Lines that bring in names from elsewhere, in the languages the page reads. */
 const IMPORT = /^\s*(import\b|from\s+\S+\s+import\b|use\s|#\s*(include|import)\b|using\s|export\s.*\sfrom\b|(const|let|var)\s.*=\s*require\()/;
 
+/** Languages whose meaning does not depend on how far a line is indented. Anything else counts as indentation-significant. */
+const FREE_INDENT = /\.(js|jsx|mjs|cjs|ts|tsx|mts|cts|java|rs|c|h|cc|cpp|cxx|hpp|hh|hxx|cs|go|kt|swift|scala|php)$/i;
+/** Quotes, comment marks and line joins: a line holding one may have spaces that matter, so it is never folded. */
+const LITERAL = /["'`#\\]|\/\/|\/\*|\*\/|<!--|-->|^\s*\*/;
+/** A text with a multi-line string or comment may hide quoted spaces on lines that show no quote. */
+const BLOCK = /"""|'''|`|\/\*|<!--/;
+
+/** One line with its spacing reduced to what can matter: a single space only between two word characters. */
+const squash = (t: string) =>
+  t
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/(?<!\w) | (?!\w)/g, "");
+const indent = (t: string) => /^\s*/.exec(t)![0];
+
+/** True only when the removed and added lines differ in nothing but spacing that cannot change what the code does. */
+function onlySpacing(gone: Line[], came: Line[], free: boolean, blocks: boolean): boolean {
+  if (blocks) return false;
+  const [g, c] = [gone, came].map((ls) => ls.filter((l) => l.text.trim()));
+  if (g.length !== c.length) return false;
+  return g.every((l, i) => {
+    const o = c[i];
+    if (LITERAL.test(l.text) || LITERAL.test(o.text)) return false;
+    if (!free && indent(l.text) !== indent(o.text)) return false;
+    return squash(l.text) === squash(o.text);
+  });
+}
+
 /** Why a run of changed lines may be folded into one line, or null when it must be read. */
-function trivial(run: Line[]): string | null {
+function trivial(run: Line[], free: boolean, blocks: boolean): string | null {
   const [gone, came] = [run.filter((l) => l.kind === "del"), run.filter((l) => l.kind === "add")];
-  const flat = (ls: Line[]) => ls.map((l) => l.text.replace(/\s+/g, "")).join("");
-  if (flat(gone) === flat(came)) return "in spacing";
-  if (run.every((l) => !l.text.trim() || IMPORT.test(l.text))) return "in imports";
+  if (onlySpacing(gone, came, free, blocks)) return "in spacing";
+  if (run.some((l) => l.text.trim()) && run.every((l) => !l.text.trim() || IMPORT.test(l.text))) return "in imports";
   return null;
 }
 
@@ -145,7 +172,7 @@ const KEEP = 3;
 type Item = { lines: Line[] } | { fold: Line[] } | { quiet: Line[]; why: string };
 
 /** Unchanged runs fold into one row, and so do changed runs that are only spacing or only imports. Each opens on click. */
-function items(lines: Line[]): Item[] {
+function items(lines: Line[], free: boolean, blocks: boolean): Item[] {
   const near = new Array<boolean>(lines.length).fill(false);
   lines.forEach((l, i) => {
     if (l.kind === "same") return;
@@ -164,7 +191,7 @@ function items(lines: Line[]): Item[] {
       let j = i;
       while (j < lines.length && (lines[j].kind === "add" || lines[j].kind === "del")) j++;
       const run = lines.slice(i, j);
-      const why = trivial(run);
+      const why = trivial(run, free, blocks);
       if (why) out.push({ quiet: run, why });
       else show(run);
       i = j - 1;
@@ -309,6 +336,8 @@ interface DiffProps {
   /** scroll to the first changed line at or after these line numbers (old side, new side) */
   scrollA?: number | null;
   scrollB?: number | null;
+  /** the file's path, to tell whether indentation can change the meaning; unknown counts as it can */
+  path?: string;
   /** drawn in the full-width view; it has no button to open itself again */
   large?: boolean;
 }
@@ -359,9 +388,11 @@ export function Large({ onClose, children }: { onClose: () => void; children: Re
 }
 
 export function Diff(props: DiffProps) {
-  const { before, now, startBefore = 1, startNow = 1, scrollA = null, scrollB = null, large = false } = props;
+  const { before, now, startBefore = 1, startNow = 1, scrollA = null, scrollB = null, large = false, path = "" } = props;
   const lines = useMemo(() => diffLines(before, now, startBefore, startNow), [before, now, startBefore, startNow]);
-  const list = useMemo(() => items(lines), [lines]);
+  const free = FREE_INDENT.test(path);
+  const blocks = BLOCK.test(before) || BLOCK.test(now);
+  const list = useMemo(() => items(lines, free, blocks), [lines, free, blocks]);
   const first = useMemo(() => {
     if (scrollA === null && scrollB === null) return null;
     return lines.find((l) => l.kind !== "same" && (l.b !== null ? scrollB !== null && l.b >= scrollB : scrollA !== null && l.a! >= scrollA)) ?? null;

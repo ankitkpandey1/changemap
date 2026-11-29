@@ -146,6 +146,12 @@ export interface Data {
   about?: string;
   /** changed files the map does not draw: tests, docs, configuration, dependencies, migrations, CI */
   other?: Other[];
+  /** changed files not listed in `other` (older data: how many were cut) */
+  other_more?: number;
+  /** how many changed files there are in all, and per kind */
+  other_total?: { files: number; kinds?: Record<string, number> };
+  /** ids ("module:Function") a name search in the test files cannot answer for */
+  tests_unknown?: string[];
   /** how many calls were linked for certain, by method name only, or not at all */
   plan?: Plan;
   /** plan against built: the data also carries the real change */
@@ -193,6 +199,8 @@ export interface Other {
   lines?: [number, number];
   state?: string;
   names?: string[];
+  /** older data: names left out of `names` for this file */
+  names_more?: number;
 }
 
 export interface Step {

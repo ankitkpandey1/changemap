@@ -242,6 +242,8 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
+      // while a dialog is open the keys belong to it, not to the page behind
+      if (document.querySelector('[aria-modal="true"]')) return;
       if (e.key === "/" && !typing()) {
         e.preventDefault();
         search.current?.focus();
@@ -254,7 +256,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
         // back to the opening picture; once more closes the summary
         else if (loc.view.kind !== "overview" || plan) go({ mode: loc.mode, view: { kind: "overview" }, panel: !plan });
         else go({ mode: loc.mode, view: { kind: "overview" } });
-      } else if ((e.key === "n" || e.key === "p") && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('[role="dialog"]')) {
+      } else if ((e.key === "n" || e.key === "p") && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const to = stepFrom(data, loc.view, loc.mode, e.key === "n" ? 1 : -1);
         if (to) go({ mode: loc.mode, view: to, panel: true });
       } else if (plan && (e.ctrlKey || e.metaKey) && !typing() && (e.key === "z" || e.key === "Z" || e.key === "y")) {
