@@ -125,6 +125,12 @@ def test_a_change_with_no_source_file_says_so_in_the_terminal(
     assert code == 0 and "No source files changed between these two commits." in err
 
 
+def test_stay_without_a_served_plan_says_what_it_goes_with(project: Project, run_cli: RunCli) -> None:
+    project.commit({"a.py": "def f():\n    pass\n"})
+    code, _, err = run_cli("--stay", "--repo", str(project.path))
+    assert code == 2 and "--stay goes with a served plan" in err
+
+
 def test_unreadable_files_are_mentioned_not_fatal(project: Project, tmp_path: Path, run_cli: RunCli) -> None:
     base = project.commit({"ok.py": "x = 1\n"})
     head = project.commit({"bad.py": "def (:\n", "ok.py": "x = 2\n"})

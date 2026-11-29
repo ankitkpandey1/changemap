@@ -42,7 +42,7 @@ examples:
 
 EPILOG = """\
 exit codes:
-  0  the page was written
+  0  the page was written, or the answers to a plan were printed
   1  `changemap doctor` found a problem
   2  a plain error (the message says what to do) or a command typed wrong; nothing was written
 
@@ -144,6 +144,8 @@ def _compare(args: argparse.Namespace) -> int:
             raise ChangemapError("--answers needs the plan they are about: changemap --plan FILE --answers.")
         print(answers.say(answers.read(answers.file_for(args.plan)), args.plan))
         return 0
+    if args.stay and not (args.watch and args.plan):
+        raise ChangemapError("--stay goes with a served plan: changemap --plan FILE --watch --stay.")
     if args.watch and args.plan:
         if args.refs or args.flows:
             raise ChangemapError(
