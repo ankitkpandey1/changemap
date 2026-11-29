@@ -63,13 +63,20 @@ def build(
 
 
 def build_against_plan(
-    repo: Repo, plan_file: dict[str, Any], base: str, head: str, *, cache: Cache | None = None, url: str | None = None
+    repo: Repo,
+    plan_file: dict[str, Any],
+    base: str,
+    head: str,
+    *,
+    cache: Cache | None = None,
+    url: str | None = None,
+    need: Callable[[Sequence[str]], object] | None = None,
 ) -> dict[str, Any]:
     """The plan judged against what was built from `base` to `head`: built, not found, never planned."""
     store = Cache(enabled=False) if cache is None else cache
     try:
         base_sha, head_sha = repo.commit(base), repo.commit(head)
-        snaps, _ = snapshot.load(repo, [base_sha, head_sha], store)
+        snaps, _ = snapshot.load(repo, [base_sha, head_sha], store, need)
         data: dict[str, Any] = plan.against_built(plan_file, snaps[0], snaps[1], "", url or repo.remote_url())
         return data
     finally:

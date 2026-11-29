@@ -16,7 +16,7 @@ before you rely on them.
 | `bsha`, `hsha` | The two commits: before and now. For a plan drawn on the code, `hsha` is `"plan"`. |
 | `counts` | `{new, gone, changed}`: number of modules new, deleted and changed. |
 | `hidden` | How many arrows between boxes the map leaves off because neither end changed and the call is the same before and now. |
-| `reader` | `{scope, followed, guessed, missed, refs, languages}`: calls followed for certain, matched by method name only, and not followed; functions named but not called; and the languages read in these commits. Always tell the user the three numbers. They count the calls inside the functions the page draws; `scope` says so in words, and `refs` is counted over the same functions. |
+| `reader` | `{scope, followed, guessed, missed, refs, languages}`: calls followed for certain, matched by method name only, and not followed; functions named but not called; and the languages read in these commits. Always tell the user the three numbers. They count the calls inside the functions the page draws; `scope` says so in words, and `refs` is counted over the same functions. `partial` (a sentence) and `read` (`[files read, source files]`) are present only when a very large repository was read in part. |
 | `skipped` | Only present when not zero: how many source files could not be read (too large, minified or broken). The map may lack what they hold. |
 | `notice` | Only present when no source file changed (or none was found): a sentence saying so. |
 | `mods` | Modules by id. See below. |

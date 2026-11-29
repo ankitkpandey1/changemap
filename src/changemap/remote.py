@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
-from changemap import readers
+from changemap import readers, scope
 from changemap.cache import Cache, cache_dir
 from changemap.errors import ChangemapError
 from changemap.git import Repo, run
@@ -670,9 +670,11 @@ def _blobs(repo: Repo, target: Target, shas: list[str], cache: Cache, wants: Seq
     asked for whatever its size), so the 2 MB cap of `readers.looks_generated` still applies afterwards.
     """
     trees = [repo.tree(sha) for sha in shas]
-    wanted = sorted({tree[p] for tree in trees for p in readers.source_paths(tree)})
-    known = cache.get(wanted)
-    wanted = [b for b in wanted if b not in known]
+    path_of = {tree[p]: p for tree in trees for p in readers.source_paths(tree)}
+    if len(path_of) > scope.FILES:  # too many to read: the reading asks for the files it needs (`fetch_blobs`)
+        return
+    known = cache.known({blob: readers.stamp(path) for blob, path in path_of.items()})
+    wanted = sorted(b for b in path_of if b not in known)
     absent = _absent(repo, wanted)
     stats.update(tree=len({b for t in trees for b in t.values()}), wanted=len(wanted), fetched=len(absent))
     if not absent:
@@ -684,6 +686,11 @@ def _blobs(repo: Repo, target: Target, shas: list[str], cache: Cache, wants: Seq
         # A server that will not send files by id: take the two commits whole, and every file is here.
         _say("This server cannot send single files, so it sends the whole commits.")
         _get(repo, target, wants, steps=[["--depth=1"], []])
+
+
+def needs(repo: Repo, target: Target) -> Callable[[Sequence[str]], object]:
+    """What the reading calls to have files made local before it reads them."""
+    return lambda oids: fetch_blobs(repo, target, oids)
 
 
 def fetch_blobs(repo: Repo, target: Target, oids: Sequence[str]) -> int:

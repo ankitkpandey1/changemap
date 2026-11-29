@@ -134,7 +134,9 @@ def _compare(args: argparse.Namespace) -> int:
                 base, head, title, url, said = remote.fetch(repo, target, cache)
             else:
                 base, head, title, url, said = _commits(repo, args.refs, gh_info)
-            data = pipeline.build(repo, base, head, cache=cache, title=title, url=url)
+            data = pipeline.build(
+                repo, base, head, cache=cache, title=title, url=url, need=remote.needs(repo, target) if target else None
+            )
     finally:
         cache.close()
     out: Path = args.out
@@ -162,7 +164,9 @@ def _plan(
     plan_file = plan.load(path)
     if target:
         base, head, _, url, said = remote.fetch(repo, target, cache)
-        data = pipeline.build_against_plan(repo, plan_file, base, head, cache=cache, url=url)
+        data = pipeline.build_against_plan(
+            repo, plan_file, base, head, cache=cache, url=url, need=remote.needs(repo, target)
+        )
         return data, f"{said} Judged the plan '{data['title']}' against it."
     if refs:
         data = pipeline.build_against_plan(repo, plan_file, refs[0], refs[1], cache=cache)
