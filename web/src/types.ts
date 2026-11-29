@@ -148,6 +148,10 @@ export interface Data {
     refs?: number;
     /** one plain sentence: which call sites the totals count */
     scope?: string;
+    /** only when a very large repository was read in part: one sentence saying so */
+    partial?: string;
+    /** [source files read, source files in the repository], with `partial` */
+    read?: [number, number];
     languages?: string[];
     language?: string;
   };

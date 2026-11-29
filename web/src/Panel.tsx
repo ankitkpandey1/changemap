@@ -279,6 +279,7 @@ function Overview({ data, go }: Props) {
               ) : null}
             </ul>
             {data.reader.scope && <span className="mut small">{data.reader.scope}</span>}
+            {data.reader.partial && <p className="small">{data.reader.partial}</p>}
           </li>
         )}
       </ul>
