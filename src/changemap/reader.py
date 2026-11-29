@@ -34,6 +34,8 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any
 
 from changemap import readers
 from changemap.readers.base import ANY_METHOD, MODULE, UNKNOWN, Call, Func, Record
@@ -566,11 +568,17 @@ class Index:
                 method, _, path = label.partition(" ")
                 self._routes[(ANY_METHOD if method in ANY_METHODS else method, _route_path(path))].append(qual)
         certain: set[tuple[str, str]] = set()
+        same: dict[tuple[Any, ...], tuple[str | None, bool] | None] = {}  # a call read twice in a module is found twice
         for qual, func in self.defs.items():
             mod = qual.split(":")[0]
             followed = guessed = missed = refs = 0
+            types = tuple(func.types.items()) if func.types else ()
             for call in func.calls:
-                found = self._target(mod, func.cls, func.types, call)
+                key = (mod, func.cls, types, call.kind, call.name, call.base)
+                if key in same:
+                    found = same[key]
+                else:
+                    found = same[key] = self._target(mod, func.cls, func.types, call)
                 if found is None:
                     continue  # a library, a builtin, or a local variable: not counted
                 target, guess = found
@@ -732,6 +740,7 @@ def _is_tail(tail: str, path: str) -> bool:
     return len(parts) >= 2 and any(p != "{}" for p in parts) and path.endswith(tail) and path != tail
 
 
+@lru_cache(maxsize=1 << 16)
 def _alike(owner: str, base: str | None) -> bool:
     """Is the receiver named like the class: the same word, or the class name starting or ending with it (`app`,
     `client` for `GrpcClient`)?"""
@@ -743,8 +752,12 @@ def _alike(owner: str, base: str | None) -> bool:
     )
 
 
+_NOT_ALNUM = re.compile(r"[^a-z0-9]")
+
+
+@lru_cache(maxsize=1 << 16)
 def _letters(name: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", name.lower())
+    return _NOT_ALNUM.sub("", name.lower())
 
 
 def _route_path(path: str) -> str:
