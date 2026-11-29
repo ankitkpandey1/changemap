@@ -478,7 +478,7 @@ export function EntryView({ p, label }: { p: Props; label: string }) {
       <p>
         <Tag kind="other">{kindWord(e.kind)}</Tag>{" "}
         {e.unplanned ? (
-          <Built x={e} />
+          <Built x={e} how={e.status === "removed" ? "removed" : e.status === "changed" ? "edited" : undefined} />
         ) : (
           <>
             <Tag kind={e.status === "removed" ? "gone" : e.status === "changed" ? "changed" : "new"}>{{ added: "to add", removed: "to remove", changed: "to change" }[e.status]}</Tag> <Built x={e} />{" "}

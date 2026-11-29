@@ -255,7 +255,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
       } else if (e.key === "Escape") {
         // Esc in a box you are typing in only leaves the box: the view stays, so the next key is about the same thing
         const el = document.activeElement;
-        if (el instanceof HTMLElement && el !== search.current && typing()) return el.blur();
+        if (el instanceof HTMLElement && el !== search.current && el.tagName !== "SELECT" && typing()) return el.blur();
         search.current?.blur();
         // back to the opening picture; once more closes the summary
         if (loc.view.kind !== "overview") go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
@@ -446,7 +446,15 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
 
   return (
     <div className="app">
-      <button className="skip" onClick={() => document.querySelector<HTMLElement>(".react-flow__node")?.focus()}>
+      <button
+        className="skip"
+        onClick={() => {
+          // the box at the top left of the map, where reading starts: not the first in the page's own order
+          const boxes = [...document.querySelectorAll<HTMLElement>(".react-flow__node:not(.parent)")].map((el) => ({ el, r: el.getBoundingClientRect() }));
+          boxes.sort((p, q) => Math.round(p.r.top / 40) - Math.round(q.r.top / 40) || p.r.left - q.r.left);
+          boxes[0]?.el.focus();
+        }}
+      >
         Skip to the map
       </button>
       <header className={data.plan ? "planning" : undefined}>

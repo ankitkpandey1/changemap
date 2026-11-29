@@ -76,7 +76,7 @@ function StepCard({ data, s, i, side, lone, flow, go }: { data: Data; s: Step; i
         <span className="small">{missing ? "planned" : word}</span>
         {judged && (judged.built || judged.unplanned) && (
           <span className="step-tags">
-            <Built x={judged} />
+            <Built x={judged} how={judged.kind === "gone" ? "deleted" : judged.kind === "new" ? undefined : "edited"} />
           </span>
         )}
         {!missing && (lone || s.g || s.r || s.claimed) && (
