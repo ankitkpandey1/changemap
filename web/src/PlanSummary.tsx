@@ -52,25 +52,33 @@ export function SendBar({ plan, short }: { plan: Answers; short?: boolean }) {
         )}
       </div>
     );
+  // in the header there is room for one button: while the command is stopped it is the one that still works
+  if (short && plan.gone)
+    return (
+      <div className="send-bar" title="The command that serves this page has stopped, so it cannot send. Your answers are kept on this page.">
+        <CopyAnswers plan={plan} />
+      </div>
+    );
   return (
     <div className="send-bar">
       {plan.asked > 0 && (
-        <button className="btn primary" disabled={plan.busy} onClick={() => plan.send("sent")} title="The agent reads your answers and shows a new plan on this page">
+        <button className="btn primary" disabled={plan.busy || plan.gone} onClick={() => plan.send("sent")} title="The agent reads your answers and shows a new plan on this page">
           <Send size={14} aria-hidden="true" /> Send {n(plan.asked, "change")}
           {short ? "" : " to the agent"}
         </button>
       )}
       <button
         className={`btn${plan.asked ? "" : " primary"}`}
-        disabled={plan.busy}
+        disabled={plan.busy || plan.gone}
         onClick={() => plan.send("approved")}
         title={plan.asked ? "The agent makes your changes and then writes the code, without showing the plan again" : "The agent writes the code from this plan"}
       >
         <Check size={14} aria-hidden="true" /> {plan.asked ? (short ? "Approve with them" : "Approve with these changes") : "Approve the plan"}
       </button>
-      {plan.lost && (
+      {plan.lost && !short && (
         <span className="note small" role="alert">
-          Not saved: the command that serves this page has stopped. Your answers are kept on this page. Ask the agent to open the plan again, or <CopyAnswers plan={plan} />
+          The command that serves this page has stopped, so it cannot send. Your answers are kept on this page. Ask the agent to open the plan again and the buttons work again, or{" "}
+          <CopyAnswers plan={plan} />
         </span>
       )}
     </div>

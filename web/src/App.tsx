@@ -93,7 +93,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   const data = source;
   const plan = !!data.plan;
   // a plan that is not built yet is answered; null on every other page
-  const answers = useAnswers(data);
+  const answers = useAnswers(data, link?.kind === "lost");
   const asking = !!answers;
   const [loc, setLoc] = useState<Loc>(() => fromHash(location.hash, data));
   // Boxes the reader opened by hand stay open. Boxes a view needs close again when the view is left,

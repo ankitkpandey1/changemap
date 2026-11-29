@@ -71,8 +71,10 @@ export interface Answers {
   accepted: number;
   /** the page is served by the command and can hand the answers to the agent */
   server: boolean;
-  /** an answer could not be saved: the command is not running */
+  /** an answer could not be saved, or the page has lost the command that serves it: the command is not running */
   lost: boolean;
+  /** the page has lost the command that serves it; the buttons that send wait until it is back */
+  gone: boolean;
   busy: boolean;
   send: (state: "sent" | "approved") => void;
   /** the answers as plain lines, for a page that cannot send them */
@@ -110,7 +112,7 @@ export function answersText(d: Data, items: Item[], all: Record<string, Answer>)
   ].join("\n");
 }
 
-export function useAnswers(data: Data): Answers | null {
+export function useAnswers(data: Data, gone = false): Answers | null {
   const on = !!data.plan && !data.built;
   const server = on && !!data.watch?.plan && !!data.watch.token;
   const items = useMemo(() => (on ? planItems(data) : []), [data, on]);
@@ -204,7 +206,8 @@ export function useAnswers(data: Data): Answers | null {
     asked,
     accepted: given.length - asked,
     server,
-    lost,
+    lost: lost || (server && gone && state === "draft"),
+    gone: server && gone,
     busy,
     send: (what) => {
       if (!server || busy) return;
