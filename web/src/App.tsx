@@ -341,6 +341,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   const side = v.kind !== "overview" || !!loc.panel;
   const modes = data.plan && data.built ? [...PLAN_MODES, ["built", "Plan against built"] as [Mode, string]] : plan ? PLAN_MODES : MODES;
   const { answered, total } = answerCounts(items, flags);
+  const hasRefs = useMemo(() => !!data.reader?.refs || Object.values(data.edges).some((e) => e.refs?.length), [data]);
   const empty = !!data.notice && !Object.keys(data.mods).length;
 
   return (
@@ -482,6 +483,11 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
                 <Maximize2 size={14} aria-hidden="true" /> Whole picture
               </button>
             )}
+            {lay && !(lay.of === data && sameSet(lay.open, open)) && (
+              <span className="picking" role="status">
+                Drawing the map…
+              </span>
+            )}
             {linking && (
               <span className="picking" role="status">
                 Click the module that <b>{data.mods[linking]?.leaf}</b> calls.
@@ -491,7 +497,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
               </span>
             )}
           </div>
-          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} />
+          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} refs={hasRefs} />
         </section>
         {side && <Grip width={panelW} set={(w, keep) => (keep ? (drag(null), keepWidth(w)) : drag(w))} />}
         {side && (

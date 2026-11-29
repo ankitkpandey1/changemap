@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import type { Mode } from "./types";
 
 /** What the colours and lines mean, on one line that can be folded away. */
-export function Legend({ plan, mode, live }: { plan: boolean; mode: Mode; live: boolean }) {
+export function Legend({ plan, mode, live, refs }: { plan: boolean; mode: Mode; live: boolean; refs: boolean }) {
   const [shut, setShut] = useState(() => {
     try {
       return localStorage.getItem("changemap:legend") === "shut";
@@ -88,6 +88,10 @@ export function Legend({ plan, mode, live }: { plan: boolean; mode: Mode; live: 
             <i className="d-other" />
             not edited
           </span>
+          <span title="On a box: functions added (+), deleted (−) or changed (~)">
+            <b>+ − ~</b>
+            functions added, deleted, changed
+          </span>
           <span>
             <i className="ln l-now" />
             new call
@@ -100,10 +104,12 @@ export function Legend({ plan, mode, live }: { plan: boolean; mode: Mode; live: 
             <i className="ln l-guess" />
             matched by name only
           </span>
-          <span>
-            <i className="ln l-ref" />
-            refers to, does not call
-          </span>
+          {refs && (
+            <span>
+              <i className="ln l-ref" />
+              refers to, does not call
+            </span>
+          )}
         </>
       )}
       {!shut && live && (

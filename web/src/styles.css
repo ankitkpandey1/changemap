@@ -1886,3 +1886,17 @@ select:focus-visible,
     display: none;
   }
 }
+
+.tight {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+}
+
+/* the picked arrow is shown by its thick line; an outline would draw a box around its whole path */
+.react-flow__edge.picked,
+.react-flow__edge.picked:focus-visible {
+  outline: none;
+}
+.react-flow__edge:focus-visible .react-flow__edge-path {
+  stroke-width: 4.5px;
+}

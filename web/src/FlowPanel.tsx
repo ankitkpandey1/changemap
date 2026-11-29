@@ -95,6 +95,7 @@ function FlowCol({ data, side, steps, other, go }: { data: Data; side: "before" 
       out.push(
         <button key={start} className="step step-fold" onClick={() => setOpened(new Set(opened).add(start))}>
           {j - start} steps not edited
+          {steps.slice(start, j).some((x) => x.r) && `, ${steps.slice(start, j).filter((x) => x.r).length} of them reached by a name, not a call`}
         </button>,
       );
     if (j - start >= 2) i = j - 1;
@@ -147,8 +148,8 @@ export function FlowView({ data, view, go }: Props & { view: { kind: "flow"; ind
         {kindWord(f.kind)}: {flowWord(f)}. {n(f.before.length, "step")} before, {f.now.length} now.
       </p>
       <p className="mut small">
-        Steps are in the order the calls are written in the code. A step set further right is called by the one above it, unless it says “named above, called later”: then the one above only names it.
-        Click a step to see its code.
+        Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see its code.
+        {[...f.before, ...f.now].some((x) => x.r) && " A step marked “named above, called later” is only named by the one above it, for example in a table; something else calls it later."}
       </p>
       {missedIn(data, f).length > 0 && (
         <p className="note small">

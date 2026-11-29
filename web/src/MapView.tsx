@@ -304,7 +304,14 @@ export function MapView({
         const { mod, cls } = parseCls(n.id);
         const fns = classesOf(data, mod).get(cls)!;
         const all = (k: string) => fns.every((f) => f.kind === k);
-        d = { status: all("new") ? "new" : all("gone") ? "gone" : "other", mini: clsStatus(fns), canOpen: true, line: `${fns.length} methods`, dashed: false, ...fnTally(fns) };
+        d = {
+          status: all("new") ? "new" : all("gone") ? "gone" : "other",
+          mini: clsStatus(fns),
+          canOpen: true,
+          line: `${fns.length} method${fns.length === 1 ? "" : "s"}`,
+          dashed: false,
+          ...fnTally(fns),
+        };
         gone = fns.every((f) => fnHidden(mode, f.kind)) || modHidden(mode, data.mods[mod].status);
       } else if (n.kind === "mod") {
         const m = data.mods[n.id];

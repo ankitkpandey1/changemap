@@ -252,16 +252,38 @@ function Overview({ data, go }: Props) {
             .
           </li>
         )}
+        {flows.length === 0 && (
+          <li>
+            No web route, command or event that runs this code was found, so there is no before and after run order. Open a module under “Biggest changes”, then a function, to see what calls it and
+            what it calls.
+          </li>
+        )}
         {docs > 0 && <li>{n(docs, "function")} changed only in comments. They are drawn grey.</li>}
         {data.reader && (
           <li>
-            {languages(data) && <>Read: {languages(data)}. </>}
-            Calls followed: {data.reader.followed} certain, {data.reader.guessed} matched by method name, {data.reader.missed} not followed
-            {data.reader.refs ? `, and ${data.reader.refs} places that only refer to a function (a table or a callback) without calling it, which are not counted as calls` : ""}.
-            {data.reader.scope && <> {data.reader.scope}</>}
+            {languages(data) ? `Read: ${languages(data)}. ` : ""}How the calls were found:
+            <ul className="tight">
+              <li>
+                <b>{data.reader.followed.toLocaleString()}</b> followed for certain
+              </li>
+              <li>
+                <b>{data.reader.guessed.toLocaleString()}</b> matched by method name only, so a guess
+              </li>
+              <li>
+                <b>{data.reader.missed.toLocaleString()}</b> not followed
+              </li>
+              {data.reader.refs ? (
+                <li>
+                  <b>{data.reader.refs.toLocaleString()}</b> places only refer to a function, for example in a table or as a callback. They are not counted as calls.
+                </li>
+              ) : null}
+            </ul>
+            {data.reader.scope && <span className="mut small">{data.reader.scope}</span>}
           </li>
         )}
       </ul>
+
+      <Skipped data={data} />
 
       {ps.length > 1 && (
         <>
@@ -285,6 +307,7 @@ function Overview({ data, go }: Props) {
       {flows.length > 0 && (
         <>
           <h3>How it runs · before and now</h3>
+          <p className="mut small">Each row is a way code starts running, such as a web route, a command or an event. Open one to see what it runs, before and now.</p>
           {flows.slice(0, 5).map((_, i) => (
             <FlowRow key={i} data={data} index={i} go={go} />
           ))}
@@ -296,7 +319,6 @@ function Overview({ data, go }: Props) {
         </>
       )}
 
-      <Skipped data={data} />
       <h3>Biggest changes</h3>
       {big.map((id) => (
         <ModRow key={id} data={data} id={id} go={go} />
