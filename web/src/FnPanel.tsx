@@ -157,16 +157,21 @@ export function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: str
       <CallList data={data} calls={out} side="b" go={go} />
       {(intoRefs.length > 0 || outRefs.length > 0) && (
         <>
-          <p className="mut small">A reference is a name that is stored or handed over, such as in a table or as a callback. The code there does not call it; something else may, later.</p>
           {outRefs.length > 0 && (
             <>
               <h3>Refers to</h3>
+              <p className="mut small">A reference is a name that is stored or handed over, such as in a table or as a callback. The code here does not call it; something else may, later.</p>
               <CallList data={data} calls={outRefs} side="b" go={go} quiet />
             </>
           )}
           {intoRefs.length > 0 && (
             <>
               <h3>Is referred to by</h3>
+              {outRefs.length === 0 && (
+                <p className="mut small">
+                  A reference is a name that is stored or handed over, such as in a table or as a callback. These places do not call this function; something else may, later.
+                </p>
+              )}
               <CallList data={data} calls={intoRefs} side="a" go={go} quiet />
             </>
           )}

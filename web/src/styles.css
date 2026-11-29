@@ -47,8 +47,8 @@
     --dots: #2a3038;
     --mask: rgba(20, 23, 28, 0.7);
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-    --word-add: #3b8f5a;
-    --word-del: #b5483f;
+    --word-add: #2e7a4a;
+    --word-del: #a23f37;
   }
 }
 :root[data-theme="dark"] {
@@ -72,8 +72,8 @@
   --dots: #2a3038;
   --mask: rgba(20, 23, 28, 0.7);
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  --word-add: #3b8f5a;
-  --word-del: #b5483f;
+  --word-add: #2e7a4a;
+  --word-del: #a23f37;
 }
 * {
   box-sizing: border-box;
@@ -464,6 +464,26 @@ aside {
 }
 .dim {
   opacity: 0.2;
+}
+/* a box that is not part of the lit path recedes: flat and grey, but its words stay readable (AA) */
+.box.dim,
+.shell.dim {
+  opacity: 1;
+  background: var(--card);
+  border-color: var(--line);
+  box-shadow: none;
+}
+.shell.dim {
+  background: color-mix(in srgb, var(--card) 45%, transparent);
+}
+.box.dim *,
+.shell.dim * {
+  color: var(--mut) !important;
+}
+.box.dim .bar,
+.box.dim .chev,
+.box.dim svg {
+  opacity: 0.45;
 }
 .picked {
   outline: 3px solid var(--ink);

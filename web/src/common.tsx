@@ -106,35 +106,35 @@ export function CallList({ data, calls, side, go, own, quiet }: { data: Data; ca
   if (!calls.length) return <p className="mut">None found. The script follows direct calls and emitted events; a call through an object it cannot type is not seen.</p>;
   const order = { now: 0, before: 1, both: 2 };
   return (
-    <>
-      {[...calls]
-        .sort((x, y) => order[x.when] - order[y.when])
-        .map((c, i) => {
-          const mod = side === "a" ? c.a : c.b;
-          const fn = side === "a" ? c.fa : c.fb;
-          const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
-          return (
-            <Row key={i} onClick={() => go(index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod })} right={<span className={`when w-${c.when}`}>{whenWord(c)}</span>}>
-              {own && side === "b" && (
-                <>
-                  <code>{c.fa}</code>
-                  <ArrowRight size={13} aria-label="calls" />
-                </>
-              )}
-              <span className="mut">{data.mods[mod].name}</span>
-              <code>{fn}</code>
-              {c.guess && <span className="tag t-guess">matched by name</span>}
-              {c.ref && <RefTag />}
-              {own && side === "a" && (
-                <>
-                  <ArrowRight size={13} aria-label="calls" />
-                  <code>{c.fb}</code>
-                </>
-              )}
-            </Row>
-          );
-        })}
-    </>
+    <Paged
+      step={60}
+      items={[...calls].sort((x, y) => order[x.when] - order[y.when])}
+      show={(c, i) => {
+        const mod = side === "a" ? c.a : c.b;
+        const fn = side === "a" ? c.fa : c.fb;
+        const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
+        return (
+          <Row key={i} onClick={() => go(index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod })} right={<span className={`when w-${c.when}`}>{whenWord(c)}</span>}>
+            {own && side === "b" && (
+              <>
+                <code>{c.fa}</code>
+                <ArrowRight size={13} aria-label={c.ref ? "refers to" : "calls"} />
+              </>
+            )}
+            <span className="mut">{data.mods[mod].name}</span>
+            <code>{fn}</code>
+            {c.guess && <span className="tag t-guess">matched by name</span>}
+            {c.ref && <RefTag />}
+            {own && side === "a" && (
+              <>
+                <ArrowRight size={13} aria-label={c.ref ? "refers to" : "calls"} />
+                <code>{c.fb}</code>
+              </>
+            )}
+          </Row>
+        );
+      }}
+    />
   );
 }
 
