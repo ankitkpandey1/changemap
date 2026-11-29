@@ -56,11 +56,13 @@ def module_name(path: str) -> str:
 def module_names(paths: Iterable[str]) -> dict[str, str]:
     """The module name of each path. Where two paths of one commit have the same name (`a.py` and `a.ts`,
     `a.js` and `a.ts`), the first reader's file, then the first path, keeps it; the other is named
-    with its extension: `a_ts`."""
+    with its extension: `a_ts`. A folder's own file (`a/index.js` next to `a.js`) is `a.index`."""
     names: dict[str, str] = {}
     taken: set[str] = set()
     for path in sorted(paths, key=lambda p: (READERS.index(r) if (r := for_path(p)) else len(READERS), p)):
         name = module_name(path)
+        if name in taken and is_package(path):
+            name += "." + path.rpartition("/")[2].rpartition(".")[0]
         while name in taken:
             name += "_" + path.rpartition(".")[2]
         taken.add(name)

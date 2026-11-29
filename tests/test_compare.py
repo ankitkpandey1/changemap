@@ -30,7 +30,7 @@ def test_package_init_is_a_module_of_its_own(project: Project) -> None:
     head = project.commit({"pkg/__init__.py": "X = 2\n"})
     data = compare(project, base, head)
     assert module(data, "pkg/__init__.py")["status"] == "changed"
-    assert module(data, "pkg/__init__.py")["name"] == "pkg.__init__"
+    assert module(data, "pkg/__init__.py")["name"] == "pkg"
 
 
 def lines_of(data: dict[str, Any], file: str, name: str) -> str:

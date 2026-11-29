@@ -118,6 +118,12 @@ def test_names_drop_a_nested_source_folder() -> None:
     assert naming.parts("app.app.x") == ["x"]
 
 
+def test_a_packages_own_file_shows_the_package_name() -> None:
+    assert naming.short("lib.auth.__init__") == "lib.auth" and naming.leaf("lib.auth.__init__") == "auth"
+    assert naming.short("pkg.__init__") == "pkg" and naming.short("app.app.__init__") == "app"
+    assert naming.short("lib.response") == "lib.response"
+
+
 def test_group_labels_are_folders() -> None:
     labels = naming.group_labels(["a.hooks.one", "b.hooks.two", "a.hooks.__init__", "top"])
     assert labels["a.hooks.one"] == labels["b.hooks.two"] == labels["a.hooks.__init__"] == "hooks"
