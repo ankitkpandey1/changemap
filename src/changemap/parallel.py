@@ -26,13 +26,14 @@ from changemap.readers import _skip
 from changemap.readers import _treesitter as ts
 from changemap.readers.base import Call, Func, Record
 
-SECONDS = 5.0  # the most one file may take
+SECONDS = 60.0  # a safety net, far above any real file (the slowest of the Linux kernel takes under 1 s)
 SMALL = 48  # fewer files than this are read in this process
 CHUNK_FILES = 64
 CHUNK_BYTES = 1_500_000
 
 COULD_NOT = "could not be parsed"
-TOO_SLOW = "took too long"
+TOO_SLOW = "took more than a minute"
+TOO_COMPLEX = "too complex to read"
 
 Job = tuple[str, str, bytes]  # blob id, path, content
 Done = tuple[str, str, Entry]  # blob id, reader stamp, what is kept
@@ -62,6 +63,8 @@ def read_file(path: str, data: bytes) -> Entry:
             packed = pack(record) if record is not None else None
     except ChangemapError:
         raise
+    except ts.TooComplex:
+        return Entry(TOO_COMPLEX, None, None)
     except ts.TooSlow:
         return Entry(TOO_SLOW, None, None)
     except Exception:  # a reader may fail in any way on a file it did not expect

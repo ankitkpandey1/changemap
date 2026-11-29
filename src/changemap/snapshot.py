@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from changemap import parallel, readers, scope
 from changemap.cache import Cache, Entry
+from changemap.errors import ChangemapError
 from changemap.git import Repo
 from changemap.reader import Index
 from changemap.readers import _skip
@@ -90,7 +91,7 @@ def load(
             for p, blob in tree.items()
             if blob in path_of and other.get(p) != blob
         }
-        find = _finder(repo, shas, trees, path_of, local=need is None)
+        find, state = _finder(repo, shas, trees, path_of, local=need is None)
         _, capped = scope.walk(
             changed,
             records,
@@ -104,7 +105,7 @@ def load(
             _includes(records, path_of),
             _nearest(path_of),
         )
-        chosen = scope.Scope(len(path_of), len(records), capped, need is None)
+        chosen = scope.Scope(len(path_of), len(records), capped, state["by_name"], repo.grep_engine == "E")
     else:
         read(set(path_of))
     finished: dict[tuple[str, str], Record] = {}  # (path, blob) -> record; one for both sides when both agree
@@ -125,7 +126,7 @@ def load(
 
 def _finder(
     repo: Repo, shas: list[str], trees: list[dict[str, str]], path_of: dict[str, str], local: bool
-) -> scope.Find:
+) -> tuple[scope.Find, dict[str, bool]]:
     """How the walk finds files: by the names they contain, or, with no way to search, by their folder."""
     by_dir: dict[str, set[str]] = defaultdict(set)
     for blob, path in path_of.items():
@@ -134,13 +135,20 @@ def _finder(
     def by_name(names: set[str], _at: set[str]) -> set[str]:
         # Only the newer commit is searched: a file that calls the changed code and did not change itself reads
         # the same in both, and one that changed is read anyway.
-        found = repo.grep(shas[-1], sorted(names), readers.globs())
+        if not state["by_name"]:
+            return by_folder(names, _at)
+        try:
+            found = repo.grep(shas[-1], sorted(names), readers.globs())
+        except ChangemapError:  # git cannot search here: go by folder
+            state["by_name"] = False
+            return by_folder(names, _at)
         return {trees[-1][p] for p in found if trees[-1].get(p) in path_of}
 
     def by_folder(_names: set[str], at: set[str]) -> set[str]:
         return {blob for b in at for blob in by_dir[path_of[b].rpartition("/")[0]]}
 
-    return by_name if local else by_folder
+    state = {"by_name": local}
+    return (by_name if local else by_folder), state
 
 
 def _nearest(path_of: dict[str, str]) -> Callable[[set[str], set[str]], list[str]]:

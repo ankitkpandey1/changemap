@@ -15,16 +15,23 @@ if TYPE_CHECKING:
     from tree_sitter import Node, Parser
 
 _deadline = 0.0  # time.monotonic() after which a parse gives up; 0 means no limit
+BUDGET = 3_000_000  # syntax nodes one file may have hashed (the largest real file measured needs 120,000)
+_work = 0  # nodes hashed since `limit` was last called
 
 
 class TooSlow(BaseException):  # not an Exception: a reader's `except Exception` must not swallow it
-    """A file took longer than the time it was given."""
+    """A file took longer than the time it was given. A last resort: it depends on the machine."""
+
+
+class TooComplex(BaseException):
+    """A file has more syntax nodes than BUDGET. The same on every machine, unlike a time limit."""
 
 
 def limit(seconds: float | None) -> None:
     """From now on, a parse that runs longer than `seconds` raises TooSlow. None lifts the limit."""
-    global _deadline
+    global _deadline, _work
     _deadline = time.monotonic() + seconds if seconds else 0.0
+    _work = 0
 
 
 def _expired() -> bool:
@@ -72,6 +79,7 @@ def leaves(node: Node) -> Iterator[Node]:
 
 def digest(*nodes: Node, layout: frozenset[str] = frozenset()) -> str:
     """A hash of the syntax trees that ignores comments, whitespace and the `layout` tokens."""
+    global _work
     parts: list[bytes] = []
     add = parts.append
     stack = list(reversed(nodes))
@@ -88,8 +96,14 @@ def digest(*nodes: Node, layout: frozenset[str] = frozenset()) -> str:
             stack.extend(reversed(kids))
         else:
             add(node.text or b"")
-        if not seen & 0xFFF and _expired():
-            raise TooSlow
+        if not seen & 0xFFF:
+            if _work + seen > BUDGET:
+                raise TooComplex
+            if _expired():
+                raise TooSlow
+    _work += seen
+    if _work > BUDGET:
+        raise TooComplex
     return hashlib.sha1(b"\0".join(parts)).hexdigest()[:10]
 
 

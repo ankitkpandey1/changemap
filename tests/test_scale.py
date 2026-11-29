@@ -66,9 +66,20 @@ def test_a_reader_that_crashes_or_hangs_skips_one_file_and_the_run_goes_on(
     data = compare(project, base, head)
     assert data["skipped"] == [
         {"path": "boom.py", "why": "could not be parsed"},
-        {"path": "slow.py", "why": "took too long"},
+        {"path": "slow.py", "why": "took more than a minute"},
     ]
     assert module(data, "ok.py")["status"] == "changed"
+
+
+def test_a_file_with_too_many_syntax_nodes_is_skipped_the_same_way_on_every_machine(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ts, "BUDGET", 40)
+    base = project.commit({"ok.py": "def f():\n    pass\n"})
+    head = project.commit(
+        {"ok.py": "def f():\n    pass\n", "big.ts": "export function g() {\n" + "  const x = 1 + 2 * 3;\n" * 20 + "}\n"}
+    )
+    assert compare(project, base, head)["skipped"] == [{"path": "big.ts", "why": "too complex to read"}]
 
 
 def test_what_the_cache_keeps_of_a_file_is_the_record(project: Project) -> None:
@@ -120,16 +131,16 @@ def test_a_big_repository_reads_only_files_next_to_the_change_and_draws_the_same
     full = compare(project, base, head)
     monkeypatch.setattr(scope, "FILES", 20)
     data = compare(project, base, head)
-    said = data["reader"].pop("scope")
-    assert said["files"] == 34 and said["linked"] == 4  # core (two versions), its caller and the caller's caller
-    assert "were read" in said["said"] and not said["capped"]
+    said, read = data["reader"].pop("partial"), data["reader"].pop("read")
+    assert read == [4, 34]  # core (two versions), its caller and the caller's caller, of all
+    assert "only 4 of its 34 files were read" in said and "cut" not in said and "left out" not in said
     assert data == full  # the same map as when every file is read
 
 
 def test_small_repositories_say_nothing_about_scope(project: Project) -> None:
     base = project.commit({"a.py": "def f():\n    pass\n"})
     head = project.commit({"a.py": "def f():\n    return 1\n"})
-    assert "scope" not in compare(project, base, head)["reader"]
+    assert not {"partial", "read"} & compare(project, base, head)["reader"].keys()
 
 
 def test_the_same_commits_give_the_same_bytes_however_they_are_read(tmp_path: Path) -> None:
@@ -199,3 +210,24 @@ def test_a_repository_that_lacks_files_gets_them_asked_for_before_they_are_read(
     assert snaps[1].scope is not None and not snaps[1].scope.by_name
     assert "same folders" in snaps[1].scope.said
     assert len(asked) == len(set(asked)) == 3  # both versions of x.py, then its neighbour y.py; not b/z.py
+
+
+@pytest.mark.parametrize(
+    ("forbidden", "plain", "by_name"), [("", False, True), ("P", True, True), ("PE", False, False)]
+)
+def test_a_git_without_perl_patterns_still_finds_the_callers_and_one_without_search_goes_by_folder(
+    project: Project, monkeypatch: pytest.MonkeyPatch, forbidden: str, plain: bool, by_name: bool
+) -> None:
+    monkeypatch.setattr(scope, "FILES", 5)
+    monkeypatch.setenv("CHANGEMAP_NO_GREP", forbidden)
+    files = {
+        "a/core.py": "def worker():\n    return 1\n",
+        "b/use.py": "from a.core import worker\n\n\ndef launch():\n    return worker()\n",
+    }
+    files.update({f"c/o{i}.py": f"def other{i}():\n    return {i}\n" for i in range(5)})
+    base = project.commit(files)
+    head = project.commit({"a/core.py": "def worker():\n    return 2\n"})
+    snaps, _ = snapshot.load(Repo(project.path), [base, head], Cache(enabled=False))
+    chosen = snaps[1].scope
+    assert chosen is not None and (chosen.plain, chosen.by_name) == (plain, by_name)
+    assert ("b/use.py" in snaps[1].index.names) == by_name  # the caller is in another folder

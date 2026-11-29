@@ -52,7 +52,8 @@ def build(
         snaps, skipped = snapshot.load(repo, [base_sha, head_sha], store, need)
         data: dict[str, Any] = delta.build(snaps[0], snaps[1], title, url, skipped)
         if snaps[1].scope:
-            data["reader"]["scope"] = snaps[1].scope.data()
+            data["reader"]["partial"] = snaps[1].scope.said
+            data["reader"]["read"] = [snaps[1].scope.linked, snaps[1].scope.files]
         if key:
             store.put_result(key, json.dumps(data))
         return data

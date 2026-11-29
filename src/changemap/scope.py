@@ -34,6 +34,7 @@ class Scope:
     linked: int  # of them, the files that were read and linked
     capped: bool  # True when CAP cut the walk short
     by_name: bool  # False when files were found by folder alone
+    plain: bool = False  # True when git had no Perl patterns and the plain ones searched
 
     @property
     def said(self) -> str:
@@ -46,12 +47,11 @@ class Scope:
             f"This repository is large, so only {self.linked:,} of its {self.files:,} files were read: the changed"
             f" files, {found}, and the files these include or import."
         )
+        if self.plain:
+            text += " This git cannot search with Perl patterns, so the plain ones were used."
         if self.capped:
             text += f" The change reaches more files than the limit of {CAP:,}, so the farthest are left out."
         return text
-
-    def data(self) -> dict[str, object]:
-        return {"files": self.files, "linked": self.linked, "capped": self.capped, "said": self.said}
 
 
 def moved_names(pairs: Iterable[tuple[Record | None, Record | None]]) -> set[str]:
