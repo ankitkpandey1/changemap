@@ -49,7 +49,7 @@ unchanged function calls `top`. `alone` also changed and nothing changed calls i
      ~pkg.a:top  :3  +1 -0
       ~pkg.b:mid  :3  +3 -0
        ~pkg.c:leaf  :1  +1 -1
-    in no flow (changed functions with no changed neighbour, off every entry flow)
+    in no flow (changed functions with no changed neighbour and none in their file, off every entry flow)
     ~pkg.alone:alone  :3  +1 -0  ?work
 
 ## The flows file
