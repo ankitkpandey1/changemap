@@ -361,7 +361,7 @@ function Overview({ data, go, lens }: Props) {
       <h3>Also</h3>
       <ul className="story">
         <li>
-          <b>{data.counts.new}</b> modules are new, <b>{data.counts.gone}</b> deleted, <b>{data.counts.changed}</b> changed.
+          <b>{data.counts.new}</b> {data.counts.new === 1 ? "module is" : "modules are"} new, <b>{data.counts.gone}</b> deleted, <b>{data.counts.changed}</b> changed.
         </li>
         {moves(data).map((m) => (
           <li key={m.from + m.to}>

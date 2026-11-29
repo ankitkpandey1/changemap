@@ -1545,6 +1545,7 @@ aside {
 }
 .block {
   display: flex;
+  align-items: baseline;
   gap: 6px;
 }
 .group-card {

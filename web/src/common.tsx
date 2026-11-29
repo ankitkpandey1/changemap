@@ -195,8 +195,8 @@ export function Paged<T>({ items, show, step = 80 }: { items: T[]; show: (x: T, 
 }
 
 /** Plan against built: whether a planned thing was found in the real code, or is real and was never planned. */
-export function Built({ x }: { x: { built?: "yes" | "no"; unplanned?: boolean } }) {
-  if (x.unplanned) return <Tag kind="extra">built, never planned</Tag>;
+export function Built({ x, how }: { x: { built?: "yes" | "no"; unplanned?: boolean }; how?: "deleted" | "edited" }) {
+  if (x.unplanned) return <Tag kind="extra">{how ?? "built"}, never planned</Tag>;
   if (x.built === "yes") return <Tag kind="built">built</Tag>;
   if (x.built === "no") return <Tag kind="missing">not found in the code</Tag>;
   return null;

@@ -573,10 +573,13 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
     ),
   );
   const GAP = 56;
-  // the biggest group first, then rows up to a width that makes the picture screen-shaped
-  laids.sort((p, q) => q.width * q.height - p.width * p.height);
+  // the group that holds the first part comes first, as the panel lists them: the biggest part of a change, the first part of a plan.
+  // Then rows up to a width that makes the picture screen-shaped
+  const rank = new Map(top.map((n, i) => [n.id, i]));
+  const lead = (l: Laid) => Math.min(...(l.children ?? []).map((c) => rank.get(c.id) ?? top.length));
+  laids.sort((p, q) => lead(p) - lead(q));
   const area = laids.reduce((t, l) => t + (l.width + GAP) * (l.height + GAP), 0);
-  const maxW = Math.max(laids[0]?.width ?? 0, Math.sqrt(area * 1.6));
+  const maxW = Math.max(...laids.map((l) => l.width), Math.sqrt(area * 1.6));
   let [x, y, rowH, right] = [0, 0, 0, 0];
   for (const l of laids) {
     if (x > 0 && x + l.width > maxW) [x, y, rowH] = [0, y + rowH + GAP, 0];
@@ -604,8 +607,8 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
   };
   alone.sort((p, q) => dims(q).width * dims(q).height - dims(p).width * dims(p).height).forEach(row);
   // the parts come biggest first: the block that holds the first of them is drawn at the top, so the eye lands on it
-  const lead = top.find((n) => n.id !== LOOSE && !isSmall.has(n.id));
-  if (wired.length && alone.length && lead && !linked.has(lead.id)) {
+  const head = top.find((n) => n.id !== LOOSE && !isSmall.has(n.id));
+  if (wired.length && alone.length && head && !linked.has(head.id)) {
     const start = bottom + 70;
     const down = y + rowH - start + 70;
     for (const n of alone) at.set(n.id, { x: at.get(n.id)!.x, y: at.get(n.id)!.y - start });

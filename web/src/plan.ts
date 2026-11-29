@@ -19,6 +19,8 @@ export interface Thing {
   fn?: string;
   /** where a link ends */
   to?: string;
+  /** built without being planned: what happened to it, when it was not added. "Built" alone would be wrong for a thing that was deleted. */
+  how?: "deleted" | "edited";
 }
 
 /** What was planned and built, planned and not found in the code, and built without being planned. */
@@ -30,8 +32,17 @@ export function builtSets(d: Data): Record<BuiltGroup, Thing[]> {
     else if (x.built === "no") out.missing.push(thing);
   };
   for (const [id, m] of Object.entries(d.mods)) {
-    sort(m, { kind: "module", title: file(m), view: { kind: "mod", id }, mod: id });
-    m.fns.forEach((f, index) => sort(f, { kind: "function", title: `${f.name} in ${file(m)}`, view: { kind: "fn", id, index }, mod: id, fn: f.name }));
+    sort(m, { kind: "module", title: file(m), view: { kind: "mod", id }, mod: id, ...(m.unplanned && m.status === "gone" ? { how: "deleted" as const } : {}) });
+    m.fns.forEach((f, index) =>
+      sort(f, {
+        kind: "function",
+        title: `${f.name} in ${file(m)}`,
+        view: { kind: "fn", id, index },
+        mod: id,
+        fn: f.name,
+        ...(f.unplanned && f.kind !== "new" ? { how: f.kind === "gone" ? ("deleted" as const) : ("edited" as const) } : {}),
+      }),
+    );
   }
   for (const e of d.plan?.entries ?? []) sort(e, { kind: "entry", title: e.label, view: { kind: "entry", label: e.label }, mod: e.module_id && d.mods[e.module_id] ? e.module_id : null });
   for (const [id, l] of Object.entries(d.edges)) sort(l, { kind: "link", title: linkWords(d, id).replace(/ \(today and after\)/, ""), view: { kind: "mod", id: l.a }, mod: l.a, to: l.b });

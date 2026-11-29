@@ -55,9 +55,10 @@ All notable changes are listed here. The format follows
   used to break in the middle of a word.
 - Parts that call no other part are laid three across, so the first screen of such a change
   fits beside the panel on a laptop. Four across ran under the panel.
-- The first screen starts with the biggest part. Parts that call each other used to be drawn
-  at the top whatever their size, so a change could open on its smallest parts with the big
-  ones below the screen.
+- The first screen starts with the first part in the panel's list: the biggest part of a
+  change, the first part of a plan. Parts that call each other used to be drawn at the top
+  whatever their size, and the widest group of them first, so a change could open on its
+  smallest parts and a built plan on code the plan never named.
 - The "step 2" tag beside a call in the code can be clicked, like the name it sits beside.
 - `docs/` screenshots, the recording and the pages in `examples/` are made again with this page.
 - A box you have looked at is marked with an eye, not a tick.
@@ -78,6 +79,9 @@ All notable changes are listed here. The format follows
 - A page that is watching says "No source file has changed yet", not that nothing changed
   between two commits.
 - The page no longer scrolls sideways at phone width.
+- Plan against built: a function that was deleted or edited without being planned says so
+  ("deleted, never planned"). It used to read "built, never planned".
+- "1 module is new" in the summary, where it said "1 modules are new".
 - Esc in a box you are typing a note in only leaves the box. It used to close the view, so the
   next key was no longer about the thing you were answering.
 - An untouched file that sits beside changed files of its folder (`web/src/lens.ts`) is drawn

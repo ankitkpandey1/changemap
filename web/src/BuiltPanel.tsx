@@ -27,7 +27,11 @@ export function BuiltSummary({ data, go }: { data: Data; go: Props["go"] }) {
           {g !== "built" &&
             sets[g].slice(0, 5).map((t, i) => (
               <button key={i} className="linkish block" onClick={() => go(t.view)}>
-                <span className="mut small">{t.kind === "module" ? "file" : t.kind}</span> <code>{t.title}</code>
+                <span className="mut small">{t.kind === "module" ? "file" : t.kind}</span>
+                <span>
+                  <code>{t.title}</code>
+                  {t.how && <span className="mut small"> · {t.how}</span>}
+                </span>
               </button>
             ))}
           {g !== "built" && sets[g].length > 5 && <span className="mut small">and {sets[g].length - 5} more</span>}
@@ -54,6 +58,7 @@ export function GroupView({ data, go, of }: Props & { of: BuiltGroup }) {
         <Row key={i} onClick={() => go(t.view)}>
           <span className="mut">{t.kind === "module" ? "file" : t.kind}</span>
           <code>{t.title}</code>
+          {t.how && <span className="mut small">{t.how}</span>}
         </Row>
       ))}
     </>
@@ -66,7 +71,7 @@ export function PlanSaid({ data, f, go }: { data: Data; f: Fn; go: Props["go"] }
   if (f.unplanned)
     return (
       <p className="plan-said">
-        <Built x={f} /> The plan did not name this function.
+        <Built x={f} how={f.kind === "gone" ? "deleted" : f.kind === "new" ? undefined : "edited"} /> The plan did not name this function.
       </p>
     );
   if (!f.built && !f.does && !f.steps?.length && !f.calls?.length) return null;

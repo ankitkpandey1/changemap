@@ -171,9 +171,10 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
 
 - **The map is the first screen.** Boxes are the parts of the change, each holding the functions
   it touches; "By folder" draws packages instead: the ones the change touched, plus the ones one
-  call away. No click is needed to see the picture. The biggest part is at the top: parts that
-  call each other are one block, parts that stand alone are another, three across, and the
-  block that holds the biggest part is drawn first.
+  call away. No click is needed to see the picture. The map starts where the panel's list of
+  parts starts, with the biggest part of a change or the first part of a plan: parts that call
+  each other are drawn in groups, parts that stand alone three across, and the group that
+  holds the first part is at the top.
 - **A very large change stays readable.** The map draws the 24 biggest parts as a layered
   picture and the 150 biggest of the smaller parts under it, and says how many there are. The
   others are reached by search and by folder. Lists in the panel show a screen and grow on
