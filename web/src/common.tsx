@@ -88,7 +88,21 @@ export function Crumbs({ items, go }: { items: [string, View | null][]; go: Prop
   );
 }
 
-export function CallList({ data, calls, side, go, own }: { data: Data; calls: Call[]; side: "a" | "b"; go: Props["go"]; own?: boolean }) {
+/** What the right-hand label of a call or reference says. */
+export const whenWord = (c: Pick<Call, "when" | "ref">) =>
+  c.ref ? { now: "new reference", before: "reference removed", both: "as before" }[c.when] : { now: "new call", before: "call removed", both: "as before" }[c.when];
+
+/** The tag that keeps a reference from being read as a call. */
+export function RefTag() {
+  return (
+    <span className="tag t-ref" title="The code names this function, for example in a table or as a callback. It does not call it there.">
+      refers to, does not call
+    </span>
+  );
+}
+
+export function CallList({ data, calls, side, go, own, quiet }: { data: Data; calls: Call[]; side: "a" | "b"; go: Props["go"]; own?: boolean; quiet?: boolean }) {
+  if (!calls.length && quiet) return null;
   if (!calls.length) return <p className="mut">None found. The script follows direct calls and emitted events; a call through an object it cannot type is not seen.</p>;
   const order = { now: 0, before: 1, both: 2 };
   return (
@@ -100,11 +114,7 @@ export function CallList({ data, calls, side, go, own }: { data: Data; calls: Ca
           const fn = side === "a" ? c.fa : c.fb;
           const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
           return (
-            <Row
-              key={i}
-              onClick={() => go(index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod })}
-              right={<span className={`when w-${c.when}`}>{c.when === "now" ? "new call" : c.when === "before" ? "call removed" : "as before"}</span>}
-            >
+            <Row key={i} onClick={() => go(index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod })} right={<span className={`when w-${c.when}`}>{whenWord(c)}</span>}>
               {own && side === "b" && (
                 <>
                   <code>{c.fa}</code>
@@ -114,6 +124,7 @@ export function CallList({ data, calls, side, go, own }: { data: Data; calls: Ca
               <span className="mut">{data.mods[mod].name}</span>
               <code>{fn}</code>
               {c.guess && <span className="tag t-guess">matched by name</span>}
+              {c.ref && <RefTag />}
               {own && side === "a" && (
                 <>
                   <ArrowRight size={13} aria-label="calls" />

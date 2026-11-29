@@ -100,6 +100,10 @@ export function Legend({ plan, mode, live }: { plan: boolean; mode: Mode; live: 
             <i className="ln l-guess" />
             matched by name only
           </span>
+          <span>
+            <i className="ln l-ref" />
+            refers to, does not call
+          </span>
         </>
       )}
       {!shut && live && (

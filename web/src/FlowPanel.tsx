@@ -49,10 +49,15 @@ function StepCard({ data, s, i, side, lone, go }: { data: Data; s: Step; i: numb
         <span className="mut small">{s.mod}</span>
         <code>{s.fn}</code>
         <span className="small">{word}</span>
-        {(lone || s.g) && (
+        {(lone || s.g || s.r) && (
           <span className="step-tags">
             {lone && <span className="tag t-flow">{side === "now" ? "new in this flow" : "no longer runs"}</span>}
             {s.g && <span className="tag t-guess">matched by name</span>}
+            {s.r && (
+              <span className="tag t-ref" title="The step above only names this function, for example in a table or as a callback. It does not call it there; it runs later.">
+                named above, called later
+              </span>
+            )}
           </span>
         )}
       </span>
@@ -141,7 +146,10 @@ export function FlowView({ data, view, go }: Props & { view: { kind: "flow"; ind
       <p className="sum">
         {kindWord(f.kind)}: {flowWord(f)}. {n(f.before.length, "step")} before, {f.now.length} now.
       </p>
-      <p className="mut small">Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see its code.</p>
+      <p className="mut small">
+        Steps are in the order the calls are written in the code. A step set further right is called by the one above it, unless it says “named above, called later”: then the one above only names it.
+        Click a step to see its code.
+      </p>
       {missedIn(data, f).length > 0 && (
         <p className="note small">
           The script could not follow some calls here, so the flow may run more than it shows:{" "}

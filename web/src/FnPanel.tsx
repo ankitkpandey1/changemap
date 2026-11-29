@@ -122,6 +122,10 @@ export function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: str
   const m = data.mods[view.id];
   const f = m.fns[view.index];
   const calls = allCalls(data);
+  const into = calls.filter((c) => !c.ref && c.b === view.id && c.fb === f.name);
+  const out = calls.filter((c) => !c.ref && c.a === view.id && c.fa === f.name);
+  const intoRefs = calls.filter((c) => c.ref && c.b === view.id && c.fb === f.name);
+  const outRefs = calls.filter((c) => c.ref && c.a === view.id && c.fa === f.name);
   return (
     <>
       <Crumbs
@@ -148,9 +152,26 @@ export function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: str
           Run by the framework for <span className="route">{f.route}</span>.
         </p>
       )}
-      {(!f.route || calls.some((c) => c.b === view.id && c.fb === f.name)) && <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.fb === f.name)} side="a" go={go} />}
+      {(!f.route || into.length > 0) && <CallList data={data} calls={into} side="a" go={go} />}
       <h3>Calls</h3>
-      <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.fa === f.name)} side="b" go={go} />
+      <CallList data={data} calls={out} side="b" go={go} />
+      {(intoRefs.length > 0 || outRefs.length > 0) && (
+        <>
+          <p className="mut small">A reference is a name that is stored or handed over, such as in a table or as a callback. The code there does not call it; something else may, later.</p>
+          {outRefs.length > 0 && (
+            <>
+              <h3>Refers to</h3>
+              <CallList data={data} calls={outRefs} side="b" go={go} quiet />
+            </>
+          )}
+          {intoRefs.length > 0 && (
+            <>
+              <h3>Is referred to by</h3>
+              <CallList data={data} calls={intoRefs} side="a" go={go} quiet />
+            </>
+          )}
+        </>
+      )}
       {!!f.missed?.length && (
         <>
           <h3>Calls the script could not follow</h3>

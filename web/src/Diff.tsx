@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Maximize2, X } from "lucide-react";
 import { useStored } from "./flags";
 
 /** `from` is a run of removed lines that reappears elsewhere, `to` is where it reappears. */
@@ -282,8 +284,14 @@ function Folded({ lines, split, first }: { lines: Line[]; split: boolean; first:
 }
 
 type Style = "unified" | "split";
-/** A panel narrower than this has no room for two columns of code. */
-const ROOM = 700;
+/** Side by side is the default only when each side has room for this many characters of code. */
+const SIDE_CHARS = 80;
+/** Pixels of one monospace character at the diff's font size, and of the line number and sign beside each side. */
+const CHAR = 7.7;
+const GUTTER = 72;
+const ROOM = 2 * (SIDE_CHARS * CHAR + GUTTER);
+/** The longest line the columns are made wide enough for; a longer one is cut short on screen. */
+const MAX_COLS = 600;
 
 interface DiffProps {
   before: string;
@@ -294,9 +302,57 @@ interface DiffProps {
   /** scroll to the first changed line at or after these line numbers (old side, new side) */
   scrollA?: number | null;
   scrollB?: number | null;
+  /** drawn in the full-width view; it has no button to open itself again */
+  large?: boolean;
 }
 
-export function Diff({ before, now, startBefore = 1, startNow = 1, scrollA = null, scrollB = null }: DiffProps) {
+/** The diff drawn full width over the page, for real reading. Esc or the button closes it. */
+function Large({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const was = document.activeElement;
+    box.current?.focus();
+    return () => {
+      if (was instanceof HTMLElement) was.focus();
+    };
+  }, []);
+  return createPortal(
+    <div className="scrim big-scrim" onClick={onClose}>
+      <div
+        ref={box}
+        className="big-diff"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Code, large"
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            onClose();
+          } else if (e.key === "Tab") {
+            // keep the focus inside the view
+            const els = [...e.currentTarget.querySelectorAll<HTMLElement>("button, [tabindex='0']")];
+            if (!els.length) return;
+            const at = els.indexOf(document.activeElement as HTMLElement);
+            const next = els[(at + (e.shiftKey ? -1 : 1) + els.length) % els.length];
+            e.preventDefault();
+            next.focus();
+          }
+        }}
+      >
+        <button className="icon big-close" onClick={onClose} aria-label="Close the large view" title="Close (Esc)">
+          <X size={17} aria-hidden="true" />
+        </button>
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function Diff(props: DiffProps) {
+  const { before, now, startBefore = 1, startNow = 1, scrollA = null, scrollB = null, large = false } = props;
   const lines = useMemo(() => diffLines(before, now, startBefore, startNow), [before, now, startBefore, startNow]);
   const list = useMemo(() => items(lines), [lines]);
   const first = useMemo(() => {
@@ -306,6 +362,7 @@ export function Diff({ before, now, startBefore = 1, startNow = 1, scrollA = nul
   const box = useRef<HTMLDivElement>(null);
   const [chosen, choose] = useStored<Style | null>("changemap:diff", null);
   const [width, setWidth] = useState(0);
+  const [big, setBig] = useState(false);
   useLayoutEffect(() => {
     const el = box.current?.parentElement;
     if (!el) return;
@@ -317,6 +374,14 @@ export function Diff({ before, now, startBefore = 1, startNow = 1, scrollA = nul
   }, []);
   const style: Style = chosen ?? (width >= ROOM ? "split" : "unified");
   const split = style === "split";
+  const cols = useMemo(
+    () =>
+      Math.min(
+        MAX_COLS,
+        lines.reduce((m, l) => Math.max(m, l.text.length + (l.move ? 24 : 0)), 40),
+      ),
+    [lines],
+  );
   useEffect(() => {
     box.current?.querySelector("[data-first]")?.scrollIntoView({ block: "center" });
   }, [first, style]);
@@ -335,8 +400,13 @@ export function Diff({ before, now, startBefore = 1, startNow = 1, scrollA = nul
             </button>
           ))}
         </div>
+        {!large && (
+          <button className="btn small-btn" onClick={() => setBig(true)}>
+            <Maximize2 size={13} aria-hidden="true" /> Open large
+          </button>
+        )}
       </div>
-      <div className={`diff${split ? " diff-split" : ""}`} role="group" aria-label="Code before and now" ref={box} tabIndex={0}>
+      <div className={`diff${split ? " diff-split" : ""}`} role="group" aria-label="Code before and now" ref={box} tabIndex={0} style={{ "--cols": cols } as React.CSSProperties}>
         {list.map((x, i) =>
           "fold" in x ? (
             <Folded key={i} lines={x.fold} split={split} first={first} />
@@ -349,6 +419,11 @@ export function Diff({ before, now, startBefore = 1, startNow = 1, scrollA = nul
           ),
         )}
       </div>
+      {big && (
+        <Large onClose={() => setBig(false)}>
+          <Diff {...props} large />
+        </Large>
+      )}
     </>
   );
 }

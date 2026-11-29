@@ -29,6 +29,8 @@ export interface Call {
   when: "before" | "now" | "both";
   /** linked by method name only */
   guess: boolean;
+  /** the caller only names the callee (a table, a callback); it does not call it there */
+  ref: boolean;
   /** a link the plan makes a claim about; `fa` and `fb` are "" because a plan names no calling function */
   planned?: boolean;
   built?: Built;
@@ -45,19 +47,20 @@ export function allCalls(data: Data): Call[] {
   const hit = callCache.get(data);
   if (hit) return hit;
   const out: Call[] = [];
-  const add = (a: string, b: string, before: string[][], now: string[][], guessed: string[][] = [], from?: Link) => {
+  const add = (a: string, b: string, before: string[][], now: string[][], guessed: string[][] = [], refs: string[][] = [], from?: Link) => {
     const key = (p: string[]) => p.join("\u0000");
     const named = new Set(guessed.map(key));
+    const refd = new Set(refs.map(key));
     const was = new Set(before.map(key));
     const is = new Set(now.map(key));
     for (const k of new Set([...was, ...is])) {
       const [fa, fb] = k.split("\u0000");
-      out.push({ a, fa, b, fb, when: was.has(k) && is.has(k) ? "both" : is.has(k) ? "now" : "before", guess: named.has(k), built: from?.built, unplanned: from?.unplanned });
+      out.push({ a, fa, b, fb, when: was.has(k) && is.has(k) ? "both" : is.has(k) ? "now" : "before", guess: named.has(k), ref: refd.has(k), built: from?.built, unplanned: from?.unplanned });
     }
   };
   for (const e of Object.values(data.edges)) {
-    if (e.planned && !e.before.length && !e.now.length) out.push({ a: e.a, fa: WHOLE, b: e.b, fb: WHOLE, when: e.when, guess: false, planned: true, built: e.built });
-    else add(e.a, e.b, e.before, e.now, e.guessed, e);
+    if (e.planned && !e.before.length && !e.now.length) out.push({ a: e.a, fa: WHOLE, b: e.b, fb: WHOLE, when: e.when, guess: false, ref: false, planned: true, built: e.built });
+    else add(e.a, e.b, e.before, e.now, e.guessed, e.refs, e);
   }
   // calls that stay inside one module are only recorded on the changed functions
   for (const [id, m] of Object.entries(data.mods)) {
@@ -73,6 +76,7 @@ export function allCalls(data: Data): Call[] {
       m.fns.flatMap((f) => inside(f.cb, f.name)),
       m.fns.flatMap((f) => inside(f.ch, f.name)),
       named,
+      m.fns.flatMap((f) => inside(f.refs ?? [], f.name)),
     );
   }
   callCache.set(data, out);
@@ -327,6 +331,8 @@ export interface Arrow {
   kept: number;
   /** how many of the calls were linked by method name only */
   guessed: number;
+  /** how many of the calls are only references */
+  refs: number;
   /** both ends are functions or classes of one module */
   inner: boolean;
   /** how many of the calls are links of the plan */
@@ -354,11 +360,12 @@ export function arrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
     // a module that is not drawn stands for its package, which holds the boxes that are
     if (s === t || holds(data, s, t) || holds(data, t, s)) continue;
     const id = `${s}>${t}`;
-    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, planned: 0, yes: 0, no: 0, extra: 0, inner: homeOf(s) !== null && homeOf(s) === homeOf(t), calls: [] };
+    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, refs: 0, planned: 0, yes: 0, no: 0, extra: 0, inner: homeOf(s) !== null && homeOf(s) === homeOf(t), calls: [] };
     if (c.when === "now") a.added++;
     else if (c.when === "before") a.gone++;
     else a.kept++;
     if (c.guess) a.guessed++;
+    if (c.ref) a.refs++;
     if (c.planned) a.planned++;
     if (c.unplanned) a.extra++;
     else if (c.built === "yes") a.yes++;

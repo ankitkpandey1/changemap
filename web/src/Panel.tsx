@@ -5,7 +5,7 @@ import { PlanBody } from "./PlanPanel";
 import { FlowRow, FlowsView, FlowView } from "./FlowPanel";
 import { FnView } from "./FnPanel";
 import { ClsView, ModView } from "./ModPanel";
-import { Counts, Crumbs, MarksContext, ModRow, Paged, Row, n, type Props } from "./common";
+import { Counts, Crumbs, MarksContext, ModRow, Paged, RefTag, Row, n, whenWord, type Props } from "./common";
 import { BIG_PKG, boxName, drawnIn, ranked, clsId, fnId, packages, parts, pkgId, pkgLine, tally, type Arrow } from "./model";
 import { WORD, type Data, type Flow, type Mod, type View } from "./types";
 
@@ -159,26 +159,41 @@ function moves(data: Data) {
   return out;
 }
 
+/** The files that were not read, and how many, from any of the shapes the data may use. */
+export function skippedOf(data: Data): { count: number; files: { path: string; reason: string }[] } {
+  const s = data.skipped;
+  const files = (Array.isArray(s) ? s : s && typeof s === "object" ? (s.files ?? []) : []).map((f) => ({ path: f.path, reason: f.reason ?? f.why ?? "not read" }));
+  const count = typeof s === "number" ? s : Array.isArray(s) ? s.length : s ? Math.max(s.count, files.length) : 0;
+  return { count, files };
+}
+
 /** Source files the script could not read, so a reader does not assume they were looked at. */
 export function Skipped({ data }: { data: Data }) {
-  const s = data.skipped;
-  if (!s || (Array.isArray(s) && !s.length)) return null;
+  const { count, files } = skippedOf(data);
+  if (!count) return null;
+  const by = new Map<string, string[]>();
+  for (const f of files) by.set(f.reason, [...(by.get(f.reason) ?? []), f.path]);
   return (
     <>
-      <h3>Files the script could not read</h3>
-      {Array.isArray(s) ? (
-        <ul className="missed">
-          {s.map((f) => (
-            <li key={f.path}>
-              <code>{f.path}</code> <span className="mut">{f.why}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="note small">
-          {n(s, "source file")} could not be read, so the map may leave out what is in {s === 1 ? "it" : "them"}.
-        </p>
-      )}
+      <h3>Files the script did not read</h3>
+      <p className="note small">
+        {n(count, "source file")} {count === 1 ? "was" : "were"} not read, so the map may leave out what is in {count === 1 ? "it" : "them"}.
+        {files.length > 0 && files.length < count && ` The list below names ${files.length} of them.`}
+      </p>
+      {[...by].map(([reason, paths]) => (
+        <details key={reason} className="skipped">
+          <summary>
+            {n(paths.length, "file")} · {reason}
+          </summary>
+          <ul className="missed">
+            {paths.map((p) => (
+              <li key={p}>
+                <code>{p}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
     </>
   );
 }
@@ -205,6 +220,11 @@ function Overview({ data, go }: Props) {
     <>
       <h2>What this change does</h2>
       <p className="mut small">Worked out from the code of the two commits. No AI wrote this.</p>
+      {data.notice && Object.keys(data.mods).length > 0 && (
+        <p className="note" role="note">
+          {data.notice}
+        </p>
+      )}
       <ul className="story">
         <li>
           <b>{data.counts.new}</b> modules are new, <b>{data.counts.gone}</b> deleted, <b>{data.counts.changed}</b> changed.
@@ -236,7 +256,9 @@ function Overview({ data, go }: Props) {
         {data.reader && (
           <li>
             {languages(data) && <>Read: {languages(data)}. </>}
-            Calls followed: {data.reader.followed} certain, {data.reader.guessed} matched by method name, {data.reader.missed} not followed.
+            Calls followed: {data.reader.followed} certain, {data.reader.guessed} matched by method name, {data.reader.missed} not followed
+            {data.reader.refs ? `, and ${data.reader.refs} places that only refer to a function (a table or a callback) without calling it, which are not counted as calls` : ""}.
+            {data.reader.scope && <> {data.reader.scope}</>}
           </li>
         )}
       </ul>
@@ -317,6 +339,7 @@ function LinkView({ data, arrow, go }: Props) {
     return index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod };
   };
   const order = { now: 0, before: 1, both: 2 };
+  const allRefs = arrow.refs > 0 && arrow.refs === arrow.calls.length;
   return (
     <>
       <Crumbs
@@ -327,10 +350,17 @@ function LinkView({ data, arrow, go }: Props) {
         ]}
       />
       <h2>
-        <code>{name(arrow.s)}</code> <ArrowRight size={16} aria-label="calls" /> <code>{name(arrow.t)}</code>
+        <code>{name(arrow.s)}</code> <ArrowRight size={16} aria-label={allRefs ? "refers to" : "calls"} /> <code>{name(arrow.t)}</code>
       </h2>
-      <p className="sum">{[arrow.added && n(arrow.added, "new call"), arrow.gone && `${n(arrow.gone, "call")} removed`, arrow.kept && `${arrow.kept} as before`].filter(Boolean).join("; ")}.</p>
-      <h3>The calls · click a name to see its code</h3>
+      <p className="sum">
+        {[arrow.added && n(arrow.added, allRefs ? "new reference" : "new call"), arrow.gone && `${n(arrow.gone, allRefs ? "reference" : "call")} removed`, arrow.kept && `${arrow.kept} as before`]
+          .filter(Boolean)
+          .join("; ")}
+        .
+      </p>
+      {allRefs && <p className="mut small">This arrow only refers to its target: the code names it, for example in a table or as a callback, and does not call it there.</p>}
+      {!allRefs && arrow.refs > 0 && <p className="mut small">{n(arrow.refs, "of these is", "of these are")} only a reference, not a call.</p>}
+      <h3>{allRefs ? "The references" : "The calls"} · click a name to see its code</h3>
       {[...arrow.calls]
         .sort((x, y) => order[x.when] - order[y.when])
         .map((c, i) => (
@@ -338,12 +368,13 @@ function LinkView({ data, arrow, go }: Props) {
             <button className="linkish" onClick={() => go(fn(c.a, c.fa))}>
               <code>{c.fa}</code>
             </button>
-            <ArrowRight size={14} aria-label="calls" />
+            <ArrowRight size={14} aria-label={c.ref ? "refers to" : "calls"} />
             <button className="linkish" onClick={() => go(fn(c.b, c.fb))}>
               <code>{c.fb}</code>
             </button>
             {c.guess && <span className="tag t-guess">matched by name</span>}
-            <span className={`when w-${c.when}`}>{c.when === "now" ? "new call" : c.when === "before" ? "call removed" : "as before"}</span>
+            {c.ref && <RefTag />}
+            <span className={`when w-${c.when}`}>{whenWord(c)}</span>
           </div>
         ))}
     </>

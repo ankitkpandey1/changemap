@@ -33,6 +33,8 @@ export interface Fn {
   missed?: string[];
   /** callees linked by method name only, in the same "module · function" form as `ch` */
   guessed?: string[];
+  /** callees this function only names (stored in a table, passed as a callback), in the same "module · function" form; also in `ch`/`cb` */
+  refs?: string[];
   /** plan only: the planned signature, such as "main(args)"; `name` alone when absent */
   sig?: string;
   /** plan against built: planned and found in the code ("yes"), planned and not found ("no") */
@@ -70,6 +72,8 @@ export interface Link {
   now: [string, string][];
   /** pairs, on either side, that were linked by method name only */
   guessed?: [string, string][];
+  /** pairs, on either side, where the caller only names the callee and does not call it */
+  refs?: [string, string][];
   /** plan only: "now" is a link to add, "before" one to remove, "both" one that exists today */
   planned?: boolean;
   built?: Built;
@@ -133,11 +137,29 @@ export interface Data {
   /** shown instead of an empty map */
   notice?: string;
   /** source files the script could not read: a count, or each file with the reason */
-  skipped?: number | { path: string; why: string }[];
+  skipped?: Skipped;
   watch?: Watch;
   /** `languages` lists every language that was read, such as ["Python", "TypeScript"]; `language` is the older single name */
-  reader?: { followed: number; guessed: number; missed: number; languages?: string[]; language?: string };
+  reader?: {
+    followed: number;
+    guessed: number;
+    missed: number;
+    /** names that are only referred to, never called there */
+    refs?: number;
+    /** one plain sentence: which call sites the totals count */
+    scope?: string;
+    languages?: string[];
+    language?: string;
+  };
 }
+
+/** A source file that was not read, and why. Older data says `why`. */
+export interface SkippedFile {
+  path: string;
+  reason?: string;
+  why?: string;
+}
+export type Skipped = number | SkippedFile[] | { count: number; files?: SkippedFile[] };
 
 export interface Step {
   /** module id on the map, or null when the module is not drawn */
@@ -150,6 +172,8 @@ export interface Step {
   st: "same" | "changed" | "only";
   /** reached through a call linked by method name only */
   g?: boolean;
+  /** reached through a reference: the step above only names it, and it runs later */
+  r?: true;
 }
 
 export interface Flow {
