@@ -23,7 +23,8 @@ First release.
 - The page: a map that opens in place from packages to modules to functions; Before, Now and
   What changed on one layout; per-function diffs with line numbers and a whole-file tab; ordered
   "how it runs" flows, before and now; flags with Markdown export; search, keys, Back and
-  Forward, light and dark theme; the totals of calls followed, matched by name and not followed.
+  Forward, light and dark theme; the totals of calls followed, matched by name and not followed (counted over the functions the map
+  draws, and the data says so in `reader.scope`).
 - Plan view: draw a plan on today's code; accept, reject or ask on each item; edit the plan;
   copy the answers back to the AI; and `--plan FILE BASE HEAD` to compare the plan with what
   was built (built, not found in the code, built but not planned).

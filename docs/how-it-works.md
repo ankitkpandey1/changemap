@@ -45,8 +45,13 @@ A function that is only named, stored or passed (a callback, an entry of a table
 It is drawn as an arrow marked "refers to" and counted apart, so followed, matched by name and
 not followed add up to the calls written.
 
-Calls into libraries are not counted at all. The same numbers are in the data file as
-`reader: {followed, guessed, missed, refs}`.
+Calls into libraries are not counted at all. The numbers count the calls made inside the
+functions the map draws: the functions it lists (new, changed or deleted) and the steps of its
+flows, each function as it is now, or as it was before if it is deleted. Unchanged functions in a
+changed file that no flow reaches are not counted, so followed + guessed + missed is exactly the
+number of counted calls in the drawn functions, and references are counted over the same functions.
+The data file has them as `reader: {scope, followed, guessed, missed, refs}`; `scope` is that
+sentence in plain words, for the page.
 
 ## What "how it runs" means
 

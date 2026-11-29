@@ -17,8 +17,9 @@ def func(
     entry: tuple[str, str] | None = None,
     types: dict[str, str] | None = None,
     ctor: bool = False,
+    ret: str | None = None,
 ) -> Func:
-    return Func(qual, cls, 1, qual, "", 1, 2, entry, list(calls), types or {}, ctor=ctor)
+    return Func(qual, cls, 1, qual, "", 1, 2, entry, list(calls), types or {}, ctor=ctor, ret=ret)
 
 
 def record(
@@ -221,6 +222,35 @@ def test_a_method_name_is_narrowed_by_what_the_caller_sees_only_where_receivers_
     assert not rs.calls["use:go"] and not rs.guessed and rs.tally["use:go"].missed == 1
 
 
+def test_a_class_or_function_of_an_imported_module_gives_its_class_to_what_follows() -> None:
+    index = Index(
+        {
+            "pkg/__init__.py": record(),
+            "pkg/shapes.py": record(
+                func("Box.open", cls="Box"),
+                func("make", ret="Box"),
+                func("Other.open", cls="Other"),
+                members={"Box": {}, "Other": {}},
+            ),
+            "app.py": record(
+                func("App.go", (attr("open", "shapes.make()"), attr("open", "shapes.Box")), cls="App"),
+                imports={"shapes": "pkg:shapes"},
+            ),
+        }
+    )
+    assert index.calls["app:App.go"] == {"pkg.shapes:Box.open"} and not index.guessed
+
+
+def test_a_value_the_code_does_not_type_is_never_guessed() -> None:
+    index = Index(
+        {
+            "a.java": record(func("A.run", cls="A"), func("B.run", cls="B"), members={"A": {}, "B": {}}),
+            "u.java": record(func("U.go", (attr("run", "x"),), cls="U", types={"x": "?"})),
+        }
+    )
+    assert not index.calls["u:U.go"] and index.tally["u:U.go"].missed == 1 and not index.guessed
+
+
 def test_a_function_that_is_only_named_is_a_reference_not_a_followed_call() -> None:
     index = Index(
         {
@@ -295,3 +325,33 @@ def test_generated_files_are_not_read(project: Project) -> None:
 def test_the_display_is_the_declaration_as_the_language_writes_it() -> None:
     f = func("A.f")._replace(sig="a", shown="f(a: A): R")
     assert f.display() == "f(a: A): R" and func("A.f")._replace(sig="a").display() == "A.f(a)"
+
+
+def test_what_a_call_gives_back_is_the_class_it_declares() -> None:
+    """`make().run()` and `y = make(); y.run()` reach Thing.run; a library's result is never guessed."""
+    index = Index(
+        {
+            "thing.java": record(
+                func("Thing.run", cls="Thing"), func("Other.run", cls="Other"), members={"Thing": {}, "Other": {}}
+            ),
+            "use.java": record(
+                func("make", ret="Thing"),
+                func("Use.go", (attr("run", "make()"), attr("run", "x"), attr("run", "lib.open()")), cls="Use"),
+                func("Use.keep", (attr("run", "y"),), types={"y": "=make()"}, cls="Use"),
+                imports={"Thing": "thing:Thing"},
+            ),
+        }
+    )
+    assert index.calls["use:Use.go"] == {"thing:Thing.run"}  # only the call on what make() gives back
+    assert index.tally["use:Use.go"] == Tally(followed=1, guessed=0, missed=1)  # `x` has no class: two candidates
+    assert index.calls["use:Use.keep"] == {"thing:Thing.run"} and not index.guessed
+
+
+def test_a_capitalised_receiver_that_no_file_declares_is_a_library() -> None:
+    index = Index(
+        {
+            "a.java": record(func("A.max", cls="A"), members={"A": {}}),
+            "b.java": record(func("B.go", (attr("max", "Math"),), cls="B")),
+        }
+    )
+    assert index.tally["b:B.go"] == Tally()  # not guessed to be A.max

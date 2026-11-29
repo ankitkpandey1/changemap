@@ -19,18 +19,21 @@ How names are given to the linker in `changemap/reader.py`:
 from __future__ import annotations
 
 import functools
+import hashlib
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from changemap.readers import _treesitter as ts
-from changemap.readers.base import Call, Func, Record
+from changemap.readers.base import UNKNOWN, Call, Func, Record
 
 if TYPE_CHECKING:
     from tree_sitter import Node, Parser
 
 COMMENTS = {"line_comment", "block_comment"}
 TYPES = {"class_declaration", "interface_declaration", "enum_declaration", "record_declaration"}
+CLASS_OBJECT = "<Class>"
 PLAIN = {"toString", "equals", "hashCode", "getClass", "clone", "wait", "notify", "notifyAll"}
 SPRING = {"GetMapping": "GET", "PostMapping": "POST", "PutMapping": "PUT", "PatchMapping": "PATCH"}
 SPRING["DeleteMapping"] = "DELETE"
@@ -42,6 +45,17 @@ LISTENER_KEYS = ("topics", "queues", "destination", "value")
 # Methods of the collections, strings, streams and builders of the Java library.
 BUILTINS = frozenset(
     {
+        "getMessage",
+        "getCause",
+        "getLocalizedMessage",
+        "printStackTrace",
+        "getStackTrace",
+        "addSuppressed",
+        "getSuppressed",
+        "initCause",
+        "name",
+        "ordinal",
+        "compareTo",
         "size",
         "get",
         "put",
@@ -182,6 +196,7 @@ class _File:
         self.consts: dict[str, str] = {}
         self.funcs: list[Func] = []
         self.emits: list[tuple[str, str, int]] = []
+        self.routes: list[tuple[str, str, Call]] = []
         for child in root.named_children:
             if child.type == "package_declaration":
                 self.package = ts.text(child.named_children[0])
@@ -262,9 +277,20 @@ class _File:
 
     def _funcs(self, info: _Class) -> None:
         prefix = self._prefix(info)
+        setups: dict[str, list[Node]] = {"static setup": [], "field setup": []}
+        interface = info.node.type == "interface_declaration"
         for member in _members(info.node.child_by_field_name("body")):
             if member.type in ("method_declaration", "constructor_declaration", "compact_constructor_declaration"):
                 self.funcs.append(_Scan(self, info, member, prefix).func)
+            elif member.type in ("static_initializer", "enum_constant"):
+                setups["static setup"].append(member)
+            elif member.type == "block":
+                setups["field setup"].append(member)
+            elif member.type == "field_declaration" and any(c.child_by_field_name("value") for c in member.children):
+                setups["static setup" if interface or _has(member, "static") else "field setup"].append(member)
+        for setup, nodes in setups.items():
+            if nodes and (found := _Scan(self, info, nodes[0], None, setup).setup_func(nodes, setup)):
+                self.funcs.append(found)
 
     def _prefix(self, info: _Class) -> str | None:
         ann = _annotations(info.node)
@@ -282,7 +308,7 @@ class _File:
             imports["*" + self.package] = f"{self.package}:*"
         members = {path: info.fields for path, info in self.classes.items() if info.fields}
         bases = {path: info.parents for path, info in self.classes.items() if info.parents}
-        return Record(imports, ts.merge(self.funcs), self.emits, self.consts, members, bases)
+        return Record(imports, ts.merge(self.funcs), self.emits, self.consts, members, bases, self.routes)
 
 
 def _params(node: Node) -> list[Node]:
@@ -305,29 +331,34 @@ def _param_type(param: Node) -> Node | None:
 class _Scan:
     """One method: its signature, entry point, calls and the classes of its names."""
 
-    def __init__(self, file: _File, info: _Class, node: Node, prefix: str | None):
+    def __init__(self, file: _File, info: _Class, node: Node, prefix: str | None, setup: str = ""):
+        """A method or constructor `node`; or, with `setup` ("static setup", "field setup"), the nodes of the
+        class (`node` is then the list's first) that run when the class or an object of it is made."""
         self.file, self.info = file, info
         self.node = node
         self.calls: list[Call] = []
         self.types: dict[str, str] = {}
         self.names = {k: v for c in reversed(file.chain(info)) for k, v in c.fields.items()}
-        for param in _params(node):
+        params = [] if setup else _params(node)
+        for param in params:
             self.names[_param_name(param)] = _type_name(_param_type(param)) or ""
         self.known: set[str] = set()  # names whose class goes into `types`: not the fields of this class
-        self.local = {_param_name(p) for p in _params(node)}
-        name = ts.text(node.child_by_field_name("name"))
-        self.ctor = node.type != "method_declaration"
-        self.qual = f"{info.path}.{name}"
+        self.local = {_param_name(p) for p in params}
+        name = "" if setup else ts.text(node.child_by_field_name("name"))
+        self.ctor = not setup and node.type != "method_declaration"
+        self.qual = f"{info.path} ({setup})" if setup else f"{info.path}.{name}"
         self.line = ts.line(node)
         body = node.child_by_field_name("body")
-        if body is not None:
+        if body is not None and not setup:
             self._walk(body)
         types = {k: self.file_type(self.names[k]) for k in self.known if self.names.get(k)}
+        if setup:
+            return
         self.func = Func(
             qual=self.qual,
             cls=info.path,
             line=ts.line(node.child_by_field_name("name") or node),
-            digest=ts.digest(node),
+            digest=_digest(node),
             sig=self._sig(),
             start=ts.line(node),
             end=int(node.end_point[0]) + 1,
@@ -335,6 +366,27 @@ class _Scan:
             calls=self.calls,
             types={**self.types, **types},
             ctor=self.ctor,
+            ret=None if self.ctor else self.file_type(_type_name(node.child_by_field_name("type")) or "") or None,
+        )
+
+    def setup_func(self, nodes: list[Node], setup: str) -> Func | None:
+        """The function for what a class runs when it is loaded or an object is made: None if it calls nothing."""
+        for node in nodes:
+            self._walk(node)
+        if not self.calls:
+            return None
+        types = {k: self.file_type(self.names[k]) for k in self.known if self.names.get(k)}
+        return Func(
+            qual=self.qual,
+            cls=self.info.path,
+            line=ts.line(nodes[0]),
+            digest=_digest(*nodes),
+            sig="",
+            start=ts.line(nodes[0]),
+            end=max(int(n.end_point[0]) for n in nodes) + 1,
+            entry=None,
+            calls=self.calls,
+            types={**self.types, **types},
         )
 
     def file_type(self, simple: str) -> str:
@@ -355,18 +407,30 @@ class _Scan:
         stack = [body]
         while stack:
             node = stack.pop()
-            stack.extend(reversed(node.children))
             kind = node.type
+            if kind in ("class_body", "enum_body") and (
+                node.parent is None or node.parent.type != "object_creation_expression"
+            ):
+                continue  # a local class or enum-constant body has its own `this`; an anonymous one is the method's
+            stack.extend(reversed(node.children))
             if kind == "method_invocation":
                 self._invocation(node)
             elif kind == "object_creation_expression":
                 self._new(_type_name(node.child_by_field_name("type")), node)
             elif kind == "method_reference":
                 self._reference(node)
+            elif kind == "lambda_expression":
+                self._implicit(node)
             elif kind == "explicit_constructor_invocation":
                 if node.children and node.children[0].type == "super" and self.info.superclass:
                     self._new(self.info.superclass, node)
-            elif kind in ("local_variable_declaration", "resource", "enhanced_for_statement", "catch_formal_parameter"):
+            elif kind in (
+                "local_variable_declaration",
+                "field_declaration",
+                "resource",
+                "enhanced_for_statement",
+                "catch_formal_parameter",
+            ):
                 self._declared(node)
             elif kind in ("formal_parameter", "spread_parameter"):
                 self.names[_param_name(node)] = _type_name(_param_type(node)) or ""
@@ -376,26 +440,49 @@ class _Scan:
                     _type_name(node.child_by_field_name("right")) or ""
                 )
 
+    def _implicit(self, node: Node) -> None:
+        """The parameters of a lambda that name no type: what calls on them reach is not certain, and not guessed."""
+        first = node.children[0] if node.children else None
+        if first is None:
+            return
+        names = (
+            first.named_children
+            if first.type == "inferred_parameters"
+            else [first]
+            if first.type == "identifier"
+            else []
+        )
+        for name in names:
+            self.names[ts.text(name)] = UNKNOWN
+            self.local.add(ts.text(name))
+
     def _declared(self, node: Node) -> None:
         kind = _type_name(node.child_by_field_name("type"))
         if node.type == "catch_formal_parameter":
             types = [c for c in node.named_children if c.type == "catch_type"]
             kind = _type_name(types[0].named_children[0]) if types and len(types[0].named_children) == 1 else None
         pairs = [(node.child_by_field_name("name"), node.child_by_field_name("value"))]
-        if node.type == "local_variable_declaration":
+        if node.type in ("local_variable_declaration", "field_declaration"):
             pairs = [
                 (d.child_by_field_name("name"), d.child_by_field_name("value"))
                 for d in node.children
                 if d.type == "variable_declarator"
             ]
         for name, value in pairs:
-            made = (
-                _type_name(value.child_by_field_name("type"))
-                if value is not None and value.type == "object_creation_expression"
-                else None
-            )
-            self.names[ts.text(name)] = (made if kind == "var" else kind) or ""
+            self.names[ts.text(name)] = (self._inferred(value) if kind == "var" else kind) or ""
             self.local.add(ts.text(name))
+
+    def _inferred(self, value: Node | None) -> str | None:
+        """The class of what `var x = value` holds, when the value says: `new Foo()`, a cast, or a call."""
+        if value is None:
+            return None
+        if value.type == "object_creation_expression":
+            return _type_name(value.child_by_field_name("type"))
+        if value.type == "cast_expression":
+            return _type_name(value.child_by_field_name("type"))
+        if value.type == "method_invocation":
+            return f"={base}" if (base := self._receiver(value)) else None
+        return None
 
     def _new(self, kind: str | None, node: Node) -> None:
         if kind:
@@ -421,6 +508,8 @@ class _Scan:
         if name in PLAIN or name_node is None:
             return
         line = ts.line(name_node)
+        if name in JAXRS and name.isupper():
+            self._functional_route(node, name)
         if target is None:
             kind = "name" if name in self.file.static else "attr"
             self.calls.append(Call(kind, name, None if kind == "name" else self._own(name), line))
@@ -436,6 +525,24 @@ class _Scan:
                 event = self.names.get(ts.text(first))
             if event:
                 self.file.emits.append((self.qual, event, line))
+
+    def _functional_route(self, node: Node, verb: str) -> None:
+        """`route().GET("/x", this::h)` and `route(GET("/x"), this::h)`: the route is named away from its handler."""
+        args = node.child_by_field_name("arguments")
+        items = args.named_children if args is not None else []
+        if not items or items[0].type != "string_literal":
+            return
+        path = _first(items[0], self.file.strings) or ""
+        handler = next((i for i in items[1:] if i.type == "method_reference"), None)
+        if handler is None and node.parent is not None and node.parent.type == "argument_list":
+            after = node.next_named_sibling
+            handler = after if after is not None and after.type == "method_reference" else None
+        if handler is None or len(handler.named_children) < 2:
+            return
+        call = Call(
+            "attr", ts.text(handler.named_children[-1]), self._receiver(handler.named_children[0]), ts.line(node)
+        )
+        self.file.routes.append(("route", f"{verb} {path}", call))
 
     def _reference(self, node: Node) -> None:
         parts, target = node.named_children, node.children
@@ -458,6 +565,13 @@ class _Scan:
             return "super"
         if kind == "identifier":
             return self._name(ts.text(node))
+        if kind == "class_literal":  # `Foo.class` is an object of the library's `Class`
+            self.types[CLASS_OBJECT] = ""
+            return CLASS_OBJECT
+        if kind == "method_invocation":  # `a.f()`; the call of a method of this class is `self.f()`
+            name, owner = ts.text(node.child_by_field_name("name")), node.child_by_field_name("object")
+            base = self._receiver(owner) if owner is not None else self._own(name)
+            return f"{base}.{name}()" if base else None
         if kind == "field_access":
             owner, name = node.child_by_field_name("object"), ts.text(node.child_by_field_name("field"))
             if owner is not None and owner.type == "this":
@@ -465,7 +579,8 @@ class _Scan:
                 return name
             if name[:1].isupper() and name not in self.names:
                 return self._name(name)
-            return None
+            base = self._receiver(owner) if owner is not None else None
+            return f"{base}.{name}" if base and "(" not in base else None
         if kind == "object_creation_expression":
             made = _type_name(node.child_by_field_name("type"))
             if made:
@@ -529,9 +644,17 @@ class _Scan:
                 found.append((2, ("task", f"{LISTENERS[key]} {topic or self.info.path + '.' + name}")))
             elif key in ("Scheduled", "Async"):
                 found.append((3, ("task", f"{key.lower()} {self.info.path}.{name}")))
+        if name in ("run", "call") and self._is_runner(name):
+            found.append((4, ("command", f"command {self.info.path}")))
         if not found and self._is_main(name):
             found.append((4, ("main", "main")))
         return min(found)[1] if found else None
+
+    def _is_runner(self, name: str) -> bool:
+        """`run` of a Spring CommandLineRunner or ApplicationRunner; `call` or `run` of a picocli @Command."""
+        if name == "run" and {"CommandLineRunner", "ApplicationRunner"} & set(self.info.parents):
+            return True
+        return "Command" in _annotations(self.info.node) and bool({"Callable", "Runnable"} & set(self.info.parents))
 
     def _is_main(self, name: str) -> bool:
         params = _params(self.node)
@@ -542,6 +665,21 @@ class _Scan:
             and len(params) == 1
             and ts.flat(_param_type(params[0])).removesuffix("[]") == "String"
         )
+
+
+TOKENS = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*[\s\S]*?\*/|\w+|[^\s\w]')
+
+
+def _digest(*nodes: Node) -> str:
+    """A hash of the code of these nodes that ignores comments and layout; the tokens come from one regex pass over
+    the text, much faster than walking the tree (the same check as `treesitter.digest`)."""
+    hasher = hashlib.sha1()
+    for node in nodes:
+        text = (node.text or b"").decode("utf-8", "replace")
+        for token in TOKENS.findall(text):
+            if token[:2] not in ("//", "/*"):
+                hasher.update(token.encode() + b"\0")
+    return hasher.hexdigest()[:10]
 
 
 def parse_source(source: bytes) -> Record | None:

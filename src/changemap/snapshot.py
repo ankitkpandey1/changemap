@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import os
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
+from itertools import islice
 
 from changemap import readers
 from changemap.cache import Cache
 from changemap.git import Repo
 from changemap.reader import Index
 from changemap.readers import base
+
+BATCH = 1500  # files read into memory at a time
+PARALLEL_FROM = 40  # files per process: below this, one process parses them all
 
 
 @dataclass
@@ -30,6 +37,8 @@ class Snapshot:
         wanted = [p for p in paths if p in self.files and p not in self._text]
         by_blob = dict(self.repo.blobs(sorted({self.files[p] for p in wanted})))
         for path in paths:
+            if path in self._text:
+                continue
             data = by_blob.get(self.files.get(path, ""))
             self._text[path] = None if data is None else _decode(data)
 
@@ -40,6 +49,26 @@ class Snapshot:
 
 def _decode(data: bytes) -> str:
     return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _parse(job: tuple[str, str, bytes | None]) -> tuple[str, str]:
+    """(blob id, the dumped record of that file); a file that cannot be read gives the dump of None."""
+    blob, path, data = job
+    reader = readers.for_path(path)
+    record = reader.parse(data) if reader and data is not None and not readers.looks_generated(data) else None
+    return blob, base.dump(record)
+
+
+def _parse_all(jobs: list[tuple[str, str, bytes | None]]) -> dict[str, str]:
+    """Parse every file; a big set is shared out over the processors."""
+    workers = min(os.cpu_count() or 1, len(jobs) // PARALLEL_FROM)
+    if workers < 2:
+        return dict(map(_parse, jobs))
+    try:
+        with ProcessPoolExecutor(workers) as pool:
+            return dict(pool.map(_parse, jobs, chunksize=16))
+    except (OSError, BrokenProcessPool):  # no processes here: parse in this one
+        return dict(map(_parse, jobs))
 
 
 def load(repo: Repo, shas: list[str], cache: Cache) -> tuple[list[Snapshot], int]:
@@ -53,10 +82,12 @@ def load(repo: Repo, shas: list[str], cache: Cache) -> tuple[list[Snapshot], int
     blobs = sorted(path_of)
     texts = cache.get(blobs)
     fresh: dict[str, str] = {}
-    for blob, data in repo.blobs([b for b in blobs if b not in texts]):
-        reader = readers.for_path(path_of[blob])
-        record = reader.parse(data) if reader and data is not None and not readers.looks_generated(data) else None
-        texts[blob] = fresh[blob] = base.dump(record)
+    todo = (  # in batches, so that the sources of a huge repository are not all in memory at once
+        (blob, path_of[blob], data) for blob, data in repo.blobs([b for b in blobs if b not in texts])
+    )
+    while batch := list(islice(todo, BATCH)):
+        fresh.update(_parse_all(batch))
+    texts.update(fresh)
     cache.put(fresh)
     records = {blob: base.load(text) for blob, text in texts.items()}
     unreadable = set()

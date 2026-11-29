@@ -18,6 +18,8 @@ MAX_DEPTH = 4  # ... and goes at most this deep into the calls
 FLOW_ORDER = ["moved", "added", "removed", "touched"]
 LISTED_KINDS = ("route", "main", "command")  # entry points a person starts: listed when they reach changed code
 
+READER_SCOPE = "Counted over the calls inside the functions this map draws: those it lists and the steps of its flows."
+
 Data = dict[str, Any]
 Pairs = dict[tuple[str, str], set[tuple[str, str]]]
 
@@ -75,6 +77,7 @@ class Delta:
         self.nid = {n: f"n{i}" for i, n in enumerate(self.nodes)}
         self.edge_id = {k: f"e{i}" for i, k in enumerate(self.keys)}
         self.flow_functions: set[str] = set()  # functions that appear as steps of a flow
+        self.listed: set[tuple[bool, str]] = set()  # (exists now, qual) of each function the map lists
 
     def _paths(self, mod: str) -> list[str]:
         return [i.paths[mod] for i in (self.b, self.h) if mod in i.paths]
@@ -142,6 +145,7 @@ class Delta:
             kind = "new" if not bf else "gone" if not hf else "sig" if bf.sig != hf.sig else "body"
             route = (self.h.entries.get(hq or "") or self.b.entries.get(bq or "") or (None, None))[1]
             side, qual = (self.h, hq) if hq else (self.b, bq or "")
+            self.listed.add((bool(hq), qual))
             src_before = self._source(self.base, bf, b_paths or "") if bf else None
             src_now = self._source(self.head, hf, h_paths or "") if hf else None
             fns.append(
@@ -353,17 +357,17 @@ class Delta:
         return sorted(out, key=lambda f: (FLOW_ORDER.index(f["state"]), -len(f["before"]) - len(f["now"]), f["label"]))
 
     def reader_totals(self) -> Tally:
-        """How the calls were linked, counting only calls inside functions the page draws.
+        """How the calls were linked, counting only calls made by the functions the map draws.
 
-        A function that exists now is counted as it is now; a deleted one as it was before.
+        Those are the functions it lists (new, changed or deleted ones of the changed modules) and the
+        steps of its flows; call `modules()` and `flows()` first. A function that exists now is counted
+        as it is now; a deleted one as it was before. Unchanged functions that the map does not draw are
+        not counted, so followed + guessed + missed is the number of counted calls inside the drawn ones.
         """
-        drawn = set(self.flow_functions)
-        for mod in self.status:
-            drawn.update(self.b.by_module.get(mod, ()), self.h.by_module.get(mod, ()))
         total = Tally()
-        for qual in drawn:
-            index = self.h if qual in self.h.defs else self.b
-            total = total.plus(index.tally.get(qual, Tally()))
+        drawn = self.listed | {(qual in self.h.defs, qual) for qual in self.flow_functions}
+        for now, qual in drawn:
+            total = total.plus((self.h if now else self.b).tally.get(qual, Tally()))
         return total
 
 
@@ -373,7 +377,7 @@ def build(base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: in
     `skipped` is how many source files could not be read; it is only added when not zero.
     """
     delta = Delta(base, head)
-    mods = delta.modules()
+    mods = delta.modules()  # first: it lists the functions the totals count
     edges = delta.links()
     gone, new, touched = delta.routes()
     flows = delta.flows()
@@ -390,6 +394,7 @@ def build(base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: in
         "hidden": delta.hidden,
         "flows": flows,
         "reader": {
+            "scope": READER_SCOPE,
             "followed": totals.followed,
             "guessed": totals.guessed,
             "missed": totals.missed,
