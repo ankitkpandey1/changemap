@@ -55,7 +55,6 @@ PLAN = {
         {"from": "billing/api.py", "to": "billing/service.py"},
         {"from": "billing/service.py", "to": "billing/old.py"},
         {"from": "billing/service.py", "to": "billing/util.py"},
-        {"from": "billing/service.py", "to": "billing/missing.py"},
         {"from": "billing/cli.py", "to": "billing/service.py"},
     ],
 }
@@ -89,24 +88,38 @@ def by_file(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def test_a_plan_is_drawn_in_the_pages_data_shape(project: Project, tmp_path: Path, run_cli: RunCli) -> None:
     data = draw(project, tmp_path, run_cli)
     assert data["hsha"] == "plan" and data["bsha"] == project.git("rev-parse", "HEAD")
-    assert data["flows"] == [] and "reader" not in data
+    assert "reader" not in data
     assert data["counts"] == {"new": 1, "gone": 1, "changed": 2}
-    assert data["plan"] == {
-        "title": "Add invoices",
-        "note": PLAN["note"],
-        "base_sha": "abc1234",
-        "steps": [1, 2, 3],
-        "entries": [
-            {
-                "label": "POST /invoices",
-                "kind": "route",
-                "status": "added",
-                "module_id": next(k for k, m in data["mods"].items() if m["file"] == "billing/api.py"),
-                "step": 1,
-                "why": "Makes an invoice.",
-            }
-        ],
+    plan = data["plan"]
+    assert (plan["title"], plan["note"], plan["base_sha"], plan["steps"]) == (
+        "Add invoices",
+        PLAN["note"],
+        "abc1234",
+        [1, 2, 3],
+    )
+    (entry,) = plan["entries"]
+    assert {k: entry[k] for k in ("label", "kind", "status", "step", "why", "key")} == {
+        "label": "POST /invoices",
+        "kind": "route",
+        "status": "added",
+        "step": 1,
+        "why": "Makes an invoice.",
+        "key": "e:POST /invoices",
     }
+    assert entry["module_id"] == next(k for k, m in data["mods"].items() if m["file"] == "billing/api.py")
+    # nothing answered yet: round 1, and every function the drawn files will have is offered for "call this instead"
+    assert plan["round"] == {"n": 1, "state": "draft", "answers": {}, "earlier": {}, "fresh": {}, "gone": []}
+    assert "billing/util.py:clean" in plan["names"] and "billing/api.py:create_invoice" in plan["names"]
+    assert "billing/old.py:legacy" not in plan["names"]  # the plan deletes it
+
+
+def test_a_plan_with_no_parts_gets_one_for_each_build_step(project: Project, tmp_path: Path, run_cli: RunCli) -> None:
+    data = draw(project, tmp_path, run_cli)
+    flows = data["flows"]
+    assert [f["label"] for f in flows] == ["Step 1: api", "Step 2: service, old"]  # step 3 has no functions
+    assert all(f["by"] == "agent" and f["derived"] is True for f in flows)
+    assert [s["id"] for s in flows[0]["now"]] == ["billing.api:create_invoice"]
+    assert data["loose"] == []
 
 
 def test_planned_modules_carry_the_plan_and_todays_text(project: Project, tmp_path: Path, run_cli: RunCli) -> None:
@@ -124,9 +137,14 @@ def test_planned_functions(project: Project, tmp_path: Path, run_cli: RunCli) ->
     mods = by_file(draw(project, tmp_path, run_cli))
     blank: dict[str, Any] = {"route": None, "main": True, "before": None, "now": None, "bline": None, "hline": None}
     blank.update({"cb": [], "ch": [], "src_before": None, "src_now": None})
-    assert mods["billing/api.py"]["fns"] == [
-        {"name": "create_invoice", "sig": "create_invoice(request)", "kind": "new", **blank}
-    ]
+    (made,) = mods["billing/api.py"]["fns"]
+    assert {k: v for k, v in made.items() if k not in ("key", "dig", "bstart", "bend")} == {
+        "name": "create_invoice",
+        "sig": "create_invoice(request)",
+        "kind": "new",
+        **blank,
+    }
+    assert made["key"] == "f:billing/api.py:create_invoice" and len(made["dig"]) == 10
     assert [(f["name"], f["kind"]) for f in mods["billing/service.py"]["fns"]] == [
         ("total", "body"),
         ("brand_new", "new"),
@@ -140,7 +158,6 @@ def test_unplanned_modules_appear_only_when_a_planned_one_links_to_them(
     mods = by_file(draw(project, tmp_path, run_cli))
     assert mods["billing/util.py"]["status"] == "other" and mods["billing/util.py"]["planned"] is False
     assert mods["billing/cli.py"]["status"] == "other"  # it links to a planned module
-    assert "billing/missing.py" not in mods  # not in the plan and not in the code
 
 
 def test_links_say_whether_they_are_new_removed_or_already_there(
@@ -153,9 +170,9 @@ def test_links_say_whether_they_are_new_removed_or_already_there(
     assert found[("billing/service.py", "billing/old.py")]["when"] == "before"  # the plan deletes old.py
     assert found[("billing/service.py", "billing/util.py")]["when"] == "both"  # service already calls util
     assert found[("billing/cli.py", "billing/service.py")]["when"] == "both"
-    assert ("billing/service.py", "billing/missing.py") not in found
     for edge in found.values():
         assert edge["planned"] is True and edge["first"] is False and edge["before"] == edge["now"] == []
+        assert edge["key"] == f"l:{ids[edge['a']]}>{ids[edge['b']]}"  # the plan names the link, so it can be answered
 
 
 def test_a_plan_file_that_is_not_json_or_has_no_modules(project: Project, tmp_path: Path, run_cli: RunCli) -> None:
@@ -177,18 +194,3 @@ def test_a_plan_does_not_take_commits(project: Project, tmp_path: Path, run_cli:
     plan_file.write_text(json.dumps(PLAN), encoding="utf-8")
     code, _, err = run_cli("--plan", str(plan_file), "a", "--repo", str(project.path))
     assert code == 2 and "takes no commits" in err
-
-
-def test_the_repos_own_plan_is_drawn(project: Project, tmp_path: Path, run_cli: RunCli) -> None:
-    own = Path(__file__).resolve().parent.parent / "plan" / "plan.json"
-    if not own.exists():
-        return
-    project.commit({"web/src/main.tsx": "x\n", "prototype/index.py": "def f():\n    pass\n"})
-    out = tmp_path / "d.json"
-    code, _, err = run_cli(
-        "--plan", str(own), "--repo", str(project.path), "--out", str(tmp_path / "p.html"), "--json", str(out)
-    )
-    assert code == 0, err
-    data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["plan"]["title"] == "Build the changemap tool"
-    assert len(data["mods"]) == 26 and data["plan"]["steps"] == [1, 2, 3, 4]

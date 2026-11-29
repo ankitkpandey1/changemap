@@ -87,9 +87,23 @@ def _plain(text: str) -> str:
     return text if len(text) <= ABOUT_MAX else text[: ABOUT_MAX - 1].rstrip() + "…"
 
 
+def draw_plan(
+    repo: Repo, plan_path: Path, *, cache: Cache | None = None, url: str | None = None
+) -> tuple[dict[str, Any], list[str]]:
+    """A plan file checked against the code at HEAD and drawn on it. Returns the data and the check's warnings."""
+    store = Cache(enabled=False) if cache is None else cache
+    try:
+        snaps, _ = snapshot.load(repo, [repo.commit("HEAD")], store)
+        checked, warnings = plan.load(plan_path, snaps[0])
+        return plan.build(checked, snaps[0], "", repo.remote_url() if url is None else url), warnings
+    finally:
+        if cache is None:
+            store.close()
+
+
 def build_against_plan(
     repo: Repo,
-    plan_file: dict[str, Any],
+    plan_path: Path,
     base: str,
     head: str,
     *,
@@ -97,15 +111,18 @@ def build_against_plan(
     url: str | None = None,
     need: Callable[[Sequence[str]], object] | None = None,
     agent_flows: Path | None = None,
-) -> dict[str, Any]:
-    """The plan judged against what was built from `base` to `head`: built, not found, never planned."""
+) -> tuple[dict[str, Any], list[str]]:
+    """The plan judged against what was built from `base` to `head`: built, not found, never planned.
+
+    The plan is checked against the code at `base`, which is the code it was written for."""
     agent = flows.read(agent_flows)
     store = Cache(enabled=False) if cache is None else cache
     try:
         base_sha, head_sha = repo.commit(base), repo.commit(head)
         snaps, _ = snapshot.load(repo, [base_sha, head_sha], store, need)
-        data: dict[str, Any] = plan.against_built(plan_file, snaps[0], snaps[1], "", url or repo.remote_url(), agent)
-        return data
+        checked, warnings = plan.load(plan_path, snaps[0])
+        data: dict[str, Any] = plan.against_built(checked, snaps[0], snaps[1], "", url or repo.remote_url(), agent)
+        return data, warnings
     finally:
         if cache is None:
             store.close()

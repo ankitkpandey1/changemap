@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from changemap import __version__, doctor, feedback, outline, page, pipeline, plan, remote, snapshot, watch
+from changemap import __version__, answers, doctor, feedback, outline, page, pipeline, planwatch, remote, watch
 from changemap.cache import Cache
 from changemap.errors import ChangemapError
 from changemap.git import Repo, run
@@ -88,6 +88,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--port", type=int, default=0, metavar="N", help="with --watch, the port to serve on (default: a free one)"
     )
+    parser.add_argument(
+        "--stay", action="store_true", help="with --plan --watch, keep serving after the developer answers"
+    )
+    parser.add_argument(
+        "--answers", action="store_true", help="with --plan, print the developer's last answers again and stop"
+    )
     parser.add_argument("--version", action="version", version=f"changemap {__version__}")
     return parser
 
@@ -125,8 +131,22 @@ def _compare(args: argparse.Namespace) -> int:
         if gh_info is None:  # no gh, or gh cannot say: read the server the clone came from, as a web address
             target = remote.target_for_origin(local, number)
     repo = remote.bare_repo(target) if target else Repo.open(args.repo)
+    if args.answers:
+        if not args.plan:
+            raise ChangemapError("--answers needs the plan they are about: changemap --plan FILE --answers.")
+        print(answers.say(answers.read(answers.file_for(args.plan)), args.plan))
+        return 0
+    if args.watch and args.plan:
+        if args.refs or args.flows:
+            raise ChangemapError(
+                "--plan with --watch shows the plan and waits for the developer's answer, so it takes no commits: "
+                "changemap --plan FILE --watch. To compare the plan with the code, leave --watch out."
+            )
+        return planwatch.run(
+            repo, args.plan, port=args.port, open_browser=args.open, use_cache=not args.no_cache, stay=args.stay
+        )
     if args.watch:
-        if args.plan or len(args.refs) > 1:
+        if len(args.refs) > 1:
             raise ChangemapError("--watch takes at most one commit: changemap --watch [BASE].")
         base = repo.commit(args.refs[0]) if args.refs else repo.merge_base(repo.default_branch(), "HEAD")
         return watch.run(
@@ -185,22 +205,24 @@ def _compare(args: argparse.Namespace) -> int:
 def _plan(
     repo: Repo, cache: Cache, path: Path, refs: list[str], target: remote.Target | None, flows: Path | None
 ) -> tuple[dict[str, Any], str]:
-    plan_file = plan.load(path)
     if target:
         base, head, _, url, said, _ = remote.fetch(repo, target, cache)
-        data = pipeline.build_against_plan(
-            repo, plan_file, base, head, cache=cache, url=url, agent_flows=flows, need=remote.needs(repo, target)
+        data, warnings = pipeline.build_against_plan(
+            repo, path, base, head, cache=cache, url=url, agent_flows=flows, need=remote.needs(repo, target)
         )
-        return data, f"{said} Judged the plan '{data['title']}' against it."
-    if refs:
-        data = pipeline.build_against_plan(repo, plan_file, refs[0], refs[1], cache=cache, agent_flows=flows)
-        return data, f"Judged the plan '{data['title']}' against what was built from {refs[0]} to {refs[1]}."
-    if flows:
-        raise ChangemapError("--flows needs a change to read: give BASE HEAD (or a web address) after the plan.")
-    head = repo.commit("HEAD")
-    snaps, _ = snapshot.load(repo, [head], cache)
-    data = plan.build(plan_file, snaps[0], "", repo.remote_url())
-    return data, f"Drew the plan '{data['title']}' on HEAD ({head[:7]})."
+        said = f"{said} Judged the plan '{data['title']}' against it."
+    elif refs:
+        data, warnings = pipeline.build_against_plan(repo, path, refs[0], refs[1], cache=cache, agent_flows=flows)
+        said = f"Judged the plan '{data['title']}' against what was built from {refs[0]} to {refs[1]}."
+    else:
+        if flows:
+            raise ChangemapError("--flows needs a change to read: give BASE HEAD (or a web address) after the plan.")
+        data, warnings = pipeline.draw_plan(repo, path, cache=cache)
+        answers.attach(data, answers.read(answers.file_for(path)))
+        said = f"Drew the plan '{data['title']}' on HEAD ({data['bsha'][:7]})."
+    for line in warnings:
+        print(line, file=sys.stderr)
+    return data, said
 
 
 def _pr_number(refs: list[str]) -> int:

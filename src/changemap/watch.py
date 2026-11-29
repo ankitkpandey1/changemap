@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
 
 from changemap import page, pipeline, readers
@@ -32,6 +32,7 @@ HEARTBEAT = 15.0  # seconds of silence before a comment line keeps the stream op
 MAX_WAIT = 3.0  # a burst of saves is built after this long even if it has not stopped
 RECENT = 2.0  # a file changed this recently is hashed again: its time stamp cannot be trusted
 WORKTREE = "worktree"  # the name the working tree goes by where a commit id would be
+MAX_POST = 1_000_000  # bytes a page may send
 
 Data = dict[str, Any]
 Stamp = tuple[int, int]  # (modified time in ns, size)
@@ -199,6 +200,7 @@ class _Hub:
         self.html: str | None = None  # the page for `version`, made on first request
         self.problem: tuple[int, str] | None = None  # (counter, message) while the last build failed
         self.events = 0  # counts builds and problems; a stream compares it to know something is new
+        self.streams = 0  # pages that have connected to the stream of events since the start
         self.stopping = False
 
     def wait_for_news(self, seen: int, timeout: float) -> None:
@@ -274,6 +276,10 @@ class Watcher:
         """Block until stop() is called or the user presses Ctrl-C."""
         while not self._stop.wait(0.5):
             pass
+
+    def post(self, path: str, body: bytes, token: str) -> tuple[HTTPStatus, Data]:
+        """What the page may send. A watch of the working tree takes nothing."""
+        return HTTPStatus.NOT_FOUND, {}
 
     # polling ------------------------------------------------------------------------------
 
@@ -390,7 +396,17 @@ class Watcher:
 # server -----------------------------------------------------------------------------------
 
 
-def _make_server(watcher: Watcher, port: int) -> ThreadingHTTPServer:
+class Served(Protocol):
+    """What the server needs of the thing it serves: a watch of the working tree, or of a plan."""
+
+    hub: _Hub
+    port: int
+    heartbeat: float
+
+    def post(self, path: str, body: bytes, token: str) -> tuple[HTTPStatus, Data]: ...
+
+
+def _make_server(watcher: Served, port: int) -> ThreadingHTTPServer:
     hub = watcher.hub
 
     class Handler(BaseHTTPRequestHandler):
@@ -399,9 +415,34 @@ def _make_server(watcher: Watcher, port: int) -> ThreadingHTTPServer:
         def log_message(self, format: str, *args: Any) -> None:
             pass
 
-        def do_GET(self) -> None:
+        def _ours(self) -> bool:
             # Only this machine, under its own name: a page on another site cannot read the code.
-            if self.headers.get("Host", "") not in (f"127.0.0.1:{watcher.port}", f"localhost:{watcher.port}"):
+            return self.headers.get("Host", "") in (f"127.0.0.1:{watcher.port}", f"localhost:{watcher.port}")
+
+        def do_POST(self) -> None:
+            """The page's own answers to a plan. Anything else, or anything too big, is refused unread."""
+            try:
+                size = int(self.headers.get("Content-Length", "") or -1)
+            except ValueError:
+                size = -1
+            if not self._ours() or self.headers.get("Content-Type", "") != "application/json":
+                self.send_error(HTTPStatus.FORBIDDEN)
+                return
+            if size < 0 or size > MAX_POST:
+                self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                return
+            try:
+                body = self.rfile.read(size)
+                status, reply = watcher.post(urlsplit(self.path).path, body, self.headers.get("X-Changemap-Token", ""))
+                if status != HTTPStatus.OK:
+                    self.send_error(status)
+                else:
+                    self._send("application/json", json.dumps(reply).encode())
+            except (ConnectionError, TimeoutError):
+                pass
+
+        def do_GET(self) -> None:
+            if not self._ours():
                 self.send_error(HTTPStatus.FORBIDDEN)
                 return
             url = urlsplit(self.path)
@@ -435,6 +476,8 @@ def _make_server(watcher: Watcher, port: int) -> ThreadingHTTPServer:
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
             self.wfile.write(b"retry: 2000\n\n")
+            with hub.cond:
+                hub.streams += 1
             # A page that loaded an older build is told at once; so is one that opens during a problem.
             sent = since
             seen = -1
@@ -446,7 +489,7 @@ def _make_server(watcher: Watcher, port: int) -> ThreadingHTTPServer:
                         return
                     news = seen < 0 or hub.events != seen
                     seen, version, problem = hub.events, hub.version, hub.problem
-                    at = hub.data["watch"]["fresh"]["at"]
+                    at = hub.data["watch"].get("fresh", {}).get("at") or _now()
                 if not news:
                     self.wfile.write(b": still here\n\n")
                 else:

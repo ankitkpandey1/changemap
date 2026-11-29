@@ -27,7 +27,9 @@ PLAN = {
 }
 
 BEFORE = {
-    "billing/service.py": "def total(items):\n    return 1\n\ndef tax(x):\n    return x\n",
+    "billing/service.py": (
+        "from billing.old import legacy\n\ndef total(items):\n    legacy()\n    return 1\n\ndef tax(x):\n    return x\n"
+    ),
     "billing/old.py": "def legacy():\n    pass\n",
     "billing/stale.py": "def keep():\n    pass\n",
 }
@@ -183,7 +185,7 @@ def test_an_exported_plan_reads_back_unchanged(project: Project, tmp_path: Path,
     assert code == 0, err
     data = json.loads(out.read_text(encoding="utf-8"))
     (mod,) = (m for m in data["mods"].values() if m["planned"])
-    # what the page's "Download edited plan.json" writes for a function: its sig, else `name()`
+    # a planned function keeps its signature as written, else its name
     assert [f.get("sig", f["name"] + "()") for f in mod["fns"]] == plan["modules"][0]["functions"]
     assert mod["group"] == "billing"
 
@@ -204,4 +206,6 @@ def test_the_agents_flows_are_carried_into_a_plan_judged_against_the_built_code(
     data = json.loads(out.read_text(encoding="utf-8"))
     assert [f["label"] for f in data["flows"] if f.get("by") == "agent"] == ["Create bills"]
     assert data["flows"][0]["label"] == "Create bills"  # the agent's flows come first
-    assert data["unclaimed"] == data["loose"] == ["billing.extra:helper", "billing.old:legacy", "billing.service:extra"]
+    assert data["unclaimed"] == ["billing.extra:helper", "billing.old:legacy", "billing.service:extra"]
+    # `legacy` was called by a step of the flow, so it is not left over
+    assert data["loose"] == ["billing.extra:helper", "billing.service:extra"]
