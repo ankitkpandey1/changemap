@@ -34,7 +34,7 @@ built from, written before the code existed, on this repository's code at `d38f6
 commit before the `changemap` command was written. (The page's title bar says "on c010aae"
 because that is the commit the plan file names as its base.) Dashed boxes are planned; green
 is to add, red to delete, amber to change. Open a box to accept, reject or ask a question about
-it, and turn on "Edit the plan" to change it.
+it.
 
 To make it again, from a clone of this repository at that commit:
 

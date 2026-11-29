@@ -126,8 +126,7 @@ dashed line is a model's claim, not something computed.
 ![The plan view: a plan drawn on today's code, with accept, reject and ask on each item](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/plan.png)
 
 - Accept, reject or ask a question on any box, function or arrow, with a note.
-- Turn on "Edit the plan" to rename, add, delete or link boxes. Undo and Redo work.
-- Press "Copy for the AI". The answers and your edits go back to the agent, which plans again.
+- Press "Copy for the AI". The answers go back to the agent, which plans again.
 - When the code exists, compare the plan with what was built:
 
       changemap --plan plan.json BASE HEAD

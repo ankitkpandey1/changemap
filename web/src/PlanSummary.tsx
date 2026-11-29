@@ -1,10 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { ArrowRight, CircleCheck, ClipboardCopy, Download } from "lucide-react";
 import { Built, Crumbs, Row, n } from "./common";
 import { FlowRow, Label } from "./FlowPanel";
 import { Skipped } from "./Panel";
 import type { P } from "./PlanPanel";
-import { say, BUILT_WORD, answerCounts, builtSets, planFile, planMarkdown, VERDICT, type Thing } from "./plan";
+import { BUILT_WORD, answerCounts, builtSets, flagOf, planMarkdown, VERDICT, type Thing } from "./plan";
 import { entryMod } from "./nav";
 
 function save(name: string, text: string, type: string) {
@@ -15,11 +15,10 @@ function save(name: string, text: string, type: string) {
   URL.revokeObjectURL(a.href);
 }
 
-/** Every answer and edit in one place, with the buttons that hand them back. */
+/** Every answer in one place, with the buttons that hand them back. */
 export function AnswersView({ p }: { p: P }) {
   const { data, plan, flags, go } = p;
-  const done = plan.edits.done;
-  const md = planMarkdown(data, plan.items, flags, done);
+  const md = planMarkdown(data, plan.items, flags);
   const [copied, setCopied] = useState(false);
   const { answered, total } = answerCounts(plan.items, flags);
   const open = plan.items.filter((i) => !flags.get(i.key)?.verdict);
@@ -36,7 +35,7 @@ export function AnswersView({ p }: { p: P }) {
       <p className="sum">
         {answered} of {total} answered.
       </p>
-      <p className="mut small">Kept in this browser. Copy them back to the AI that wrote the plan: it re-plans from your answers and your edits.</p>
+      <p className="mut small">Kept in this browser. Copy them back to the AI that wrote the plan: it plans again from your answers.</p>
       <div className="flag-acts">
         <button
           className="btn primary"
@@ -52,24 +51,11 @@ export function AnswersView({ p }: { p: P }) {
         <button className="btn" onClick={() => save("changemap-plan-review.md", md, "text/markdown")}>
           <Download size={14} aria-hidden="true" /> Download .md
         </button>
-        <button className="btn" onClick={() => save("plan.json", JSON.stringify(planFile(data), null, 2) + "\n", "application/json")}>
-          <Download size={14} aria-hidden="true" /> Download edited plan.json
-        </button>
       </div>
       {open.length > 0 && (
-        <button className="btn" onClick={() => plan.edits.push(say.acceptAll(open, flags))}>
+        <button className="btn" onClick={() => flags.set(...open.map((i) => flagOf(i, flags, { verdict: "accept" })))}>
           <CircleCheck size={14} aria-hidden="true" /> Accept everything not yet answered ({open.length})
         </button>
-      )}
-      {done.length > 0 && (
-        <>
-          <h3>What you changed</h3>
-          <ul className="story">
-            {done.map((e, i) => (
-              <li key={i}>You changed: {e.say}.</li>
-            ))}
-          </ul>
-        </>
       )}
       <h3>Every item</h3>
       {plan.items.map((i) => {
@@ -93,7 +79,7 @@ export const tallyThings = (things: Thing[]) =>
     .flatMap((k) => (things.some((t) => t.kind === k) ? [k === "entry" ? n(things.filter((t) => t.kind === k).length, "entry point") : n(things.filter((t) => t.kind === k).length, k)] : []))
     .join(", ") || "nothing";
 
-export function PlanOverview({ p, add }: { p: P; add: ReactNode }) {
+export function PlanOverview({ p }: { p: P }) {
   const { data, plan, go } = p;
   const plan_ = data.plan!;
   const mods = Object.entries(data.mods).filter(([, m]) => m.planned);
@@ -116,7 +102,6 @@ export function PlanOverview({ p, add }: { p: P; add: ReactNode }) {
           You have answered {answered} of {total} items.
         </li>
       </ul>
-      {plan.edit && add}
       {sets && (
         <>
           <h3>Plan against what was built</h3>
@@ -184,14 +169,14 @@ export function PlanOverview({ p, add }: { p: P; add: ReactNode }) {
       <Skipped data={data} />
       <h3>What happens next</h3>
       <ol className="story">
-        <li>Open any box. Accept it, reject it, or ask a question. Turn on “Edit the plan” to rename, add, delete or link.</li>
+        <li>Open any box. Accept it, reject it, or ask a question.</li>
         <li>
           <button className="linkish" onClick={() => go({ kind: "answers" })}>
             Open your answers
           </button>{" "}
           and press “Copy for the AI”.
         </li>
-        <li>Paste it to the AI. It plans again from your answers and edits. No code is written until you accept the plan.</li>
+        <li>Paste it to the AI. It plans again from your answers. No code is written until you accept the plan.</li>
       </ol>
     </>
   );

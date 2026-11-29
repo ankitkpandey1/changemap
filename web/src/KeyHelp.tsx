@@ -8,7 +8,6 @@ const KEYS: [string, string][] = [
   ["n and p", "Next and previous step of a flow, while a flow is open"],
   ["Esc", "Close this list, then the panel, then go back to the whole picture"],
   ["Alt + left or right arrow", "Back and Forward"],
-  ["Ctrl + Z, Ctrl + Shift + Z", "Undo and redo an edit, on a plan"],
   ["?", "Show this list"],
 ];
 

@@ -4,6 +4,13 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Removed
+- "Edit the plan" on the plan page: the forms to rename, add and delete modules and functions
+  and to draw links, Undo and Redo, and "Download edited plan.json". The developer answers a
+  plan; the agent that wrote it changes it.
+
 ## [1.0.2]
 
 ### Changed

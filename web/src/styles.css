@@ -1357,13 +1357,6 @@ aside {
 .pill.on:hover {
   color: var(--card);
 }
-.wide-icon {
-  width: auto;
-  gap: 6px;
-  padding: 0 10px;
-  font-size: 13px;
-  font-weight: 500;
-}
 .icon:disabled {
   opacity: 0.4;
   cursor: default;
@@ -1382,9 +1375,6 @@ aside {
   background: var(--ink);
   color: var(--card);
   font-size: 13px;
-}
-.picking .btn {
-  min-height: 28px;
 }
 
 /* answering */
@@ -1442,18 +1432,14 @@ aside {
   display: block;
   margin-top: 8px;
 }
-.note-box span,
-.field-line span,
-.field span {
+.note-box span {
   display: block;
   margin-bottom: 4px;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--mut);
 }
-.note-box textarea,
-.field input,
-.field-line input {
+.note-box textarea {
   display: block;
   width: 100%;
   padding: 7px 9px;
@@ -1493,37 +1479,6 @@ aside {
   color: var(--mut);
 }
 
-/* editing */
-.edit-box {
-  margin-top: 22px;
-  padding: 12px;
-  border: 1px dashed var(--grey-line);
-  border-radius: 10px;
-  background: var(--bg);
-  display: grid;
-  gap: 10px;
-  justify-items: start;
-}
-.edit-box h3 {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.field {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  width: 100%;
-}
-.field label {
-  flex: 1;
-  min-width: 0;
-}
-.field-line {
-  display: block;
-  width: 100%;
-}
 .small-btn {
   min-height: 28px;
   padding: 0 8px;
@@ -2286,10 +2241,6 @@ select:focus-visible,
   }
   .find kbd {
     display: none;
-  }
-  .wide-icon {
-    width: auto;
-    padding: 0 8px;
   }
   header .icon {
     width: 32px;

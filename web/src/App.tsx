@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
-import { ArrowLeft, ArrowRight, Bot, Flag, FolderTree, GitCompareArrows, Keyboard, LayoutGrid, ListChecks, Maximize2, Moon, Pencil, PanelRightOpen, Redo2, Search, Sun, Undo2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Flag, FolderTree, GitCompareArrows, Keyboard, LayoutGrid, ListChecks, Maximize2, Moon, PanelRightOpen, Search, Sun, X } from "lucide-react";
 import { useFlags, useStored, storeKey, type Verdict } from "./flags";
 import { layout, peek, type Placed } from "./layout";
 import { LOOSE, NONE, isPartBox, lensIds, type Lens } from "./lens";
@@ -12,7 +12,7 @@ import { MapView, type Badge } from "./MapView";
 import { arrows, clsId, fnId, fnsOf, isCls, isFn, isPkg, parseCls, parseFn, pkgId, rep, reveal } from "./model";
 import { defaultPins, flowSteps, fnOfView, focusOf, fromHash, likelyOpens, needs, stepFrom, stopsOf, toHash, type Loc } from "./nav";
 import { Panel } from "./Panel";
-import { answerCounts, planItems, say, usePlanEdits, type PlanCtl } from "./plan";
+import { answerCounts, planItems, type PlanCtl } from "./plan";
 import { addFresh, carry, carryView, clearMark, decodeKey, encodeKey, marks, type Link } from "./watch";
 import type { Data, Mode } from "./types";
 
@@ -88,8 +88,7 @@ const GLYPH_ORDER: Verdict[] = ["ask", "reject", "accept"];
 
 export function App({ source, link }: { source: Data; link: Link | null }) {
   const flags = useFlags(source);
-  const edits = usePlanEdits(source, flags);
-  const data = edits.data;
+  const data = source;
   const plan = !!data.plan;
   const [loc, setLoc] = useState<Loc>(() => fromHash(location.hash, data));
   // Boxes the reader opened by hand stay open. Boxes a view needs close again when the view is left,
@@ -105,8 +104,6 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   const hasAgent = !plan && !!data.flows?.some((f) => f.by === "agent");
   const canParts = !plan && !!partsOf(data, true)?.list.some((p) => p.by !== "loose");
   const [trail, setTrail] = useState(() => addFresh(new Map(), source));
-  const [edit, setEdit] = useState(false);
-  const [linking, setLinking] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
   const [kept, keepWidth] = useStored<number | null>("changemap:panel", null);
   const [dragged, drag] = useState<number | null>(null);
@@ -119,7 +116,6 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
     setLoc((l) => ({ ...l, view: carryView(shown, source, l.view) }));
     setPinned((p) => new Set([...p].flatMap((id) => carry(shown, source, id) ?? [])));
     setTrail((t) => addFresh(t, source));
-    setLinking(null);
   }
 
   const openKey = [...new Set([...(lens.parts ? [] : pinned), ...needs(data, loc.view, lens), ...lensIds(lens)])].sort().join(" ");
@@ -234,7 +230,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   };
 
   const items = useMemo(() => (plan ? planItems(data) : []), [data, plan]);
-  const ctl: PlanCtl | null = plan ? { items, edit, edits, linking, setLinking } : null;
+  const ctl: PlanCtl | null = plan ? { items } : null;
   const typing = () => {
     const el = document.activeElement;
     return el instanceof HTMLElement && (el === search.current || el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
@@ -252,17 +248,12 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
         setHelp(true);
       } else if (e.key === "Escape") {
         search.current?.blur();
-        if (linking) setLinking(null);
         // back to the opening picture; once more closes the summary
-        else if (loc.view.kind !== "overview" || plan) go({ mode: loc.mode, view: { kind: "overview" }, panel: !plan });
+        if (loc.view.kind !== "overview" || plan) go({ mode: loc.mode, view: { kind: "overview" }, panel: !plan });
         else go({ mode: loc.mode, view: { kind: "overview" } });
       } else if ((e.key === "n" || e.key === "p") && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const to = stepFrom(data, loc.view, loc.mode, e.key === "n" ? 1 : -1);
         if (to) go({ mode: loc.mode, view: to, panel: true });
-      } else if (plan && (e.ctrlKey || e.metaKey) && !typing() && (e.key === "z" || e.key === "Z" || e.key === "y")) {
-        e.preventDefault();
-        if (e.key === "y" || e.shiftKey) edits.redo();
-        else edits.undo();
       }
     };
     window.addEventListener("keydown", on);
@@ -272,16 +263,6 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   const onBox = (id: string) => {
     const close = (drop: (x: string) => boolean) => setPinned((old) => new Set([...old].filter((x) => !drop(x))));
     const pin = (...ids: string[]) => setPinned((old) => new Set([...old, ...ids]));
-    // drawing a link: the next module clicked is where it ends; a package opens so its modules can be reached
-    if (linking && !isPkg(id)) {
-      const target = isFn(id) ? parseFn(id).mod : isCls(id) ? parseCls(id).mod : id;
-      if (target !== linking) {
-        edits.push(say.addLink(data, linking, target));
-        setLinking(null);
-        go({ mode: loc.mode === "before" ? "change" : loc.mode, view: { kind: "mod", id: linking } });
-      }
-      return;
-    }
     if (isPartBox(id)) {
       const part = partsOf(data, lens.agent)?.list.find((p) => p.id === id);
       const here = v0.kind === "loose" ? LOOSE : v0.kind === "flow" ? (partsOf(data, lens.agent)?.list.find((p) => p.flow === v0.index)?.id ?? null) : null;
@@ -484,20 +465,9 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
             <kbd>/</kbd>
           </label>
           {plan ? (
-            <>
-              <button className="icon wide-icon" onClick={edits.undo} disabled={!edits.done.length} title="Undo (Ctrl + Z)">
-                <Undo2 size={16} aria-hidden="true" /> Undo
-              </button>
-              <button className="icon wide-icon" onClick={edits.redo} disabled={!edits.canRedo} title="Redo (Ctrl + Shift + Z)">
-                <Redo2 size={16} aria-hidden="true" /> Redo
-              </button>
-              <button className={`pill${edit ? " on" : ""}`} aria-pressed={edit} onClick={() => setEdit(!edit)} title="Turns on the buttons that rename, add and delete parts of the plan">
-                <Pencil size={14} aria-hidden="true" /> Edit the plan
-              </button>
-              <button className={`pill${answered ? " has" : ""}`} onClick={() => go({ mode: loc.mode, view: { kind: "answers" }, panel: true })}>
-                <ListChecks size={14} aria-hidden="true" /> {answered} of {total} answered
-              </button>
-            </>
+            <button className={`pill${answered ? " has" : ""}`} onClick={() => go({ mode: loc.mode, view: { kind: "answers" }, panel: true })}>
+              <ListChecks size={14} aria-hidden="true" /> {answered} of {total} answered
+            </button>
           ) : (
             <button className={`pill${flags.list.length ? " has" : ""}`} onClick={() => go({ mode: loc.mode, view: { kind: "flags" } })}>
               <Flag size={14} aria-hidden="true" /> Flags{flags.list.length ? ` · ${flags.list.length}` : ""}
@@ -596,14 +566,6 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
             {lay && !(lay.of === data && sameSet(lay.open, open)) && (
               <span className="picking" role="status">
                 Drawing the map…
-              </span>
-            )}
-            {linking && (
-              <span className="picking" role="status">
-                Click the module that <b>{data.mods[linking]?.leaf}</b> calls.
-                <button className="btn" onClick={() => setLinking(null)}>
-                  Cancel
-                </button>
               </span>
             )}
           </div>

@@ -86,9 +86,9 @@ All four, from the same map:
 ### Answering a plan
 
 - Comment on any planned box or arrow, and mark it accepted or rejected.
-- Edit the plan on the map: add, delete, rename and re-link boxes.
-- The page gives back the comments and the edited plan in a form the AI reads and re-plans
-  from.
+- The developer changes a plan by answering it, not by typing a new one: the page has no
+  form to rename, add, delete or re-link boxes. The AI that wrote the plan changes it.
+- The page gives back the answers in a form the AI reads and re-plans from.
 
 ### Who uses it and how
 

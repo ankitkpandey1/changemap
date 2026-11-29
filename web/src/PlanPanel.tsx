@@ -1,5 +1,5 @@
-import { useState, type FormEvent, type ReactNode } from "react";
-import { ArrowRight, CircleCheck, CircleHelp, CircleX, Link2, Pencil, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { ArrowRight, CircleCheck, CircleHelp, CircleX } from "lucide-react";
 import type { Flags, Verdict } from "./flags";
 import { Built, Crumbs, Fresh, ModRow, Row, Tabs, Tag, n, type Props } from "./common";
 import { FileDiff, FnCode } from "./FnPanel";
@@ -8,7 +8,7 @@ import { Body } from "./Panel";
 import { Code } from "./Diff";
 import { fnSource } from "./source";
 import { AnswersView, PlanOverview, tallyThings } from "./PlanSummary";
-import { BUILT_WORD, builtSets, entryKey, flagOf, freshId, linkKey, say, type Item, type PlanCtl } from "./plan";
+import { BUILT_WORD, builtSets, entryKey, flagOf, linkKey, type Item, type PlanCtl } from "./plan";
 import { fnId, pkgId } from "./model";
 import { entryMod } from "./nav";
 import type { BuiltGroup, Mod, View } from "./types";
@@ -60,40 +60,6 @@ function Answer({ item, flags, note = true }: { item: Item | undefined; flags: F
   );
 }
 
-/** One line of text and a button, for rename and add. */
-function Field({ label, button, initial = "", placeholder, onDone }: { label: string; button: string; initial?: string; placeholder?: string; onDone: (value: string) => void }) {
-  const [v, setV] = useState(initial);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (v.trim() && v.trim() !== initial) {
-      onDone(v.trim());
-      setV(initial);
-    }
-  };
-  return (
-    <form className="field" onSubmit={submit}>
-      <label>
-        <span>{label}</span>
-        <input value={v} placeholder={placeholder} onChange={(e) => setV(e.target.value)} />
-      </label>
-      <button className="btn" type="submit">
-        {button}
-      </button>
-    </form>
-  );
-}
-
-function EditBox({ children }: { children: ReactNode }) {
-  return (
-    <div className="edit-box">
-      <h3>
-        <Pencil size={12} aria-hidden="true" /> Edit the plan
-      </h3>
-      {children}
-    </div>
-  );
-}
-
 const itemOf = (p: P, key: string) => p.plan.items.find((i) => i.key === key);
 
 function Why({ text }: { text?: string }) {
@@ -105,9 +71,9 @@ function Why({ text }: { text?: string }) {
   ) : null;
 }
 
-/** The links of a module, in both directions, each with its answer and, when editing, a way to remove it. */
+/** The links of a module, in both directions, each with its answer. */
 function Links({ p, id }: { p: P; id: string }) {
-  const { data, plan, flags, go } = p;
+  const { data, flags, go } = p;
   const mine = Object.entries(data.edges).filter(([, l]) => l.planned && (l.a === id || l.b === id));
   const section = (title: string, out: boolean) => {
     const rows = mine.filter(([, l]) => (out ? l.a === id : l.b === id));
@@ -125,11 +91,6 @@ function Links({ p, id }: { p: P; id: string }) {
               <span className={`when w-${l.when}`}>{l.when === "now" ? "link to add" : l.when === "before" ? "link to remove" : "exists today"}</span>
               <Built x={l} />
               <Answer item={itemOf(p, linkKey(l.a, l.b))} flags={flags} />
-              {plan.edit && (
-                <button className="btn small-btn" onClick={() => plan.edits.push(say.delLink(data, l.a, l.b))}>
-                  <Trash2 size={13} aria-hidden="true" /> {l.when === "now" ? "Delete link" : "Remove link"}
-                </button>
-              )}
             </div>
           );
         })}
@@ -144,60 +105,8 @@ function Links({ p, id }: { p: P; id: string }) {
   );
 }
 
-function ModEdit({ p, id }: { p: P; id: string }) {
-  const { data, plan, go } = p;
-  const m = data.mods[id];
-  const [why, setWhy] = useState("");
-  const [stepNo, setStepNo] = useState(m.step ?? Math.max(1, ...data.plan!.steps));
-  const { edits } = plan;
-  const exists = m.status !== "new";
-  return (
-    <EditBox>
-      {!exists && (
-        <>
-          <Field label="File name" button="Rename" initial={file(m).split("/").pop()} onDone={(to) => edits.push(say.renameMod(data, id, to))} />
-          <button
-            className="btn"
-            onClick={() => {
-              edits.push(say.delMod(data, id));
-              go({ kind: "overview" });
-            }}
-          >
-            <Trash2 size={14} aria-hidden="true" /> Delete this module from the plan
-          </button>
-        </>
-      )}
-      {exists && (
-        <>
-          <p className="small mut">This file exists today. Say what the plan does to it.</p>
-          <label className="field-line">
-            <span>What for, in one line</span>
-            <input value={why} placeholder={m.why ?? "One plain sentence"} onChange={(e) => setWhy(e.target.value)} />
-          </label>
-          <label className="field-line">
-            <span>Step</span>
-            <input type="number" min={1} value={stepNo} onChange={(e) => setStepNo(Math.max(1, +e.target.value || 1))} />
-          </label>
-          <div className="flag-acts">
-            {(["changed", "gone", "other"] as const).map((s) => (
-              <button key={s} className="btn" aria-pressed={m.status === s} disabled={m.status === s} onClick={() => edits.push(say.setStatus(data, id, s, why, stepNo))}>
-                {{ changed: "Mark to change", gone: "Mark to delete", other: "Take out of the plan" }[s]}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-      <Field label="Add a function" button="Add" placeholder="name(arguments)" onDone={(name) => edits.push(say.addFn(data, id, name))} />
-      <button className="btn" onClick={() => plan.setLinking(id)}>
-        <Link2 size={14} aria-hidden="true" /> Add a link from here
-      </button>
-      <p className="small mut">Then click the module on the map that this one calls. To remove a link, use the button next to it below.</p>
-    </EditBox>
-  );
-}
-
 function PlanMod({ p, id }: { p: P; id: string }) {
-  const { data, plan, flags, go } = p;
+  const { data, flags, go } = p;
   const m = data.mods[id];
   const [tab, setTab] = useState<"plan" | "file">("plan");
   const today = m.status !== "new" ? (m.file_before ?? m.file_now ?? null) : null;
@@ -213,7 +122,6 @@ function PlanMod({ p, id }: { p: P; id: string }) {
       </p>
       <Why text={m.why} />
       {m.planned && <Answer key={id} item={itemOf(p, id)} flags={flags} />}
-      {plan.edit && <ModEdit p={p} id={id} />}
       {today != null && (
         <Tabs
           items={[
@@ -242,11 +150,6 @@ function PlanMod({ p, id }: { p: P; id: string }) {
               <Built x={f} />
               <Fresh id={fnId(id, f.name)} />
               <Answer item={itemOf(p, fnId(id, f.name))} flags={flags} note={false} />
-              {plan.edit && (
-                <button className="btn small-btn" onClick={() => plan.edits.push(say.delFn(data, id, f.name))}>
-                  <Trash2 size={13} aria-hidden="true" /> Delete
-                </button>
-              )}
             </div>
           ))}
           <Links p={p} id={id} />
@@ -267,7 +170,7 @@ function PlanMod({ p, id }: { p: P; id: string }) {
 }
 
 function PlanFn({ p, id, index }: { p: P; id: string; index: number }) {
-  const { data, plan, flags, go } = p;
+  const { data, flags, go } = p;
   const m = data.mods[id];
   const f = m.fns[index];
   const code = fnSource(m, f, "now") != null || fnSource(m, f, "before") != null;
@@ -283,74 +186,14 @@ function PlanFn({ p, id, index }: { p: P; id: string; index: number }) {
       {m.planned && <Why text={m.why} />}
       {code ? <FnCode key={id + index} m={m} f={f} /> : <p className="note">No code yet. This function is a name in the plan.</p>}
       <Answer key={id + f.name} item={itemOf(p, fnId(id, f.name))} flags={flags} />
-      {plan.edit && (
-        <EditBox>
-          <Field label="Name" button="Rename" initial={f.name} onDone={(to) => plan.edits.push(say.renameFn(data, id, f.name, to))} />
-          <button
-            className="btn"
-            onClick={() => {
-              plan.edits.push(say.delFn(data, id, f.name));
-              go({ kind: "mod", id });
-            }}
-          >
-            <Trash2 size={14} aria-hidden="true" /> Delete this function
-          </button>
-        </EditBox>
-      )}
       <p className="mut small">A plan names links between modules, not between functions.</p>
       <Links p={p} id={id} />
     </>
   );
 }
 
-function AddModule({ p, group = "" }: { p: P; group?: string }) {
-  const { data, plan, go } = p;
-  const [f, setF] = useState({ file: "", group, why: "", step: Math.max(1, ...data.plan!.steps) });
-  const ok = f.file.trim() && !f.file.includes("/");
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!ok) return;
-    const id = freshId(plan.edits.done);
-    plan.edits.push(say.addMod(id, f.file.trim(), f.group.trim().replace(/\/$/, ""), f.why.trim(), f.step));
-    setF({ ...f, file: "", why: "" });
-    go({ kind: "mod", id });
-  };
-  const groups = [...new Set(Object.values(data.mods).flatMap((m) => (m.group ? [m.group] : [])))].sort();
-  return (
-    <form className="edit-box" onSubmit={submit}>
-      <h3>
-        <Plus size={12} aria-hidden="true" /> Add a module
-      </h3>
-      <label className="field-line">
-        <span>File name</span>
-        <input value={f.file} placeholder="billing.py" onChange={(e) => setF({ ...f, file: e.target.value })} />
-      </label>
-      <label className="field-line">
-        <span>Package (folder)</span>
-        <input list="packages" value={f.group} placeholder="src/app" onChange={(e) => setF({ ...f, group: e.target.value })} />
-        <datalist id="packages">
-          {groups.map((g) => (
-            <option key={g} value={g} />
-          ))}
-        </datalist>
-      </label>
-      <label className="field-line">
-        <span>What it is for, in one line</span>
-        <input value={f.why} onChange={(e) => setF({ ...f, why: e.target.value })} />
-      </label>
-      <label className="field-line">
-        <span>Build step</span>
-        <input type="number" min={1} value={f.step} onChange={(e) => setF({ ...f, step: Math.max(1, +e.target.value || 1) })} />
-      </label>
-      <button className="btn primary" type="submit" disabled={!ok}>
-        Add module
-      </button>
-    </form>
-  );
-}
-
 function PlanPkg({ p, group }: { p: P; group: string }) {
-  const { data, plan, flags, go } = p;
+  const { data, flags, go } = p;
   const ids = Object.keys(data.mods).filter((id) => data.mods[id].group === group);
   return (
     <>
@@ -370,13 +213,12 @@ function PlanPkg({ p, group }: { p: P; group: string }) {
       {ids.map((id) => (
         <ModRow key={id} data={data} id={id} go={go} />
       ))}
-      {plan.edit && <AddModule key={group} p={p} group={group} />}
     </>
   );
 }
 
 function PlanLinks({ p }: { p: P }) {
-  const { data, arrow, flags, go, plan } = p;
+  const { data, arrow, flags, go } = p;
   if (!arrow) return <p className="mut">This arrow is not on the map right now.</p>;
   const pairs = [...new Map(arrow.calls.filter((c) => c.planned).map((c) => [`${c.a}>${c.b}`, c])).values()];
   return (
@@ -402,11 +244,6 @@ function PlanLinks({ p }: { p: P }) {
           <span className={`when w-${c.when}`}>{c.when === "now" ? "link to add" : c.when === "before" ? "link to remove" : "exists today"}</span>
           <Built x={c} />
           <Answer item={itemOf(p, linkKey(c.a, c.b))} flags={flags} />
-          {plan.edit && (
-            <button className="btn small-btn" onClick={() => plan.edits.push(say.delLink(data, c.a, c.b))}>
-              <Trash2 size={13} aria-hidden="true" /> {c.when === "now" ? "Delete link" : "Remove link"}
-            </button>
-          )}
         </div>
       ))}
     </>
@@ -498,7 +335,7 @@ function GroupView({ p, of }: { p: P; of: BuiltGroup }) {
   );
 }
 
-/** The panel of a page that shows a plan: answering and editing take the place of flags. */
+/** The panel of a page that shows a plan: answering takes the place of flags. */
 export function PlanBody(p: P) {
   const v = p.view;
   const { data } = p;
@@ -520,7 +357,7 @@ export function PlanBody(p: P) {
     case "group":
       return <GroupView p={p} of={v.of} />;
     case "overview":
-      return <PlanOverview p={p} add={<AddModule p={p} />} />;
+      return <PlanOverview p={p} />;
     default:
       return data ? <Body {...p} /> : null;
   }
