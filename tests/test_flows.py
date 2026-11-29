@@ -286,3 +286,12 @@ def test_changed_functions_with_no_call_between_them_are_grouped_by_module(proje
     )
     assert group["title"] == "d: 3 separate edits"
     assert data["loose"] == ["tools.e:only"]  # alone in its module: still on no flow
+
+
+def test_a_call_reversed_by_the_change_is_nested_the_right_way_on_each_side(project: Project) -> None:
+    base = project.commit({"pkg/m.py": "def a():\n    b()\n\ndef b():\n    return 1\n"})
+    head = project.commit({"pkg/m.py": "def a():\n    return 2\n\ndef b():\n    a()\n"})
+    data = compare(project, base, head)
+    (flow,) = [f for f in data["flows"] if f["kind"] == "group"]
+    assert [(s["id"], s["d"]) for s in flow["before"]] == [("pkg.m:a", 0), ("pkg.m:b", 1)]
+    assert [(s["id"], s["d"]) for s in flow["now"]] == [("pkg.m:b", 0), ("pkg.m:a", 1)]

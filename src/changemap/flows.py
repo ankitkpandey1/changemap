@@ -269,10 +269,15 @@ def _reach(edge: dict[str, set[str]], start: str, level: list[str]) -> set[str]:
 def _group(delta: Delta, members: list[str], changed: dict[str, Change]) -> tuple[Data, list[str]]:
     """One group as a flow: every member once, in run order from the members no other member calls."""
     inside = set(members)
-    called = {c for q in members for index in (delta.b, delta.h) for c in index.calls.get(q, ()) if c in inside}
-    starts = [q for q in members if q not in called] or members[:1]
-    before = _walk(delta, delta.b, delta.h, inside, starts)
-    now = _walk(delta, delta.h, delta.b, inside, starts)
+
+    def roots(index: Index) -> list[str]:  # on each side by itself: a call reversed by the change moves the root
+        called = {c for q in members for c in index.calls.get(q, ()) if c in inside and c != q}
+        return [q for q in members if q not in called and q in index.defs] or members[:1]
+
+    start_before, start_now = roots(delta.b), roots(delta.h)
+    starts = start_now if any(q in delta.h.defs for q in members) else start_before
+    before = _walk(delta, delta.b, delta.h, inside, start_before)
+    now = _walk(delta, delta.h, delta.b, inside, start_now)
     state = "added" if not before else "removed" if not now else "touched"
     flow: Data = {"label": starts[0].split(":", 1)[1], "kind": "group", "state": state, "before": before, "now": now}
     reached = {
