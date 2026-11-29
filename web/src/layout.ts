@@ -592,7 +592,8 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
   const bottom = laids.length ? y + rowH : 0;
 
   // the rest in rows as wide as the layered part, or as a screen when that is narrow
-  const wide = Math.max(right, 4 * (PART_W + GAP));
+  // three across fits beside the open panel on a laptop at a size that can be read; four ran under the panel
+  const wide = Math.max(right, 3 * (PART_W + GAP));
   [x, y, rowH] = [0, wired.length ? bottom + 70 : 0, 0];
   const row = (n: VNode) => {
     const d = dims(n);

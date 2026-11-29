@@ -2336,6 +2336,7 @@ select:focus-visible,
   font: 600 11px/16px var(--sans, system-ui);
   white-space: nowrap;
   user-select: none;
+  cursor: pointer;
 }
 .call-link.call-next {
   text-decoration: underline solid var(--blue);

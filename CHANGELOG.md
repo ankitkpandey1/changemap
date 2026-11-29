@@ -52,7 +52,10 @@ All notable changes are listed here. The format follows
 - The functions of a part of a plan are one column of cards with one right edge.
 - In a list, a function name that does not fit beside its tags goes to its own line whole. It
   used to break in the middle of a word.
-- `docs/` screenshots and the pages in `examples/` are made again with this page.
+- Parts that call no other part are laid three across, so the first screen of such a change
+  fits beside the panel on a laptop. Four across ran under the panel.
+- The "step 2" tag beside a call in the code can be clicked, like the name it sits beside.
+- `docs/` screenshots, the recording and the pages in `examples/` are made again with this page.
 - A box you have looked at is marked with an eye, not a tick.
 - The plan page that is a file (no `--watch`) gives only the answers as text to copy, not the
   whole plan again.

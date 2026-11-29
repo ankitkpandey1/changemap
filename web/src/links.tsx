@@ -31,7 +31,12 @@ export function Linked({ text }: { text: string }): ReactNode {
         <button type="button" className={`call-link${link.next ? " call-next" : ""}`} title={link.title} onClick={link.run}>
           {m[0]}
         </button>
-        {link.step !== undefined && <span className={`call-step${link.next ? " call-next" : ""}`}>{link.next ? `→ step ${link.step}` : `step ${link.step}`}</span>}
+        {link.step !== undefined && (
+          // the name is the button a keyboard reaches; the tag beside it looks pressable, so a click on it goes to the same step
+          <span className={`call-step${link.next ? " call-next" : ""}`} onClick={link.run}>
+            {link.next ? `→ step ${link.step}` : `step ${link.step}`}
+          </span>
+        )}
       </Fragment>,
     );
     at = i + m[0].length;
