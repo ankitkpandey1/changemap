@@ -1,3 +1,4 @@
+import { Linked } from "./links";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Maximize2, X } from "lucide-react";
@@ -186,16 +187,20 @@ function Text({ l }: { l: Line }) {
   if (!l.mark || l.mark[0] === l.mark[1])
     return (
       <>
-        <span className="ln-text">{l.text || " "}</span>
+        <span className="ln-text">
+          <Linked text={l.text || " "} />
+        </span>
         {tag}
       </>
     );
   const [s, e] = l.mark;
   return (
     <span className="ln-text">
-      {l.text.slice(0, s)}
-      <mark>{l.text.slice(s, e)}</mark>
-      {l.text.slice(e)}
+      <Linked text={l.text.slice(0, s)} />
+      <mark>
+        <Linked text={l.text.slice(s, e)} />
+      </mark>
+      <Linked text={l.text.slice(e)} />
     </span>
   );
 }
@@ -309,7 +314,7 @@ interface DiffProps {
 }
 
 /** The diff drawn full width over the page, for real reading. Esc or the button closes it. */
-function Large({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+export function Large({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const was = document.activeElement;
@@ -463,7 +468,9 @@ export function Code({ text, kind, start = 1 }: { text: string; kind: "same" | "
       {lines.slice(0, limit).map((t, i) => (
         <div key={i} className={`dl dl-${kind}`}>
           <span className="ln-no">{start + i}</span>
-          <span className="ln-text">{t || " "}</span>
+          <span className="ln-text">
+            <Linked text={t || " "} />
+          </span>
         </div>
       ))}
       {lines.length > limit && (

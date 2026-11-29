@@ -414,11 +414,10 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
     if (v.kind !== "flow" || !v.stop) return [];
     const list = stopsOf(data, v.index, loc.mode);
     const at = list.findIndex((w) => w.stop.side === v.stop!.side && w.stop.n === v.stop!.n);
-    return list
-      .slice(Math.max(at - 1, 0), at + 2)
-      .flatMap((w) => (w.step.m ? [rep(data, drawn, w.step.m, w.step.fn)] : []))
-      .filter((id) => id !== NONE);
-  }, [data, drawn, v, loc.mode]);
+    // and the functions the picked one calls, since those are where the flow goes
+    const calls = picked ? arrows(data, drawn, loc.mode).flatMap((a) => (a.s === picked && a.t !== picked ? [a.t] : [])) : [];
+    return [...new Set([...list.slice(Math.max(at - 1, 0), at + 2).flatMap((w) => (w.step.m ? [rep(data, drawn, w.step.m, w.step.fn)] : [])), ...calls])].filter((id) => id !== NONE);
+  }, [data, drawn, v, loc.mode, picked]);
   const short = (s: string) => s.slice(0, 7);
   const q = v.kind === "search" ? v.q : "";
   // The map has the whole width until something is clicked; details then open beside it.

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Bot, ChevronRight, Play, Route as RouteIcon, Terminal, Zap } from "lucide-react";
 import { Crumbs, ROOT, Row, n, type Props } from "./common";
 import { stopsOf } from "./nav";
+import { ReadButton } from "./ReadAll";
 import { isPartFlow, partsOf } from "./parts";
 import type { Data, Flow, Step } from "./types";
 
@@ -189,6 +190,9 @@ export function FlowView({ data, view, go, mode, lens }: Props & { view: { kind:
           Start at step {first.stop.n} <ChevronRight size={14} aria-hidden="true" />
         </button>
       )}
+      <p>
+        <ReadButton data={data} flow={view.index} mode={mode} go={go} />
+      </p>
       {!!f.unknown?.length && (
         <p className="note small">
           Named by the agent, not in the code:{" "}

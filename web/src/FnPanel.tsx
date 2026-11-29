@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Bot, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink } from "lucide-react";
 import { Code, Diff } from "./Diff";
 import { CallList, Crumbs, ROOT, Tabs, Tag, trail, type Props } from "./common";
 import { TestFiles } from "./Extras";
+import { CallLinks, rememberPlace, restorePlace, written, type CallLink } from "./links";
 import { allCalls, changedFns } from "./model";
 import { flowsAt, stepFrom, stopsOf } from "./nav";
 import { agentPrompt } from "./prompt";
@@ -144,6 +145,135 @@ function StopBar({ data, flow, stop, mode, go }: { data: Data; flow: number; sto
   );
 }
 
+/** Where a call to a function goes: its step in the flow being walked, else its own page. */
+function target(data: Data, mod: string, fn: string, flow: { index: number; stop: Stop } | undefined, mode: Props["mode"]): View {
+  const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
+  const at = flow ? stopsOf(data, flow.index, mode).find((w) => w.step.m === mod && w.step.fn === fn) : undefined;
+  if (flow && at) return { kind: "flow", index: flow.index, stop: at.stop };
+  return index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod };
+}
+
+/** The calls written in a function's code that go to a function of the map, by the name the code uses. A name two callees share is left out: nothing is linked by guess. */
+export function callLinks(
+  data: Data,
+  id: string,
+  name: string,
+  flow: { index: number; stop: Stop } | undefined,
+  mode: Props["mode"],
+  run: (v: View, m: string, f: string) => void,
+): Map<string, CallLink> {
+  const steps = flow ? data.flows![flow.index][flow.stop.side] : [];
+  const list = flow ? stopsOf(data, flow.index, mode) : [];
+  const at = flow ? list.findIndex((w) => w.stop.side === flow.stop.side && w.stop.n === flow.stop.n) : -1;
+  const after = at >= 0 ? list[at + 1]?.step : undefined;
+  const out = new Map<string, CallLink>();
+  const bad = new Set<string>();
+  const seen = new Map<string, string>();
+  for (const c of allCalls(data)) {
+    if (c.a !== id || c.fa !== name || c.ref || (c.b === id && c.fb === name) || !data.mods[c.b]) continue;
+    const key = written(c.fb);
+    const here = `${c.b}\0${c.fb}`;
+    if (seen.has(key) && seen.get(key) !== here) bad.add(key);
+    seen.set(key, here);
+    const n = steps.findIndex((s) => s.m === c.b && s.fn === c.fb);
+    out.set(key, {
+      title: `${data.mods[c.b].name} · ${c.fb}${n >= 0 ? ` (step ${n + 1})` : ""}`,
+      step: n >= 0 ? n + 1 : undefined,
+      next: n >= 0 && ((!!after && after.m === c.b && after.fn === c.fb) || (!!flow && n + 1 === flow.stop.n + 1)),
+      run: () => run(target(data, c.b, c.fb, flow, mode), c.b, c.fb),
+    });
+  }
+  for (const k of bad) out.delete(k);
+  return out;
+}
+
+/** At the top of the code: which step called this one, and on which line of its code. */
+function ReachedFrom({ data, id, name, flow, mode, go }: { data: Data; id: string; name: string; flow: { index: number; stop: Stop }; mode: Props["mode"]; go: Props["go"] }) {
+  const steps = data.flows![flow.index][flow.stop.side];
+  const me = flow.stop.n - 1;
+  let j = me - 1;
+  while (j >= 0 && steps[j].d >= steps[me].d) j--;
+  const from = j >= 0 && steps[me].d > 0 ? steps[j] : null;
+  if (!from || !from.m) return null;
+  const pm = data.mods[from.m];
+  const pf = pm?.fns.find((x) => x.name === from.fn);
+  const side: Side = flow.stop.side === "before" ? "before" : "now";
+  const text = pf ? fnSource(pm, pf, side) : null;
+  const k = text ? text.split("\n").findIndex((l) => new RegExp(`\\b${written(name)}\\s*\\(`).test(l)) : -1;
+  const line = pf && k >= 0 ? startLine(pm, pf, side) + k : null;
+  void id;
+  return (
+    <p className="reached-from">
+      Reached from{" "}
+      <button className="linkish" onClick={() => go(target(data, from.m!, from.fn, flow, mode))}>
+        step {j + 1}
+        {line ? `, line ${line}` : ""}: <code>{from.fn}</code>
+      </button>
+    </p>
+  );
+}
+
+/** Where the flow goes from this function, and who calls it, as names that can be clicked. */
+function NextCalls({ data, id, name, flow, mode, go }: { data: Data; id: string; name: string; flow?: { index: number; stop: Stop }; mode: Props["mode"]; go: Props["go"] }) {
+  const stops = flow ? stopsOf(data, flow.index, mode) : [];
+  const to = (mod: string, fn: string): View => {
+    const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
+    const at = stops.find((w) => w.step.m === mod && w.step.fn === fn);
+    if (flow && at) return { kind: "flow", index: flow.index, stop: at.stop };
+    return index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod };
+  };
+  const all = allCalls(data);
+  const pick = (list: typeof all, side: "a" | "b") => {
+    const seen = new Set<string>();
+    return list.filter((c) => {
+      const k = side === "a" ? `${c.a}:${c.fa}` : `${c.b}:${c.fb}`;
+      return c.when !== "before" && !seen.has(k) && !!seen.add(k);
+    });
+  };
+  // the calls that are steps of the flow come first, in step order; then the rest
+  const rank = (c: (typeof all)[number]) => {
+    const i = stops.findIndex((w) => w.step.m === c.b && w.step.fn === c.fb);
+    return i < 0 ? 1e6 : i;
+  };
+  const next = pick(
+    all.filter((c) => c.a === id && c.fa === name && !(c.b === id && c.fb === name)).sort((x, y) => rank(x) - rank(y)),
+    "b",
+  );
+  const from = pick(
+    all.filter((c) => c.b === id && c.fb === name && !(c.a === id && c.fa === name)),
+    "a",
+  );
+  const links = (list: typeof all, side: "a" | "b") =>
+    list.slice(0, 8).map((c, i) => {
+      const [m, f] = side === "a" ? [c.a, c.fa] : [c.b, c.fb];
+      return (
+        <span key={m + f}>
+          {i > 0 && ", "}
+          <button className="linkish" onClick={() => go(to(m, f))} title={data.mods[m].name}>
+            <code>{f}</code>
+          </button>
+        </span>
+      );
+    });
+  if (!next.length && !from.length) return null;
+  return (
+    <div className="next-calls">
+      {next.length > 0 && (
+        <p>
+          <b>Calls next:</b> {links(next, "b")}
+          {next.length > 8 && <span className="mut small"> and {next.length - 8} more, listed below</span>}
+        </p>
+      )}
+      {from.length > 0 && (
+        <p>
+          <b>Called by:</b> {links(from, "a")}
+          {from.length > 8 && <span className="mut small"> and {from.length - 8} more, listed below</span>}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** The flows a function is on, each one a click back to the flow at this function. */
 function OnFlows({ data, id, name, now, go }: { data: Data; id: string; name: string; now: number | null; go: Props["go"] }) {
   const list = flowsAt(data, id, name);
@@ -198,6 +328,16 @@ function CopyPrompt({ data, id, index, reached }: { data: Data; id: string; inde
 export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { kind: "fn"; id: string; index: number }; flow?: { index: number; stop: Stop } }) {
   const m = data.mods[view.id];
   const f = m.fns[view.index];
+  const links = useMemo(
+    () =>
+      callLinks(data, view.id, f.name, flow, mode, (v) => {
+        rememberPlace();
+        go(v);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, view.id, f.name, flow?.index, flow?.stop.side, flow?.stop.n, mode],
+  );
+  useEffect(restorePlace, [view.id, view.index, flow?.stop.n]);
   const calls = allCalls(data);
   const into = calls.filter((c) => !c.ref && c.b === view.id && c.fb === f.name);
   const out = calls.filter((c) => !c.ref && c.a === view.id && c.fa === f.name);
@@ -225,10 +365,14 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
         <Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments changed" : WORD[f.kind]}</Tag> {f.route && <span className="route">{f.route}</span>}{" "}
         <span className="mut small">in {m.name}</span>
       </p>
+      <NextCalls data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />
       <OnFlows data={data} id={view.id} name={f.name} now={flow?.index ?? null} go={go} />
       <TestFiles data={data} mod={view.id} name={f.name} />
       <Signature f={f} />
-      <FnCode key={view.id + view.index} m={m} f={f} />
+      {flow && <ReachedFrom data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />}
+      <CallLinks.Provider value={links}>
+        <FnCode key={view.id + view.index} m={m} f={f} />
+      </CallLinks.Provider>
       <p className="srcs">
         <CopyPrompt
           data={data}

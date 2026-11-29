@@ -2137,3 +2137,106 @@ select:focus-visible,
 .k-part.st-gone .box-name {
   text-decoration: none;
 }
+
+/* where the flow goes next: the called boxes are ringed and say so */
+.box.next {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+.next-tag {
+  position: absolute;
+  right: 6px;
+  top: -11px;
+  padding: 0 7px;
+  border-radius: 8px;
+  background: var(--blue);
+  color: var(--card);
+  font: 600 11px/18px var(--sans, system-ui);
+}
+
+.next-calls p {
+  margin: 4px 0;
+}
+
+/* calls in the code that can be followed */
+.call-link {
+  all: unset;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  color: inherit;
+}
+.call-link:hover,
+.call-link:focus-visible {
+  text-decoration-style: solid;
+  color: var(--blue);
+}
+.call-step {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: var(--blue-bg);
+  color: var(--blue);
+  font: 600 11px/16px var(--sans, system-ui);
+  white-space: nowrap;
+  user-select: none;
+}
+.call-link.call-next {
+  text-decoration: underline solid var(--blue);
+  text-decoration-thickness: 2px;
+  color: var(--blue);
+  font-weight: 700;
+}
+.call-step.call-next {
+  background: var(--blue);
+  color: var(--card);
+}
+.reached-from {
+  margin: 6px 0;
+  font-size: 13px;
+}
+
+.read-all {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 8px;
+}
+.read-all .diff {
+  flex: none;
+  overflow: visible;
+}
+.read-all .diff-bar .small-btn {
+  display: none;
+}
+.read-step {
+  margin: 0 0 22px;
+  scroll-margin-top: 8px;
+}
+.read-step h3 {
+  margin: 8px 0;
+}
+.read-title {
+  margin: 0;
+  padding-right: 44px;
+}
+.read-fold {
+  margin: 0 0 18px;
+  padding: 6px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+.read-no {
+  display: inline-block;
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: var(--green);
+  color: var(--card);
+  font: 700 12px/22px var(--sans, system-ui);
+  text-align: center;
+}
+.box.dim .step-no {
+  background: var(--mut);
+  color: var(--card) !important;
+}

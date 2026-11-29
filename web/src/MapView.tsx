@@ -59,6 +59,8 @@ type BoxData = {
   changed: number;
   dim: boolean;
   picked: boolean;
+  /** the picked box calls this one: where the flow goes next */
+  next?: boolean;
   seen: boolean;
   flagged: boolean;
   badge?: Badge;
@@ -116,7 +118,7 @@ function Bar({ d }: { d: BoxData }) {
 }
 
 function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
-  const cls = `k-${d.kind} st-${d.status}${d.dim ? " dim" : ""}${d.picked ? " picked" : ""}${d.dashed ? " dashed" : ""}${d.verdict === "reject" ? " rej" : ""}${d.built ? ` b-${d.built}` : ""}`;
+  const cls = `k-${d.kind} st-${d.status}${d.dim ? " dim" : ""}${d.picked ? " picked" : ""}${d.next ? " next" : ""}${d.dashed ? " dashed" : ""}${d.verdict === "reject" ? " rej" : ""}${d.built ? ` b-${d.built}` : ""}`;
   const handles = (
     <>
       <Handle type="target" position={Position.Left} isConnectable={false} />
@@ -171,7 +173,7 @@ function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
     );
   }
   return (
-    <div className={`box ${cls}`} title={[d.line, d.built && BUILT_SAY[d.built]].filter(Boolean).join(" · ") || undefined}>
+    <div className={`box ${cls}`} title={[d.label, d.line, d.built && BUILT_SAY[d.built]].filter(Boolean).join(" · ") || undefined}>
       {handles}
       <span className="box-top">
         {d.canOpen && <ChevronRight size={14} aria-hidden="true" className="chev" />}
@@ -183,6 +185,7 @@ function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
       {(d.kind === "pkg" || d.kind === "cls") && <span className="box-line">{d.line}</span>}
       {(d.kind === "pkg" || d.kind === "cls") && <Bar d={d} />}
       {badge}
+      {d.next && <span className="next-tag">next</span>}
     </div>
   );
 }
@@ -318,6 +321,18 @@ export function MapView({
   const [hover, setHover] = useState<string | null>(null);
   const calm = !plan && !open.has(BY_PART);
 
+  // when a function is picked: the boxes it calls (where the flow goes next) and the ones that call it
+  const around = useMemo(() => {
+    const next = new Set<string>();
+    const from = new Set<string>();
+    if (!picked || !picked.startsWith("f:")) return { next, from };
+    for (const a of arrows(data, open, mode)) {
+      if (a.s === picked && a.t !== picked) next.add(a.t);
+      if (a.t === picked && a.s !== picked) from.add(a.s);
+    }
+    return { next, from };
+  }, [data, open, mode, picked]);
+
   const { nodes, lit, hidden, counts } = useMemo(() => {
     const nodes: Node<BoxData>[] = [];
     const lit = new Set<string>();
@@ -446,6 +461,7 @@ export function MapView({
           open: n.open,
           dim: false,
           picked: picked === n.id,
+          next: around.next.has(n.id),
           seen: seen.has(n.id),
           flagged: flagged.has(n.id),
           badge: badges.get(n.id),
@@ -456,14 +472,14 @@ export function MapView({
       // a box is lit when it, or anything inside it, is in focus
       let on = !focus || focus.has(n.id);
       for (const c of n.children) on = add(c, n.id) || on;
-      nodes[at].data.dim = !on;
+      nodes[at].data.dim = !on || (n.kind === "fn" && around.next.size > 0 && n.id !== picked && !around.next.has(n.id) && !around.from.has(n.id));
       if (gone) hidden.add(n.id);
       else if (on) lit.add(n.id);
       return on;
     };
     tree(data, open).forEach((n) => add(n));
     return { nodes, lit, hidden, counts: new Map(nodes.map((n) => [n.id, n.data.added + n.data.removed + n.data.changed])) };
-  }, [data, layout, open, mode, focus, picked, badges, seen, flagged, plan, verdicts, fresh]);
+  }, [data, layout, open, mode, focus, picked, badges, seen, flagged, plan, verdicts, fresh, around]);
 
   const edges = useMemo<Edge[]>(() => {
     const drawn = (a: ReturnType<typeof arrows>[number]) =>
@@ -471,6 +487,7 @@ export function MapView({
       a.added > 0 ||
       a.gone > 0 ||
       picked === a.id ||
+      (a.s === picked && around.next.has(a.t)) ||
       [picked, hover].some((x) => x && (a.s === x || a.t === x)) ||
       (trail && !!focus && focus.has(a.s) && focus.has(a.t));
     const claimed: Edge[] = claims
@@ -512,12 +529,16 @@ export function MapView({
                       ? "mixed"
                       : undefined
               : undefined;
-          const color = built
+          const color0 = built
             ? { extra: "var(--blue)", no: "var(--ink)", yes: "var(--green)", mixed: "var(--amber-line)" }[built]
             : { mixed: "var(--amber-line)", now: "var(--green)", before: "var(--red)", both: "var(--edge)" }[kind];
+          const way = a.s === picked && around.next.has(a.t);
+          // the way forward is heavy; a call that is not new or removed gets the ink colour so it is as plain as a new one
+          const color = way && kind === "both" ? "var(--ink)" : color0;
           const verdict = arrowVerdicts.get(a.id);
           const dashed = built ? built === "no" : plan ? a.planned > 0 && mode !== "before" && kind !== "both" : kind === "before" && mode === "change";
-          const on = !focus || (focus.has(a.s) && focus.has(a.t)) || (lit.has(a.s) && lit.has(a.t));
+          const sel = around.next.size > 0;
+          const on = way || (sel ? a.t === picked : !focus || (focus.has(a.s) && focus.has(a.t)) || (lit.has(a.s) && lit.has(a.t)));
           const route = layout.routes[a.id];
           const words = plan ? (verdict ? GLYPH[verdict] : "") : mode === "change" ? arrowWords(a) : "";
           return {
@@ -526,13 +547,13 @@ export function MapView({
             type: "route",
             source: a.s,
             target: a.t,
-            zIndex: 5,
+            zIndex: way ? 20 : 5,
             interactionWidth: 22,
             data: { path: a.inner ? bend(boxes[a.s], boxes[a.t]) : rounded(route.points), color, text: words || undefined, at: route?.label },
-            className: `arrow a-${kind}${on ? "" : " dim"}${picked === a.id ? " picked" : ""}${verdict === "reject" ? " rej" : ""}`,
+            className: `arrow a-${kind}${way ? " way" : ""}${on ? "" : " dim"}${picked === a.id ? " picked" : ""}${verdict === "reject" ? " rej" : ""}`,
             style: {
               stroke: color,
-              strokeWidth: picked === a.id ? 4 : kind === "both" ? 1.3 : 2.2,
+              strokeWidth: way ? 4.5 : picked === a.id ? 4 : kind === "both" ? 1.3 : 2.2,
               strokeDasharray: a.refs > 0 && a.refs === a.calls.length ? "10 3 2 3" : dashed ? "6 5" : a.guessed === a.calls.length ? "1.5 5" : undefined,
               strokeLinecap: a.guessed === a.calls.length ? "round" : undefined,
             },
@@ -541,7 +562,7 @@ export function MapView({
         }),
       ...claimed,
     ];
-  }, [data, layout, boxes, open, mode, focus, picked, lit, inside, plan, arrowVerdicts, calm, hover, trail, claims, hidden]);
+  }, [data, layout, boxes, open, mode, focus, picked, lit, inside, plan, arrowVerdicts, calm, hover, trail, claims, hidden, around]);
 
   // Bring what is lit into view, but only when asked: a click on the map must not move it.
   // The picture is as large as the area allows. Lit boxes that cannot fit at a readable size
