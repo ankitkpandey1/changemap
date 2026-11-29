@@ -4,6 +4,20 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.1]
+
+### Added
+- A flows file may list the `functions` of a part without an order. changemap orders them by the
+  real calls, so an agent can group a change by theme and no step is marked "(not found)".
+
+### Changed
+- With a step picked, each arrow to a next call leaves the box on its own line, and a call that
+  leaves the part ends in a short named stub.
+- JavaScript: every name in `a.f = a.g = function` is read as a method.
+- The agent skill says what followed, matched by name and not followed mean, when to use
+  `functions` and when `steps`, and how to list the changed ids from the outline.
+- New demo recording and screenshots that show the parts of a change and the flow in the code.
+
 ## [1.0.0]
 
 First release.
