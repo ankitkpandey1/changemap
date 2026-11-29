@@ -96,6 +96,8 @@ def test_pull_request_refs_give_the_same_page_data_as_a_local_run(
 ) -> None:
     local = _page(run_cli, tmp_path, server.base, server.head, "--repo", str(server.project.path), "--no-cache")
     far = _page(run_cli, tmp_path, "--remote", server.url, server.base, "refs/pull/7/head", "--no-cache")
+    for page in (local, far):
+        page.pop("commits", None)  # a remote read may be shallow: its history is not always listed
     assert far == local
 
 
@@ -113,6 +115,8 @@ def test_a_server_without_filter_support_still_works(server: Server, tmp_path: P
     _config(server.bare, FILTER[0], "false")
     local = _page(run_cli, tmp_path, server.base, server.head, "--repo", str(server.project.path), "--no-cache")
     far = _page(run_cli, tmp_path, "--remote", server.url, server.base, server.head, "--no-cache")
+    for page in (local, far):
+        page.pop("commits", None)  # a remote read may be shallow: its history is not always listed
     assert far == local
 
 
@@ -425,6 +429,8 @@ def test_pr_in_a_clone_without_gh_reads_origin_with_no_web_api(
     monkeypatch.setattr(cli, "_has_gh", lambda: False)
     local = _page(run_cli, tmp_path, server.base, server.head, "--repo", str(server.project.path), "--no-cache")
     far = _page(run_cli, tmp_path, "pr", "7", "--repo", str(work), "--no-cache")
+    for page in (local, far):
+        page.pop("commits", None)  # a remote read may be shallow: its history is not always listed
     assert far == local
 
 
@@ -480,3 +486,25 @@ def test_a_branch_that_left_its_base_long_ago_gets_the_whole_history_as_a_last_r
     target = remote.Target(url=server.url, kind="range", base="main", head="long", since_fork=True)
     got = remote.fetch(remote.bare_repo(target), target, Cache(enabled=False))
     assert got[0] == server.base
+
+
+def test_other_files_of_a_read_without_contents_have_no_line_counts_until_the_files_are_here(
+    server: Server,
+) -> None:
+    from changemap import others
+
+    server.project.git("checkout", "-q", "topic")
+    head = server.project.commit({"n.txt": "x\ny\n"}, message="notes")
+    server.project.git("push", "-q", str(server.bare), f"{head}:refs/pull/8/head")
+    target = remote.parse([server.base, "refs/pull/8/head"], server.url)
+    assert target is not None
+    repo = remote.bare_repo(target)
+    base, head, *_ = remote.fetch(repo, target, Cache(enabled=False))
+    data: dict[str, object] = {"mods": {}}
+
+    def notes(need: object) -> dict[str, object]:
+        rows = others.collect(repo, base, head, data, need)["other"]  # type: ignore[arg-type]
+        return next(r for r in rows if r["path"] == "n.txt")
+
+    assert "lines" not in notes(None)
+    assert notes(remote.needs(repo, target))["lines"] == [1, 0]

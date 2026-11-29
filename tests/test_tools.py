@@ -19,6 +19,19 @@ def test_doctor_lists_what_a_bug_report_needs(run_cli: RunCli) -> None:
     assert "found (" in out
 
 
+def test_doctor_says_where_the_cache_is_and_can_empty_it(run_cli: RunCli) -> None:
+    from changemap.cache import Cache, Entry, cache_file
+
+    cache = Cache()
+    cache.put([("ab" * 20, "s", Entry(None, b"s", b"c"))])
+    cache.close()
+    code, out, _ = run_cli("doctor")
+    assert code == 0 and str(cache_file()) in out and "1 files read" in out
+    code, out, _ = run_cli("doctor", "--clear-cache")
+    assert "cleared" in out
+    assert "0 files read" in run_cli("doctor")[1]
+
+
 def test_doctor_fails_when_git_is_missing(monkeypatch: pytest.MonkeyPatch, run_cli: RunCli) -> None:
     monkeypatch.setenv("PATH", "")
     code, out, _ = run_cli("doctor")
@@ -116,6 +129,12 @@ def test_names_drop_a_nested_source_folder() -> None:
     assert naming.short(module) == "hooks.polaris"
     assert naming.top("src.py.app.lib.deps") == "src"  # a top-level src is the project's own folder
     assert naming.parts("app.app.x") == ["x"]
+
+
+def test_a_packages_own_file_shows_the_package_name() -> None:
+    assert naming.short("lib.auth.__init__") == "lib.auth" and naming.leaf("lib.auth.__init__") == "auth"
+    assert naming.short("pkg.__init__") == "pkg" and naming.short("app.app.__init__") == "app"
+    assert naming.short("lib.response") == "lib.response"
 
 
 def test_group_labels_are_folders() -> None:

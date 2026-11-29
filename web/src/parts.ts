@@ -1,0 +1,372 @@
+import { LOOSE, NO_AGENT, NONE, BY_PART, partBox } from "./lens";
+import { allCalls, callHidden, fnId, type Arrow, type Call, type VNode } from "./model";
+import { span } from "./source";
+import type { Data, Flow, FnKind, Mode } from "./types";
+
+/** A flow made of changed functions that call each other, or one an agent wrote. An entry point is neither. */
+export const isPartFlow = (f: Flow) => f.kind === "group" || f.by === "agent";
+export const isAgent = (f: Flow) => f.by === "agent";
+
+const key = (mod: string, fn: string) => `${mod}\u0000${fn}`;
+
+/** A function of a changed module by an id such as "module:Function", the form `loose`, `unclaimed` and steps use. */
+export function fnById(data: Data, id: string): { mod: string; index: number } | null {
+  let all = ids.get(data);
+  if (!all) {
+    all = new Map();
+    for (const [mod, m] of Object.entries(data.mods)) m.fns.forEach((f, index) => all!.set(`${m.module ?? m.name}:${f.name}`, { mod, index }));
+    ids.set(data, all);
+  }
+  return all.get(id) ?? null;
+}
+const ids = new WeakMap<Data, Map<string, { mod: string; index: number }>>();
+
+export interface PartFn {
+  mod: string;
+  name: string;
+  /** position in the module's list of changed functions, or -1 when it was not edited */
+  index: number;
+  kind: FnKind | "same";
+  docs: boolean;
+}
+
+/** One box of the picture by part: changed functions that belong together. */
+export interface Part {
+  id: string;
+  /** the flow it is made from; null for the separate edits */
+  flow: number | null;
+  title: string;
+  by: "agent" | "computed" | "loose";
+  skim: boolean;
+  why?: string;
+  /** how it is started, in words */
+  starts: string;
+  /** the entry points that run it */
+  entries: number[];
+  fns: PartFn[];
+  /** the functions drawn when the box is open, and how many of the rest there are */
+  drawn: Set<string>;
+  added: number;
+  removed: number;
+  changed: number;
+  /** lines added and removed, when the data says */
+  lines: [number, number] | null;
+  mods: string[];
+  reached: number;
+  unknown: string[];
+  claimed: number;
+}
+
+export interface Parts {
+  list: Part[];
+  /** the part that draws a function, by module id and name */
+  home: Map<string, Part>;
+  /** the data has flows an agent wrote */
+  agent: boolean;
+  /** computed flows left out because an agent's flow covers them */
+  covered: number[];
+  /** small computed groups that are drawn with the separate edits, so the picture keeps to a readable number of boxes */
+  folded: number[];
+  /** every changed function worth reading */
+  total: number;
+  /** how many of them are in a part */
+  inParts: number;
+}
+
+/** A part that is open draws this many functions; the panel lists the rest. */
+export const PART_MAX = 120;
+/** The map shows at most this many parts besides the separate edits; the smallest computed groups join the separate edits. */
+export const MAX_PARTS = 11;
+
+const entryName = (f: Flow) => (f.kind === "main" ? f.label : f.label.split(" · ")[0]);
+const NOUN: Record<string, string> = { command: "command ", event: "", route: "", main: "", task: "task " };
+
+/** A function's name as a title wants it: its last part, with the one before it when that is too short to say anything. */
+const plainName = (name: string) => {
+  const at = name.split(".");
+  return at.length > 1 && at[at.length - 1].length < 9 ? at.slice(-2).join(".") : at[at.length - 1];
+};
+
+const n = (k: number, one: string) => `${k} ${k === 1 ? one : one + "s"}`;
+
+/** A module name without its package, as a title wants it: "src.t_hash" is "t_hash". */
+/** Names for a list of modules; one that repeats is said once, with how many. */
+const nameList = (names: string[]) => {
+  const count = new Map<string, number>();
+  for (const x of names) count.set(x, (count.get(x) ?? 0) + 1);
+  return [...count].map(([x, k]) => (k > 1 ? `${x} ×${k}` : x)).join(", ");
+};
+
+const short = (name: string) => {
+  const at = name.split(".");
+  return /^(__init__|index|mod|main)$/.test(at[at.length - 1]) && at.length > 1 ? at.slice(-2).join(".") : at[at.length - 1];
+};
+
+function and(names: string[], more: number) {
+  return names.join(", ") + (more > 0 ? ` and ${more} more` : "");
+}
+
+const cache = new WeakMap<Data, [Parts | null, Parts | null]>();
+
+/** The parts of a change, and the separate edits that are in none. Null when the data has no flow to make parts from. */
+export function partsOf(data: Data, withAgent = true): Parts | null {
+  const hit = cache.get(data) ?? [undefined as unknown as null, undefined as unknown as null];
+  const at = withAgent ? 0 : 1;
+  if (hit[at] !== undefined) return hit[at];
+  cache.set(data, hit);
+  return (hit[at] = build(data, withAgent));
+}
+
+function build(data: Data, withAgent: boolean): Parts | null {
+  const flows = data.flows ?? [];
+  const hasAgent = flows.some(isAgent);
+  const agentOn = hasAgent && withAgent;
+  const shown: number[] = [];
+  const covered: number[] = [];
+  flows.forEach((f, i) => {
+    if (isAgent(f)) {
+      if (agentOn) shown.push(i);
+    } else if (agentOn && f.covered) covered.push(i);
+    else if (f.kind === "group") shown.push(i);
+  });
+  if (!shown.length && !data.loose) return null;
+  // an agent's flows come first, the ones it says to skim come last
+  const rank = (i: number) => (isAgent(flows[i]) ? (flows[i].skim ? 2 : 0) : 1);
+  shown.sort((a, b) => rank(a) - rank(b) || a - b);
+  // too many groups to read at once: the smallest computed ones are drawn with the separate edits
+  const size = (i: number) => flows[i].changed ?? flows[i].now.length;
+  const room = Math.max(MAX_PARTS - shown.filter((i) => isAgent(flows[i])).length, 3);
+  const small = shown
+    .filter((i) => !isAgent(flows[i]))
+    .sort((a, b) => size(b) - size(a) || a - b)
+    .slice(room);
+  const folded = [...small].sort((a, b) => a - b);
+  for (const i of folded) shown.splice(shown.indexOf(i), 1);
+
+  const home = new Map<string, Part>();
+  const list: Part[] = [];
+  const fnsOf = (mods: Data["mods"], steps: Flow["now"], into: PartFn[], have: Set<string>) => {
+    for (const s of steps) {
+      if (!s.m || !mods[s.m] || have.has(key(s.m, s.fn))) continue;
+      have.add(key(s.m, s.fn));
+      const index = mods[s.m].fns.findIndex((x) => x.name === s.fn);
+      const f = index >= 0 ? mods[s.m].fns[index] : null;
+      into.push({ mod: s.m, name: s.fn, index, kind: f ? f.kind : "same", docs: !!f?.docs_only });
+    }
+  };
+  const make = (p: Omit<Part, "added" | "removed" | "changed" | "mods" | "drawn" | "lines">, lines: Part["lines"]): Part => {
+    const real = p.fns.filter((f) => f.index >= 0 && !f.docs);
+    const sum = real.reduce((t, f) => [t[0] + (data.mods[f.mod].fns[f.index].lines?.[0] ?? 0), t[1] + (data.mods[f.mod].fns[f.index].lines?.[1] ?? 0)], [0, 0]) as [number, number];
+    return {
+      ...p,
+      added: real.filter((f) => f.kind === "new").length,
+      removed: real.filter((f) => f.kind === "gone").length,
+      changed: real.filter((f) => f.kind === "sig" || f.kind === "body").length,
+      mods: [...new Set(p.fns.map((f) => f.mod))],
+      drawn: new Set(p.fns.slice(0, PART_MAX).map((f) => key(f.mod, f.name))),
+      lines: lines ?? (real.some((f) => data.mods[f.mod].fns[f.index].lines) ? sum : null),
+    };
+  };
+  for (const i of shown) {
+    const f = flows[i];
+    const all: PartFn[] = [];
+    const have = new Set<string>();
+    fnsOf(data.mods, f.now, all, have);
+    fnsOf(data.mods, f.before, all, have);
+    // a function is drawn in one part: the first that has it
+    const fns = all.filter((x) => !home.has(key(x.mod, x.name)));
+    const spans = [...new Set((f.spans ?? []).map(short))];
+    const where = spans.length ? ` in ${spans.slice(0, 2).join(", ")}` : "";
+    const rest = Math.max((f.changed ?? fns.length) - 1, 0);
+    const p = make(
+      {
+        id: partBox(i),
+        flow: i,
+        title: isAgent(f) ? f.label : `${plainName(f.label.split(" · ")[0])}${rest ? ` and ${rest} more` : ""}${f.label.includes(" · ") ? "" : where}`,
+        by: isAgent(f) ? "agent" : "computed",
+        skim: !!f.skim,
+        why: f.why,
+        starts: isAgent(f) ? (f.why ?? "") : "",
+        entries: [],
+        fns,
+        reached: f.reached ?? 0,
+        unknown: f.unknown ?? [],
+        claimed: [...f.now, ...f.before].filter((s) => s.claimed).length,
+      },
+      f.lines ?? null,
+    );
+    for (const x of fns) home.set(key(x.mod, x.name), p);
+    list.push(p);
+  }
+
+  // an entry point that runs a changed function of a part is how that part is started
+  flows.forEach((f, i) => {
+    if (isPartFlow(f)) return;
+    for (const p of new Set([...f.now, ...f.before].flatMap((s) => (s.m && s.st !== "same" ? [home.get(key(s.m, s.fn))] : [])))) if (p) p.entries.push(i);
+  });
+  for (const p of list) {
+    if (p.by === "agent") continue;
+    if (!p.entries.length) {
+      // no entry point runs it: say where it lives, the file for one module and the names for several
+      const mods = p.mods.map((id) => data.mods[id]);
+      p.starts = mods.length === 1 ? (mods[0].file ?? mods[0].name) : `${n(mods.length, "module")}: ${nameList(mods.map((m) => short(m.name)))}`;
+      continue;
+    }
+    const named = p.entries.map((i) => flows[i]);
+    p.starts = `Started by ${and(
+      named.slice(0, 2).map((f) => NOUN[f.kind] + entryName(f)),
+      named.length - 2,
+    )}`;
+    if (named.length <= 2) p.title = named.map(entryName).join(" and ") + (p.fns.length > 1 ? ` and ${p.fns.length - 1} more` : "");
+  }
+
+  // changed functions in none of them
+  const loose: PartFn[] = [];
+  for (const [mod, m] of Object.entries(data.mods))
+    m.fns.forEach((f, index) => {
+      if (!f.docs_only && !home.has(key(mod, f.name))) loose.push({ mod, name: f.name, index, kind: f.kind, docs: false });
+    });
+  const total = Object.values(data.mods).reduce((n, m) => n + m.fns.filter((f) => !f.docs_only).length, 0);
+  if (loose.length) {
+    const onEntry = new Set(flows.filter((f) => !isPartFlow(f)).flatMap((f) => [...f.now, ...f.before].flatMap((s) => (s.m && s.st !== "same" ? [key(s.m, s.fn)] : []))));
+    const run = loose.filter((f) => onEntry.has(key(f.mod, f.name))).length;
+    const sepLines = make({ id: LOOSE, flow: null, title: "Separate edits", by: "loose", skim: false, starts: "", entries: [], fns: loose, reached: 0, unknown: [], claimed: 0 }, null);
+    const tail = folded.length ? ` Also ${n(folded.length, "small group")} of changed functions that call each other.` : "";
+    sepLines.starts = (run ? `Changed functions that no other changed function calls. ${run} of them are run from an entry point.` : "Changed functions that no other changed function calls.") + tail;
+    for (const x of loose) home.set(key(x.mod, x.name), sepLines);
+    // the separate edits come before the parts the agent says to skim, which are last
+    const skimmed = list.findIndex((x) => x.skim);
+    list.splice(skimmed < 0 ? list.length : skimmed, 0, sepLines);
+  }
+  return { list, home, agent: hasAgent, covered, folded, total, inParts: total - loose.length };
+}
+
+/** A box on the map in words. */
+export function partName(data: Data, id: string) {
+  return partsOf(data, true)?.list.find((p) => p.id === id)?.title ?? partsOf(data, false)?.list.find((p) => p.id === id)?.title ?? "part";
+}
+
+/** Whether to open the page by part: there are parts, they hold most of the change and are few enough to read at once. */
+export function worthParts(data: Data): boolean {
+  const p = partsOf(data, true);
+  if (!p) return false;
+  const real = p.list.filter((x) => x.by !== "loose");
+  return real.length >= 2 && p.inParts >= p.total * 0.25 && p.list.length <= 14;
+}
+
+/** The part that draws a function. */
+export const partFor = (data: Data, agent: boolean, mod: string, fn: string): Part | undefined => partsOf(data, agent)?.home.get(key(mod, fn));
+const partOf = (data: Data, open: Set<string>, mod: string, fn: string) => partFor(data, !open.has(NO_AGENT), mod, fn);
+
+export function partsTree(data: Data, open: Set<string>): VNode[] {
+  const parts = partsOf(data, !open.has(NO_AGENT));
+  if (!parts) return [];
+  return parts.list.map((p) => {
+    const isOpen = open.has(p.id);
+    return {
+      id: p.id,
+      kind: "part",
+      label: p.title,
+      open: isOpen,
+      children: isOpen
+        ? p.fns
+            .filter((f) => p.drawn.has(key(f.mod, f.name)))
+            .map((f) => ({ id: fnId(f.mod, f.name), kind: "fn" as const, label: f.name, sub: data.mods[f.mod].group ? data.mods[f.mod].leaf : data.mods[f.mod].name, open: false, children: [] }))
+        : [],
+    };
+  });
+}
+
+/** The box a function is drawn in: itself while its part is open, else the part. */
+export function partRep(data: Data, open: Set<string>, mod: string, fn: string): string {
+  const p = partOf(data, open, mod, fn);
+  if (!p) return NONE;
+  return open.has(p.id) && p.drawn.has(key(mod, fn)) ? fnId(mod, fn) : p.id;
+}
+
+interface Hop {
+  a: string;
+  fa: string;
+  b: string;
+  fb: string;
+  when: Call["when"];
+  ref: boolean;
+  guess: boolean;
+  via: string[];
+}
+
+const hopCache = new WeakMap<Parts, Hop[]>();
+/** How far a call is followed through functions that were not edited to reach a changed one. */
+const GLUE = 3;
+const GLUE_VISITS = 250;
+
+/** Calls between changed functions of the parts, straight or through up to three functions that were not edited. */
+function hopsOf(data: Data, parts: Parts): Hop[] {
+  const hit = hopCache.get(parts);
+  if (hit) return hit;
+  const next = new Map<string, Call[]>();
+  for (const c of allCalls(data)) if (!c.planned && c.fa && c.fb) next.set(key(c.a, c.fa), [...(next.get(key(c.a, c.fa)) ?? []), c]);
+  const out = new Map<string, Hop>();
+  const verdict = (news: boolean, olds: boolean): Call["when"] => (news && !olds ? "now" : olds && !news ? "before" : "both");
+  for (const [start, p] of parts.home) {
+    const [a, fa] = start.split("\u0000");
+    let level = [{ at: start, via: [] as string[], news: false, olds: false }];
+    const seen = new Set([start]);
+    for (let depth = 0; depth <= GLUE && level.length && seen.size < GLUE_VISITS; depth++) {
+      const after: typeof level = [];
+      for (const w of level) {
+        for (const c of next.get(w.at) ?? []) {
+          const t = key(c.b, c.fb);
+          const at = parts.home.get(t);
+          const news = w.news || c.when === "now";
+          const olds = w.olds || c.when === "before";
+          if (at) {
+            // a path through other functions that stays inside one part says nothing new
+            if (t === start || (w.via.length && at === p)) continue;
+            const id = `${start}>${t}`;
+            if (!out.has(id)) out.set(id, { a, fa, b: c.b, fb: c.fb, when: verdict(news, olds), ref: c.ref && !w.via.length, guess: c.guess, via: w.via });
+          } else if (depth < GLUE && !c.ref && !seen.has(t)) {
+            seen.add(t);
+            after.push({ at: t, via: [...w.via, c.fb], news, olds });
+          }
+        }
+      }
+      level = after;
+    }
+  }
+  const list = [...out.values()];
+  hopCache.set(parts, list);
+  return list;
+}
+
+/** Calls rolled up to the boxes of the picture by part. */
+export function partArrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
+  const parts = partsOf(data, !open.has(NO_AGENT));
+  if (!parts) return [];
+  const out = new Map<string, Arrow>();
+  for (const h of hopsOf(data, parts)) {
+    if (callHidden(mode, h.when)) continue;
+    const s = partRep(data, open, h.a, h.fa);
+    const t = partRep(data, open, h.b, h.fb);
+    if (s === t || s === NONE || t === NONE) continue;
+    const id = `${s}>${t}`;
+    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, refs: 0, planned: 0, yes: 0, no: 0, extra: 0, inner: false, calls: [] };
+    if (h.when === "now") a.added++;
+    else if (h.when === "before") a.gone++;
+    else a.kept++;
+    if (h.guess) a.guessed++;
+    if (h.ref) a.refs++;
+    a.calls.push({ a: h.a, fa: h.fa, b: h.b, fb: h.fb, when: h.when, guess: h.guess, ref: h.ref, via: h.via.length ? h.via : undefined });
+    out.set(id, a);
+  }
+  return [...out.values()].sort((x, y) => x.id.localeCompare(y.id));
+}
+
+/** Lines of the functions of a part, for words such as "about 800 lines". */
+export function lineSpan(data: Data, f: PartFn): number {
+  const fn = data.mods[f.mod].fns[f.index];
+  const at = fn ? (span(fn, "now") ?? span(fn, "before")) : null;
+  return at ? at[1] - at[0] + 1 : 0;
+}
+
+export { BY_PART };

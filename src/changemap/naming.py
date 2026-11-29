@@ -32,13 +32,18 @@ def parts(module: str) -> list[str]:
     return names
 
 
+def _shown(module: str) -> list[str]:
+    """The parts a box shows. A package's `__init__` (also a folder's `index.js`) is named for its package."""
+    return parts(module.removesuffix(".__init__"))
+
+
 def short(module: str) -> str:
     """The last two parts: enough to tell modules apart, short enough to read."""
-    return ".".join(parts(module)[-2:])
+    return ".".join(_shown(module)[-2:])
 
 
 def leaf(module: str) -> str:
-    return parts(module)[-1]
+    return _shown(module)[-1]
 
 
 def top(module: str) -> str:
@@ -50,9 +55,9 @@ def group_labels(modules: Iterable[str]) -> dict[str, str | None]:
     """The package label to draw each module under, or None when it stands alone.
 
     The label is the name of the folder the module is in. A package's `__init__` is named
-    `pkg.__init__`, so it sits under its own package. A box around one module says nothing, so a
-    module alone in its folder joins the folder above when that one already holds a group, and
-    otherwise stays ungrouped.
+    `pkg.__init__`, so it sits under its own package, though its box shows `pkg`. A box around one
+    module says nothing, so a module alone in its folder joins the folder above when that one
+    already holds a group, and otherwise stays ungrouped.
     """
     folders = {m: parts(m)[:-1] for m in modules}
     own = Counter(f[-1] for f in folders.values() if f)

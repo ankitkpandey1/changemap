@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from typing import Any, NamedTuple, Protocol
 
+UNKNOWN = "?"  # in `types`: a value whose class the code does not say; calls on it are missed, never guessed
+UNKNOWN = "?"  # in `types`: a value whose class the code does not say; calls on it are missed, never guessed
 MODULE = "<module>"  # the qual of the function that holds a file's top-level statements, when they make calls
 ANY_METHOD = "ANY"  # the method of a route label that answers every HTTP method: "ANY /x"
 ENTRY_KINDS = ("route", "task", "event", "main", "command")
@@ -19,9 +21,21 @@ class Call(NamedTuple):
     """A call, as the language writes it. The linker decides what it runs.
 
     kind "name" is `f()` and `new F()`. kind "attr" is `x.f()`, `X::f()` and `X.f()`; the base is the
-    receiver when it is one plain name: a variable, a class, "self" for `this`, or "self.field".
+    receiver when it is a plain name (a variable, a class, "self" for `this`) or a chain of fields and calls
+    written with dots: "self.field", "a.b.c", "make().f()" (what the call gives), "Class.make()".
+    kind "ref" is a function named without being called: a callback or an entry of a table. The name is the
+    function, the base its class if written; it links only when a function of that name is found, and is never
+    counted as missed, since most names given to a call are values.
     kind "route" is a request to another program: name "POST /x", run by whatever has that route.
     kind "module" is a file loaded as a whole (`<script src>`): the name is the module's dotted name.
+
+    A chain reads left to right, its parts separated by ".". The first part is "self", a name in the function's
+    `types`, a field of its class, a class (or `a::B`), or a call of a function (`f()`, `a::f()`). After it come a
+    field (`conn`), a call (`db()`), a part "x->" that reaches through a pointer-like class, and `?`, which unwraps
+    one wrapper layer (Option, Result, a future, a list item). A call written `~name()` returns what its receiver
+    is when the receiver is wrapped and the project has no such method (`clone`, `iter`); `?name()` unwraps like
+    `?`. The linker reads what the project says about the parts and gives up at the first one it cannot read.
+    A value in `Func.types` is a class name, or "=" and a chain when the class is what that chain gives.
     """
 
     kind: str
@@ -40,9 +54,17 @@ class Func(NamedTuple):
     end: int
     entry: tuple[str, str] | None  # (kind in ENTRY_KINDS, label); a label is unique in its module
     calls: list[Call]
-    types: dict[str, str]  # local name -> class name, where the code says so
+    # local name -> class name, where the code says so; "" is a library's object and UNKNOWN is a value the code
+    # does not type. A leading "?" is one wrapper layer (`?Foo` is a list or
+    # an Option of Foo, so its own methods are the library's); a value starting with "=" is an expression, as in
+    # `Call.base`.
+    types: dict[str, str]
     shown: str = ""  # the declaration as its language writes it, "f(a: A): R"; "" means "qual(sig)"
     ctor: bool = False  # the constructor of `cls`, whatever its language calls it
+    # the class a call returns, as the file names it, with "?" for each wrapper layer (`?Foo`: an Option, a list or
+    # a future of Foo, whose own methods are the library's); "" for a library's class, None when it does not say
+    ret: str | None = None
+    local: bool = False  # visible only in its own module (C `static`), so no other module's code can call it
 
     def display(self) -> str:
         return self.shown or f"{self.qual}({self.sig})"
@@ -76,6 +98,11 @@ class Reader(Protocol):
     # file of the project declares is a library's. False when it is a hint (Python annotations may be partial
     # or strings), so the call stays a guess by method name.
     exact_types: bool
+    # True when code usually names a receiver after its class (`this.router`, `client`), so of the classes with a
+    # method of that name the ones the caller can see or that the receiver is named like are a fair guess. False
+    # when it does not (Rust's `fut`, Python's `qs`, an ORM manager): a method name that many classes share stays
+    # missed, not guessed.
+    named_receivers: bool
 
     def is_test(self, path: str) -> bool:
         """Test files are left out of the map."""
@@ -139,4 +166,5 @@ def _func(row: list[Any]) -> Func:
         row[9],
         row[10],
         row[11],
+        *row[12:14],  # a record cached before these fields existed has fewer
     )

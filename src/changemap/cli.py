@@ -8,8 +8,9 @@ import sys
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
-from changemap import __version__, doctor, feedback, page, pipeline, plan, remote, snapshot, watch
+from changemap import __version__, doctor, feedback, outline, page, pipeline, plan, remote, snapshot, watch
 from changemap.cache import Cache
 from changemap.errors import ChangemapError
 from changemap.git import Repo, run
@@ -67,6 +68,15 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--open", action="store_true", help="open the page in the browser")
     parser.add_argument("--json", type=Path, metavar="FILE", help="also write the data file agents read")
     parser.add_argument(
+        "--outline",
+        type=Path,
+        metavar="FILE",
+        help="also write a short outline of the flows for an agent (- is stdout)",
+    )
+    parser.add_argument(
+        "--flows", type=Path, metavar="FILE", help="flows an agent wrote: named paths through the changed functions"
+    )
+    parser.add_argument(
         "--repo", type=Path, default=Path(), metavar="DIR", help="a repository other than the current folder"
     )
     parser.add_argument("--remote", metavar="URL", help="read BASE HEAD from this git server, with no clone")
@@ -86,7 +96,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
         if args[:1] == ["doctor"]:
-            return _doctor()
+            return _doctor("--clear-cache" in args[1:])
         if args[:1] == ["feedback"]:
             return _feedback(args[1:])
         return _compare(_parser().parse_args(args))
@@ -97,8 +107,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 130
 
 
-def _doctor() -> int:
-    text, ok = doctor.report()
+def _doctor(clear_cache: bool = False) -> int:
+    text, ok = doctor.report(clear_cache=clear_cache)
     print(text)
     return 0 if ok else 1
 
@@ -119,7 +129,9 @@ def _compare(args: argparse.Namespace) -> int:
         if args.plan or len(args.refs) > 1:
             raise ChangemapError("--watch takes at most one commit: changemap --watch [BASE].")
         base = repo.commit(args.refs[0]) if args.refs else repo.merge_base(repo.default_branch(), "HEAD")
-        return watch.run(repo, base, port=args.port, open_browser=args.open, use_cache=not args.no_cache)
+        return watch.run(
+            repo, base, port=args.port, open_browser=args.open, use_cache=not args.no_cache, flows=args.flows
+        )
     cache = Cache(enabled=not args.no_cache)
     try:
         if args.plan:
@@ -128,13 +140,23 @@ def _compare(args: argparse.Namespace) -> int:
                     "--plan takes no commits (it draws the plan on HEAD), two, or a web address: "
                     "--plan FILE [BASE HEAD | URL]."
                 )
-            data, said = _plan(repo, cache, args.plan, args.refs, target)
+            data, said = _plan(repo, cache, args.plan, args.refs, target, args.flows)
         else:
             if target:
-                base, head, title, url, said = remote.fetch(repo, target, cache)
+                base, head, title, url, said, about = remote.fetch(repo, target, cache)
             else:
-                base, head, title, url, said = _commits(repo, args.refs, gh_info)
-            data = pipeline.build(repo, base, head, cache=cache, title=title, url=url)
+                base, head, title, url, said, about = _commits(repo, args.refs, gh_info)
+            data = pipeline.build(
+                repo,
+                base,
+                head,
+                cache=cache,
+                title=title,
+                url=url,
+                agent_flows=args.flows,
+                about=about,
+                need=remote.needs(repo, target) if target else None,
+            )
     finally:
         cache.close()
     out: Path = args.out
@@ -142,30 +164,39 @@ def _compare(args: argparse.Namespace) -> int:
         page.write(data, out)
         if args.json:
             page.write_json(data, args.json)
+        if args.outline:
+            outline.write(data, args.outline)
     except OSError as problem:
         raise ChangemapError(
             f"Could not write {problem.filename}. Check that the folder exists and can be written."
         ) from None
     print(said, file=sys.stderr)
-    if data.get("skipped"):
-        print(f"Skipped {data['skipped']} source file(s) that could not be read; the page says so.", file=sys.stderr)
-    print(out.resolve())
+    for note in data.get("flow_notes", []):
+        print(note, file=sys.stderr)
+    skipped = data.get("skipped")
+    if isinstance(skipped, list) and skipped:
+        print(f"Skipped {len(skipped)} source file(s) that were not read; the page lists them.", file=sys.stderr)
+    print(out.resolve(), file=sys.stderr if str(args.outline) == "-" else sys.stdout)
     if args.open:
         webbrowser.open(out.resolve().as_uri())
     return 0
 
 
 def _plan(
-    repo: Repo, cache: Cache, path: Path, refs: list[str], target: remote.Target | None
-) -> tuple[dict[str, object], str]:
+    repo: Repo, cache: Cache, path: Path, refs: list[str], target: remote.Target | None, flows: Path | None
+) -> tuple[dict[str, Any], str]:
     plan_file = plan.load(path)
     if target:
-        base, head, _, url, said = remote.fetch(repo, target, cache)
-        data = pipeline.build_against_plan(repo, plan_file, base, head, cache=cache, url=url)
+        base, head, _, url, said, _ = remote.fetch(repo, target, cache)
+        data = pipeline.build_against_plan(
+            repo, plan_file, base, head, cache=cache, url=url, agent_flows=flows, need=remote.needs(repo, target)
+        )
         return data, f"{said} Judged the plan '{data['title']}' against it."
     if refs:
-        data = pipeline.build_against_plan(repo, plan_file, refs[0], refs[1], cache=cache)
+        data = pipeline.build_against_plan(repo, plan_file, refs[0], refs[1], cache=cache, agent_flows=flows)
         return data, f"Judged the plan '{data['title']}' against what was built from {refs[0]} to {refs[1]}."
+    if flows:
+        raise ChangemapError("--flows needs a change to read: give BASE HEAD (or a web address) after the plan.")
     head = repo.commit("HEAD")
     snaps, _ = snapshot.load(repo, [head], cache)
     data = plan.build(plan_file, snaps[0], "", repo.remote_url())
@@ -178,15 +209,17 @@ def _pr_number(refs: list[str]) -> int:
     return int(refs[1])
 
 
-def _commits(repo: Repo, refs: list[str], gh_info: dict[str, str] | None = None) -> tuple[str, str, str, str, str]:
-    """Work out (base sha, head sha, title, repo url, one line saying what is compared)."""
+def _commits(repo: Repo, refs: list[str], gh_info: dict[str, str] | None = None) -> tuple[str, str, str, str, str, str]:
+    """Work out (base sha, head sha, title, repo url, one line saying what is compared, description).
+
+    The title and description are empty unless a pull request gave them."""
     if refs[:1] == ["pr"]:
         if gh_info is None:
             raise ChangemapError("Give the pull request number: changemap pr 123")
         return _pull_request(repo, _pr_number(refs), gh_info)
     if len(refs) == 2:
         base, head = repo.commit(refs[0]), repo.commit(refs[1])
-        return base, head, repo.subject(head), "", f"Compared {refs[0]} ({base[:7]}) with {refs[1]} ({head[:7]})."
+        return base, head, "", "", f"Compared {refs[0]} ({base[:7]}) with {refs[1]} ({head[:7]}).", ""
     if refs:
         raise ChangemapError("Give two commits (changemap BASE HEAD), a pull request (changemap pr 123), or nothing.")
     head = repo.commit("HEAD")
@@ -200,9 +233,10 @@ def _commits(repo: Repo, refs: list[str], gh_info: dict[str, str] | None = None)
     return (
         base,
         head,
-        repo.subject(head),
+        "",
         "",
         f"Compared where this branch left {branch} ({base[:7]}) with HEAD ({head[:7]}).",
+        "",
     )
 
 
@@ -210,14 +244,14 @@ def _gh_view(repo: Repo, number: int) -> dict[str, str] | None:
     """What gh says about pull request `number`, or None when gh is missing or cannot say."""
     if not _has_gh():
         return None
-    done = run(["gh", "pr", "view", str(number), "--json", "baseRefOid,headRefOid,title,url"], cwd=repo.path)
+    done = run(["gh", "pr", "view", str(number), "--json", "baseRefOid,headRefOid,title,url,body"], cwd=repo.path)
     if done.returncode != 0:
         return None
     info: dict[str, str] = json.loads(done.stdout)
     return info
 
 
-def _pull_request(repo: Repo, number: int, info: dict[str, str]) -> tuple[str, str, str, str, str]:
+def _pull_request(repo: Repo, number: int, info: dict[str, str]) -> tuple[str, str, str, str, str, str]:
     base, head = info["baseRefOid"], info["headRefOid"]
     for sha, ref in ((head, f"refs/pull/{number}/head"), (base, base)):
         if not repo.has_commit(sha):
@@ -228,7 +262,8 @@ def _pull_request(repo: Repo, number: int, info: dict[str, str]) -> tuple[str, s
             f"Run `git fetch origin pull/{number}/head` and try again."
         )
     url = info["url"].rsplit("/pull/", 1)[0]
-    return base, head, info["title"], url, f"Compared pull request {number} ({base[:7]} to {head[:7]})."
+    said = f"Compared pull request {number} ({base[:7]} to {head[:7]})."
+    return base, head, info["title"], url, said, info.get("body") or ""
 
 
 def _has_gh() -> bool:

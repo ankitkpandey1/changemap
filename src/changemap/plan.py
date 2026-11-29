@@ -14,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from changemap import delta, naming, readers
+from changemap import delta, flows, naming, readers
 from changemap.errors import ChangemapError
 from changemap.readers import is_package, module_name
 from changemap.snapshot import Snapshot
@@ -139,11 +139,13 @@ def build(plan: Data, today: Snapshot, title: str, repo_url: str) -> Data:
     }
 
 
-def against_built(plan: Data, base: Snapshot, head: Snapshot, title: str, repo_url: str) -> Data:
+def against_built(
+    plan: Data, base: Snapshot, head: Snapshot, title: str, repo_url: str, agent: flows.Agent | None = None
+) -> Data:
     """The plan drawn on `base`, judged against what really changed from `base` to `head`."""
     data = build(plan, base, title, repo_url)
-    real = delta.build(base, head, title, repo_url)
-    data.update(built=True, hsha=head.sha)
+    real = delta.build(base, head, title, repo_url, agent=agent)
+    data.update(built=True, hsha=head.sha, **{k: real[k] for k in ("loose", "unclaimed", "flow_notes") if k in real})
     where = _merge_modules(data["mods"], real["mods"])
     _judge_links(data, _existing_links(head))
     edge_where = _add_unplanned_links(data, real["edges"], where)

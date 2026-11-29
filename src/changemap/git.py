@@ -16,6 +16,7 @@ from changemap.errors import ChangemapError
 
 # `git cat-file --batch` is fed this many object names per call. It bounds memory on huge repos.
 BATCH = 400
+GREP_NAMES = 1_200  # names in one `git grep` pattern (a pattern over about 40 KB is refused)
 
 
 def run(
@@ -55,6 +56,7 @@ class Repo:
 
     def __init__(self, path: Path):
         self.path = path
+        self.grep_engine = ""  # the search `grep` last used: "P" (Perl patterns) or "E" (extended ones)
 
     @classmethod
     def open(cls, folder: Path) -> Repo:
@@ -106,6 +108,54 @@ class Repo:
     def subject(self, sha: str) -> str:
         return self._out("log", "-1", "--format=%s", sha) or ""
 
+    def commits(self, base: str, head: str, keep: int = 200) -> tuple[list[tuple[str, str]], int]:
+        """The commits after `base` up to `head`, oldest first, as (short id, subject); at most `keep` of them
+        (the oldest) and how many more there are. Nothing when the history is cut short (a shallow clone)."""
+        if self._out("rev-parse", "--is-shallow-repository") == "true":
+            return [], 0
+        total = int(self._out("rev-list", "--count", f"{base}..{head}") or 0)
+        rows = self._out("log", "--reverse", f"--skip={max(0, total - keep)}", "--format=%H%x00%s", f"{base}..{head}")
+        found = [(row.partition("\0")[0][:7], row.partition("\0")[2]) for row in (rows or "").splitlines()]
+        return found, max(0, total - len(found))
+
+    def changed_files(self, base: str, head: str) -> list[tuple[str, str, str, int, int]]:
+        """Every file that differs, as (status, path, old path, lines added, lines removed). Status is A, D, M or R.
+
+        The lines are -1 when they are not known (a read without file contents)."""
+        names = self._out_raw("diff", "--name-status", "-z", "-M", base, head)
+        counts = self._out_raw("diff", "--numstat", "-z", "-M", base, head)
+        if not names:  # a copy without file contents (a remote read) cannot look for renames or count lines
+            names = self._out_raw("diff", "--name-status", "-z", "--no-renames", base, head)
+            counts = ""  # the counts are then -1: not known
+        rows: list[tuple[str, str, str, int, int]] = []
+        words = names.split("\0")
+        sums = counts.split("\0")
+        i = j = 0
+        while i < len(words) - 1:
+            status = words[i][:1]
+            old = words[i + 1] if status in "RC" else ""
+            path = words[i + 2] if status in "RC" else words[i + 1]
+            i += 3 if status in "RC" else 2
+            head_row = sums[j] if j < len(sums) else None
+            j += 3 if (head_row or "").endswith("\t") else 1  # a rename is "a\tr\t", old path, new path
+            unknown = head_row is None
+            added, _, rest = (head_row or "").partition("\t")
+            removed = rest.partition("\t")[0]
+            rows.append(
+                (
+                    "R" if status == "C" else status,
+                    path,
+                    old,
+                    -1 if unknown else int(added) if added.isdigit() else 0,
+                    -1 if unknown else int(removed) if removed.isdigit() else 0,
+                )
+            )
+        return rows
+
+    def _out_raw(self, *args: str) -> str:
+        done = self.git(*args)
+        return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else ""
+
     def remote_url(self) -> str:
         """The origin URL as a plain https link, without any user name or token. Empty if unknown."""
         raw = self._out("remote", "get-url", "origin") or ""
@@ -148,3 +198,26 @@ class Repo:
                     size = int(header[2])
                     yield blob, out[eol + 1 : eol + 1 + size]
                     pos = eol + 1 + size + 1
+
+    def grep(self, sha: str, names: Sequence[str], globs: Sequence[str]) -> set[str]:
+        """The paths of the files of a commit (named by `globs`) that contain one of the names as a whole word.
+        Git searches the stored files directly, so this takes seconds even on the Linux kernel. Names are
+        searched together, as one pattern, a thousand at a time (git is slow with many separate patterns).
+        Perl patterns are used where this git has them, else extended ones (also fast; a plain word list is not:
+        minutes on the kernel). Raises ChangemapError when git cannot search at all."""
+        found: set[str] = set()
+        words = [n for n in names if re.fullmatch(r"\w{4,}", n)]
+        for start in range(0, len(words), GREP_NAMES):
+            alternatives = "|".join(words[start : start + GREP_NAMES])
+            found.update(self._search(sha, globs, alternatives))
+        return found
+
+    def _search(self, sha: str, globs: Sequence[str], alternatives: str) -> set[str]:
+        for engine in [e for e in "PE" if e not in os.environ.get("CHANGEMAP_NO_GREP", "")]:
+            pattern = rf"\b({alternatives})\b" if engine == "P" else alternatives
+            flags = ["-P"] if engine == "P" else ["-E", "-w"]
+            done = self.git("grep", "-I", "-l", "-z", *flags, "-e", pattern, sha, "--", *globs)
+            if done.returncode <= 1:  # 1 only means that nothing matched
+                self.grep_engine = engine
+                return {e.decode("utf-8", "replace").partition(":")[2] for e in done.stdout.split(b"\0") if e}
+        raise ChangemapError("Git could not search the files of that commit.")

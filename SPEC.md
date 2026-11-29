@@ -23,20 +23,27 @@ Who uses it:
 
     changemap                    current branch against the default branch's merge base
     changemap BASE HEAD          two commits or refs
-    changemap pr NUMBER          a GitHub pull request, through the `gh` tool
-    changemap URL                a GitHub pull request or compare link, or a GitLab merge request,
-                                 read from the server with no clone
+    changemap pr NUMBER          a pull request of this repository: through `gh` if installed,
+                                 else read from `origin` as a web address
+    changemap URL                a pull request or compare link (GitHub), or a merge or pull
+                                 request on GitLab, Gitea, Forgejo, Codeberg, Azure DevOps or
+                                 Bitbucket Cloud, read from the server with no clone
     changemap --remote URL BASE HEAD   two commits on any git server, with no clone
     changemap --watch [BASE]     the working tree against BASE, redrawn as files change
     changemap --plan plan.json   draw a plan file on today's code (section 9)
     changemap --plan plan.json BASE HEAD   the plan against what was built
-    changemap doctor             check git, the Python version and optional gh; print versions
+    changemap --plan plan.json URL         the same, for a pull request on a server
+    changemap doctor             check git, Python, the language packages, optional gh and the
+                                 cache folder; print versions and one fix per problem
     changemap feedback           draft a GitHub issue about the tool itself
     changemap --version
 
 Options: `--out FILE` (default `changemap.html` in the current folder), `--open` (open the page
-in the browser), `--json FILE` (also write the data file agents read; section 4), `--repo DIR`,
-`--port N` (with `--watch`), `--no-cache`.
+in the browser), `--json FILE` (also write the data file agents read; section 4), `--outline FILE`
+(also write a short plain-text outline for an agent; `-` is standard output, and then the page's
+path goes to standard error), `--flows FILE` (flows an agent wrote, checked against the map; read
+again on every rebuild with `--watch`, where a missing or bad file is a note and not an error),
+`--repo DIR`, `--port N` (with `--watch`), `--no-cache`.
 
 - `BASE` defaults to the merge base of `HEAD` and the repo's default branch. `HEAD` defaults to
   the current commit.
@@ -48,10 +55,12 @@ in the browser), `--json FILE` (also write the data file agents read; section 4)
 
 It reads both commits straight from git objects. It never checks anything out and never changes
 the working tree. On a local repository it makes no network request. The network is used only
-when asked: `pr` and `feedback` use `gh`; `URL` and `--remote` fetch from the git server named
+when asked: `pr` uses `gh` if installed (else it fetches from `origin`), `feedback` uses `gh`;
+`URL` and `--remote` fetch from the git server named
 (a shallow, filter-less-than-blobs fetch of the two commits and of the source files a reader
-reads, into a throwaway bare repository in the cache folder) and, for a GitHub or GitLab link,
-ask that site's web API once or twice for the title and the base. `--watch` serves the page on
+reads, into a throwaway bare repository in the cache folder, deleted after 30 days unused) and,
+for a pull request link, ask that site's web API once or twice for the title and the base (through
+`gh` if installed). `--watch` serves the page on
 `127.0.0.1` only.
 
 ## 3. How it is built
@@ -162,25 +171,35 @@ shows it on a public pull request, and `examples/plan.html` shows the plan view.
   matched by method name only are marked in a different line style and listed in the legend.
 - **The details panel opens on a click and closes again** (the X, or `Esc`). It is secondary
   to the map; it never replaces the picture with a long list.
-- **Click a function**: its diff, one column, per function, with tabs Before, Now and
-  Whole file (the whole file on each side). `j` and `k`, and the Previous and Next buttons,
+- **Click a function**: its diff, per function, in one column or side by side (the reader
+  chooses), with tabs What changed, Whole file, Before and Now. A removed run of three or more
+  lines that is added again elsewhere is tagged as moved. `j` and `k`, and the Previous and Next buttons,
   walk through the changed functions in map order.
 - **Click an arrow**: the pairs of calls behind it, added and removed.
 - **How it runs (flows).** Routes, tasks and event listeners that are new, moved, removed or
   run changed code are shown as ordered steps, before and now side by side, with added,
   removed and changed steps marked. Choosing a flow numbers its path on the map. Each step
-  opens its function. The order is the order calls are written in the code.
+  opens its function. The order is the order calls are written in the code. Changed functions
+  that no entry flow reaches become parts (`kind: "group"`): one starting function and the changed
+  code below it, with code shared by several parts made into parts of its own (`shared`, `uses`), and a
+  part over 60 functions cut again below its starting function (`parts`, `of`), so a change with no route
+  still has parts; each flow carries `changed`, `lines` and `spans`.
+  An agent may name, order and complete the flows (`--flows`); the tool drops steps it cannot
+  find and marks a hop with no call as claimed. `loose` lists changed functions on no flow.
 - **Parts of the change.** Modules joined by a new or removed call can be lit up together.
+- **What else changed.** The data lists the changed files the map does not draw (`other`: kind, line counts, and for
+  test files the changed functions they name), the author's commit subjects (`commits`) and a pull request
+  description when the site's reply holds it (`about`).
 - **Flags.** The reader can flag a box, an arrow or a flow and write a note. Notes are kept in
   the browser, listed in one place, and copied or downloaded as Markdown (`# Review notes:`,
   numbered items, each with `Where:` and the note) for the author or an AI agent. Flags never
   leave the machine.
 - **What the reader could not follow.** The page shows the totals: calls followed for certain,
   matched by method name only, and not followed. The data file carries the same
-  `reader: {followed, guessed, missed}`.
+  `reader: {followed, guessed, missed, languages}`.
 - **What you have looked at** is marked on the boxes.
 - **Search** over module names, function names and route paths. `/` focuses it, `Esc` returns
-  to the whole picture.
+  to the whole picture. `?` lists every key.
 - **"Whole picture" button** returns to the first screen; Back and Forward in the browser walk
   through the views, and every view has an address (`#...`), so a link can point at one box,
   arrow or flow.
@@ -192,8 +211,8 @@ shows it on a public pull request, and `examples/plan.html` shows the plan view.
 
 - Calling lines on arrows (the lines added or removed in a call).
 - Step order that follows branches and loops.
-- Moved-code detection beyond a deleted and a new module in one package sharing function
-  names.
+- Moved-code detection beyond a removed run of lines inside one function's diff and a deleted
+  and a new module in one package sharing function names.
 - A page that reads the delta file of section 4; it reads its own data shape today.
 - A list of callers that were not updated after a signature change (`not_updated`), and
   migrations, dependency files and configuration changes.

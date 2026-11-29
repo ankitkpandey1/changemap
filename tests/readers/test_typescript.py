@@ -228,3 +228,158 @@ def test_linker_follows_imports_this_types_and_routes() -> None:
     assert index.calls["src.api.routes:show"] == {"src.users:make", "src.users.service:UserService.find"}
     assert index.calls["src.users.service:UserService.find"] == {"src.users.service:UserService.load"}
     assert index.entries["src.api.routes:show"] == ("route", "GET /users/:id")
+
+
+def test_objects_built_by_assignment_have_the_bases_the_code_gives_them() -> None:
+    record = read(
+        """
+var app = exports = module.exports = {};
+app.init = function () { this.setup(); };
+var res = Object.create(http.ServerResponse.prototype);
+util.inherits(Child, Parent);
+Object.setPrototypeOf(Sub.prototype, Base.prototype);
+Late.prototype = Object.create(Early.prototype);
+const mixin = require("merge-descriptors");
+mixin(Thing.prototype, Part.prototype);
+Object.assign(Other.prototype, Extra.prototype);
+"""
+    )
+    assert record.bases == {
+        "default": ["app"], "res": ["ServerResponse"], "Child": ["Parent"], "Sub": ["Base"],
+        "Late": ["Early"], "Thing": ["Part"], "Other": ["Extra"],
+    }  # fmt: skip
+    assert next(f for f in record.funcs if f.qual == "app.init").cls == "app"
+
+
+def test_what_a_file_exports_as_a_whole_is_its_default() -> None:
+    assert read("function make() {}\nmodule.exports = make;").imports == {"default": "<self>:make"}
+    assert read("module.exports = require('./lib/app');").imports == {"default": "./lib/app:default"}
+    assert read("export default class Box { run() {} }").bases == {"default": ["Box"]}
+    made = READER.finish("lib/express.js", read("exports = module.exports = make;\nfunction make() {}"))
+    assert made.imports == {"default": "/lib.express:make"}
+    root = READER.finish("examples/a/index.js", read("var express = require('../..');\nvar x = require('../../lib');"))
+    assert root.imports == {"express": "/index:", "x": "/lib:"}  # a folder is its index file
+
+
+def test_a_called_function_gives_what_it_returns_unless_a_parameter_hides_the_name() -> None:
+    found = funcs(
+        """
+function plain() { return new Foo(); }
+function either(x) { if (x) { return new Foo(); } return new Bar(); }
+async function later() { return new Foo(); }
+function made() { var o = new Foo(); return o; }
+function nested() { [1].map(function () { return new Bar(); }); return null; }
+var app = express();
+function use() { app.use(); }
+function hidden(app) { app.use(); }
+function again() { const app = other(); app.use(); }
+function pulled({ app }) { app.use(); }
+"""
+    )
+    assert [found[q].ret for q in ("plain", "either", "later", "made", "nested")] == ["Foo", None, None, "Foo", None]
+    assert [found[q].types for q in ("use", "hidden", "again", "pulled")] == [
+        {"app": "=express()"}, {}, {"app": "=other()"}, {},
+    ]  # fmt: skip
+
+
+def test_linker_follows_objects_made_by_assignment_and_what_a_function_returns() -> None:
+    files = {
+        "lib/proto.js": (
+            "var app = module.exports = {};\napp.init = function () { this.setup(); };\napp.setup = function () {};"
+        ),
+        "lib/make.js": (
+            "function Part() { this.start(); }\nPart.prototype.go = function () {};\n"
+            "Part.prototype.start = function () {};\nfunction make() { return new Part(); }\nexports.make = make;"
+        ),
+        "lib/use.js": "const { make } = require('./make');\nfunction run() { const p = make(); p.go(); }",
+    }
+    index = Index({path: READER.finish(path, read(text)) for path, text in files.items()})
+    assert index.calls["lib.use:run"] == {"lib.make:make", "lib.make:Part.go"}
+    assert index.calls["lib.proto:app.init"] == {"lib.proto:app.setup"}
+    assert index.calls["lib.make:Part"] == {"lib.make:Part.start"}  # `this` in a constructor function
+
+
+def test_linker_follows_what_a_module_exports_as_a_whole() -> None:
+    files = {
+        "index.js": "module.exports = require('./lib/express');",
+        "lib/express.js": (
+            "var proto = require('./application');\nvar mixin = require('merge-descriptors');\n"
+            "exports = module.exports = createApplication;\n"
+            "function createApplication() {\n  var app = function (req, res) { app.handle(req, res); };\n"
+            "  mixin(app, proto, false);\n  return app;\n}"
+        ),
+        "lib/application.js": (
+            "var app = exports = module.exports = {};\n"
+            "app.handle = function () { this.use(); };\napp.use = function () {};"
+        ),
+        "examples/a/index.js": (
+            "var express = require('../..');\nvar app = module.exports = express();\napp.use();\n"
+            "function hidden(app) { app.use(); }"
+        ),
+    }
+    index = Index({path: READER.finish(path, read(text)) for path, text in files.items()})
+    assert index.calls["lib.express:createApplication"] == {"lib.application:app.handle"}
+    assert index.calls["examples.a:<module>"] == {"lib.express:createApplication", "lib.application:app.use"}
+    assert index.guessed == {("examples.a:hidden", "lib.application:app.use")}  # a parameter is never typed by its name
+
+
+def entries(source: str, path: str = "a.ts") -> dict[str, tuple[str, str] | None]:
+    record = READER.finish(path, read(source))
+    return {f.qual: f.entry for f in record.funcs}
+
+
+def test_router_prefixes_chains_and_middleware() -> None:
+    record = READER.finish(
+        "a.ts",
+        read(
+            "const router = express.Router();\n"
+            "router.get('/users', auth, list);\n"
+            "router.route('/x').get(one).post((req, res) => { save(); });\n"
+            "app.use('/api', router);\n"
+            "function list() {}\n"
+        ),
+    )
+    found = {f.qual: f.entry for f in record.funcs}
+    assert found["list"] == ("route", "GET /api/users")
+    assert found["POST /api/x"] == ("route", "POST /api/x")
+    assert [r[1] for r in record.routes] == ["GET /api/x"]
+    assert [c.name for c in next(f for f in record.funcs if f.qual == "POST /api/x").calls] == ["save"]
+
+
+def test_requests_name_the_route_they_call() -> None:
+    record = READER.finish(
+        "a.ts",
+        read(
+            "async function go(id) {\n"
+            "  await fetch('/x', { method: 'POST' });\n"
+            "  await axios.delete(`${API}/items/${id}`);\n"
+            "  await client.get({ url: '/api/v1/y' });\n"
+            "}\n"
+        ),
+    )
+    routes = [c.name for c in record.funcs[0].calls if c.kind == "route"]
+    assert routes == ["POST /x", "DELETE /items/{}", "GET /api/v1/y"]
+
+
+def test_pages_actions_commands_and_programs_are_entries() -> None:
+    assert entries('"use server";\nexport async function save() { db(); }')["save"] == ("route", "ACTION save")
+    assert entries('export const Route = createFileRoute("/login")({ component: Login });\nfunction Login() { go(); }')[
+        "Login"
+    ] == ("route", "GET /login")
+    assert entries(
+        "function App() { return <Route path='/a' element={<Home />} />; }\nfunction Home() { go(); }", "a.tsx"
+    )["Home"] == ("route", "GET /a")
+    assert entries("#!/usr/bin/env node\nrun();", "bin/tool.js")["<module>"] == ("command", "command tool")
+    assert entries("if (require.main === module) { run(); }")["<module>"] == ("main", "main")
+
+
+def test_jsdoc_types_and_globals() -> None:
+    record = read("class A {\n  /** @param {Svc} svc */\n  run(svc) { svc.go(); JSON.parse(x); }\n}\n")
+    calls = next(f for f in record.funcs if f.qual == "A.run")
+    assert calls.types == {"svc": "Svc"}
+    assert [(c.name, c.base) for c in calls.calls] == [("go", "svc")]  # JSON is the language's
+
+
+def test_test_folders_are_left_out() -> None:
+    assert READER.is_test("lib/__tests__/a.js") and READER.is_test("src/a.stories.tsx")
+    assert not READER.is_test("lib/testing-utils.js")

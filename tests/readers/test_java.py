@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from changemap.reader import Index
+from changemap.readers import finish
 from changemap.readers.base import Func, Record
 from changemap.readers.java import JavaReader
 
@@ -225,3 +226,85 @@ def test_linker_follows_calls_across_files() -> None:
         "com.acme.users.Audit:Audit.log",  # new Audit().log()
     }
     assert not index.guessed
+
+
+def test_chains_take_the_declared_return_type_and_var_takes_the_call() -> None:
+    found = funcs(
+        """
+        class A {
+            B make() { return null; }
+            void f() { make().go(); var x = make(); x.go(); new B().go(); }
+        }
+        """
+    )
+    assert found["A.make"].ret == "B"
+    assert ("attr", "go", "self.make()") in calls(found["A.f"])
+    assert ("attr", "go", "x") in calls(found["A.f"]) and found["A.f"].types["x"] == "=self.make()"
+
+
+def test_static_blocks_and_field_initialisers_are_a_function_of_their_own() -> None:
+    found = funcs(
+        """
+        class A {
+            static final Map<String, B> ALL = build();
+            static { register(); }
+            C c = new C();
+            void f() {}
+        }
+        """
+    )
+    assert set(found) == {"A.f", "A (static setup)", "A (field setup)"}
+    assert {c.name for c in found["A (static setup)"].calls} == {"build", "register"}
+
+
+def test_runners_and_functional_routes_are_entry_points() -> None:
+    record = read(
+        """
+        class App implements CommandLineRunner {
+            public void run(String... args) {}
+            RouterFunction<ServerResponse> routes(Handler h) {
+                return route().GET("/items", h::list).build();
+            }
+        }
+        """
+    )
+    assert {f.qual: f.entry for f in record.funcs}["App.run"] == ("command", "command App")
+    assert [(k, label, c.name) for k, label, c in record.routes] == [("route", "GET /items", "list")]
+
+
+def test_overloads_that_return_different_things_have_no_return_type() -> None:
+    found = funcs("class A { B tags() { return null; } A tags(int n) { return this; } C one() { return null; } }")
+    assert found["A.tags"].ret is None and found["A.one"].ret == "C"
+
+
+def test_a_long_builder_chain_is_followed_to_its_end() -> None:
+    steps = ".set()" * 30
+    path = "a/src/main/java/m/B.java"
+    use = "a/src/main/java/m/U.java"
+    index = Index(
+        {
+            path: finish(path, read("package m; class B { B set() { return this; } }")),
+            use: finish(use, read(f"package m; class U {{ void f() {{ new B(){steps}; }} }}")),
+        }
+    )
+    assert index.tally["m.U:U.f"].followed == 30 and index.tally["m.U:U.f"].guessed == 0
+
+
+def test_a_field_of_an_anonymous_class_is_typed() -> None:
+    found = funcs(
+        "class A { Object f() { return new Thing() { final AtomicLong n = make(); void g() { n.add(); } }; } }"
+    )
+    assert found["A.f"].types.get("n") == "AtomicLong"
+
+
+def test_calls_on_untyped_lambda_parameters_are_never_guessed() -> None:
+    path, use = "a/src/main/java/m/T.java", "a/src/main/java/m/U.java"
+    index = Index(
+        {
+            path: finish(path, read("package m; class T { void setPort(int p) {} }")),
+            use: finish(
+                use, read("package m; class U { void f(Hub h) { h.on(c -> c.setPort(1)); Foo.class.setPort(2); } }")
+            ),
+        }
+    )
+    assert index.tally["m.U:U.f"].guessed == 0 and index.tally["m.U:U.f"].missed == 1

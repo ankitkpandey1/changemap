@@ -64,11 +64,14 @@ def _sha(text: str) -> str:
     return hashlib.sha1(text.encode()).hexdigest()[:10]
 
 
+SCRIPTS = ("js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx")  # what a `<script src>` may load
+
+
 def _module(path: str) -> str:
     """'blog/post.html' is 'blog.post_html'; a script's 'static/app.js' is 'static.app'."""
     *folders, name = path.split("/")
     stem, dot, ext = name.rpartition(".")
-    name = stem if dot and ext.lower() in ("js", "mjs") else name.replace(".", "_")
+    name = stem if dot and ext.lower() in SCRIPTS else name.replace(".", "_")
     return ".".join(p.replace(".", "_") for p in [*folders, name] if p not in ("", ".", ".."))
 
 
@@ -308,6 +311,7 @@ class HtmlReader:
     extensions: tuple[str, ...] = (".html", ".htm", ".jinja", ".jinja2", ".njk")
     builtins: frozenset[str] = frozenset()
     exact_types = False
+    named_receivers = True
 
     def is_test(self, path: str) -> bool:
         *folders, name = path.split("/")

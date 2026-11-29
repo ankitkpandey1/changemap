@@ -74,17 +74,19 @@ def test_calls_and_types() -> None:
     """
     f = funcs(src)["S.run"]
     assert calls(f) == {
-        ("attr", "go", "self"), ("attr", "make", "self"), ("attr", "query", "db"), ("attr", "find", "svc"),
+        ("attr", "go", "self"), ("attr", "make", "self"), ("attr", "query", "self.db"), ("attr", "find", "svc"),
         ("attr", "start", "app"), ("attr", "build", "Repo"), ("attr", "save", "r"), ("attr", "help", "util"),
         ("attr", "all", "crate::users"), ("name", "plain", None),
     }  # fmt: skip
-    assert f.types == {"svc": "Svc", "app": "App", "Repo": "Repo", "r": "Repo"}  # `db` is a member of S
+    assert f.types == {"svc": "Svc", "app": "App", "r": "=Repo.build()"}  # `db` is a member of S
     assert read(src).members == {"S": {"db": "Db"}}
 
 
 def test_calls_in_closures_and_arguments_belong_to_the_function() -> None:
     f = funcs('fn f() { let c = |a: u8| inner(a); tokio::spawn(work(1)); println!("{}", hidden()); }')["f"]
-    assert calls(f) == {("name", "inner", None), ("attr", "spawn", "tokio"), ("name", "work", None)}
+    assert calls(f) == {
+        ("name", "inner", None), ("attr", "spawn", "tokio"), ("name", "work", None), ("name", "hidden", None),
+    }  # fmt: skip  # a macro's arguments are read too
 
 
 def test_functions_of_an_inline_module_call_each_other_by_name() -> None:
@@ -191,7 +193,7 @@ def test_module_name(path: str, module: str) -> None:
 
 @pytest.mark.parametrize(
     ("path", "test"),
-    [("tests/api.rs", True), ("crates/a/benches/b.rs", True), ("examples/x.rs", True), ("src/tests.rs", False)],
+    [("tests/api.rs", True), ("crates/a/benches/b.rs", True), ("examples/x.rs", False), ("src/tests.rs", False)],
 )
 def test_is_test(path: str, test: bool) -> None:
     assert READER.is_test(path) is test
@@ -228,3 +230,83 @@ def test_linker_follows_calls_across_files() -> None:
         "users.repo:Repo.open",  # Type::assoc()
     }
     assert not index.guessed
+
+
+def test_linker_follows_what_values_are_made_of() -> None:
+    files = {
+        "crates/app/src/lib.rs": "mod db;\nmod svc;\npub use db::Db;",
+        "crates/app/src/db.rs": """
+            pub struct Db { pool: Pool }
+            pub struct Conn;
+            impl Db { pub fn conn(&self) -> Option<Conn> { None } pub fn raw(&self) {} }
+            impl Conn { pub fn run(&self) {} }
+        """,
+        "crates/app/src/ext.rs": "use crate::Db;\nimpl Db { pub fn extra(&self) {} }",
+        "crates/app/src/svc.rs": """
+            use crate::Db;
+            mod raw;
+            struct Svc { db: Arc<Db>, jobs: Vec<Db> }
+            impl Svc {
+                fn go(&self) {
+                    if let Some(c) = self.db.conn() { c.run(); }
+                    self.db.extra();
+                    for d in &self.jobs { d.raw(); }
+                    let raw = self.db.clone();
+                    raw.raw();
+                    let t = std::time::Instant::now(); t.elapsed();
+                    tracing::Span::none();
+                }
+            }
+        """,
+    }
+    index = Index({path: READER.finish(path, read(src)) for path, src in files.items()})
+    assert index.calls["app.svc:Svc.go"] == {
+        "app.db:Db.conn",  # a field of `Arc<Db>`
+        "app.db:Conn.run",  # `Some(c)` of a returned `Option`
+        "app.ext:Db.extra",  # an `impl` in another file, a type re-exported by `lib.rs`
+        "app.db:Db.raw",  # a loop over a list of them, and a local that hides the module `raw`
+    }
+    assert not index.guessed
+
+
+def test_digest_ignores_comments_and_layout_but_not_strings() -> None:
+    def digest(source: str) -> str:
+        return funcs(source)["f"].digest
+
+    assert digest('fn f() { g("a // b"); /* x */ }') == digest('fn f() {\n    g("a // b");  // x\n}')
+    assert digest('fn f() { g("a  b"); }') != digest('fn f() { g("a b"); }')
+
+
+def test_routes_under_nest_and_scope_and_command_enums() -> None:
+    record = read(
+        """
+        fn app() -> Router {
+            Router::new().nest("/api", Router::new().route("/users", get(list))).route("/", get(home))
+        }
+        fn top() -> Router { Router::new().nest("/admin", admin()) }
+        fn admin() -> Router { Router::new().route("/keys", delete(wipe)) }
+        fn act() { App::new().service(web::scope("/v1").route("/y", web::get().to(why))) }
+        #[derive(Subcommand)]
+        enum Command { Check(CheckArgs), RunAll { x: u8 } }
+        fn dispatch(cmd: Command) {
+            match cmd { Command::Check(args) => check(args), Command::RunAll { x } => run_all(x) }
+        }
+        """
+    )
+    assert {label for kind, label, _ in record.routes if kind == "route"} == {
+        "GET /api/users", "GET /", "GET /v1/y", "DELETE /admin/keys"
+    }  # fmt: skip
+    assert {(label, call.name) for kind, label, call in record.routes if kind == "command"} == {
+        ("command check", "check"), ("command run-all", "run_all")
+    }  # fmt: skip
+
+
+def test_a_use_beside_its_mod_is_a_path_from_this_file() -> None:
+    files = {
+        "crates/a/src/lib.rs": "mod task;\npub use task::spawn;",
+        "crates/a/src/task.rs": "pub fn spawn() {}",
+        "crates/b/src/task.rs": "pub fn spawn() {}",
+        "examples/x.rs": "use a;\nfn main() { a::spawn(); }",
+    }
+    index = Index({path: READER.finish(path, read(src)) for path, src in files.items()})
+    assert index.calls["examples.x:main"] == {"a.task:spawn"}

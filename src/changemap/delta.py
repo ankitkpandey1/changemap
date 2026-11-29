@@ -8,17 +8,21 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any
 
-from changemap import naming, readers
+from changemap import flows, naming, readers
 from changemap.reader import Index, Tally
 from changemap.readers.base import Func
 from changemap.snapshot import Snapshot
 
 MAX_STEPS = 16  # a flow lists at most this many steps ...
 MAX_DEPTH = 4  # ... and goes at most this deep into the calls
+MAX_WALK = 5000  # calls followed while looking for the changed ones
 FLOW_ORDER = ["moved", "added", "removed", "touched"]
 LISTED_KINDS = ("route", "main", "command")  # entry points a person starts: listed when they reach changed code
 
+READER_SCOPE = "Counted over the calls inside the functions this map draws: those it lists and the steps of its flows."
+
 Data = dict[str, Any]
+Pairs = dict[tuple[str, str], set[tuple[str, str]]]
 
 
 def module_of(qual: str) -> str:
@@ -58,8 +62,8 @@ class Delta:
         files = [p for m in self.status for p in self._paths(m)]
         for snap in (base, head):
             snap.load_text(files)
-        (self.edges_before, self.guessed_before) = self._function_edges(self.b)
-        (self.edges_now, self.guessed_now) = self._function_edges(self.h)
+        (self.edges_before, self.guessed_before, self.refs_before) = self._function_edges(self.b)
+        (self.edges_now, self.guessed_now, self.refs_now) = self._function_edges(self.h)
         every = set(self.edges_before) | set(self.edges_now)
         self.keys = sorted(
             (
@@ -74,6 +78,7 @@ class Delta:
         self.nid = {n: f"n{i}" for i, n in enumerate(self.nodes)}
         self.edge_id = {k: f"e{i}" for i, k in enumerate(self.keys)}
         self.flow_functions: set[str] = set()  # functions that appear as steps of a flow
+        self.listed: set[tuple[bool, str]] = set()  # (exists now, qual) of each function the map lists
 
     def _paths(self, mod: str) -> list[str]:
         return [i.paths[mod] for i in (self.b, self.h) if mod in i.paths]
@@ -94,12 +99,12 @@ class Delta:
         """The box a module is drawn in: itself if it changed, else its top-level package."""
         return mod if mod in self.status else "pkg:" + naming.top(mod)
 
-    def _function_edges(
-        self, index: Index
-    ) -> tuple[dict[tuple[str, str], list[tuple[str, str]]], dict[tuple[str, str], set[tuple[str, str]]]]:
-        """Calls between boxes, with the (caller, callee) function pairs behind each arrow."""
+    def _function_edges(self, index: Index) -> tuple[dict[tuple[str, str], list[tuple[str, str]]], Pairs, Pairs]:
+        """Calls between boxes, with the (caller, callee) function pairs behind each arrow, and which of those
+        pairs were linked by method name only, and which only name the callee."""
         edges: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
         by_name: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+        named: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
         for caller, callees in index.calls.items():
             ma = module_of(caller)
             for callee in callees:
@@ -112,7 +117,9 @@ class Delta:
                     edges[(na, nb)].append(pair)
                     if (caller, callee) in index.guessed:
                         by_name[(na, nb)].add(pair)
-        return edges, by_name
+                    if (caller, callee) in index.refs:
+                        named[(na, nb)].add(pair)
+        return edges, by_name, named
 
     def _label(self, qual: str) -> str:
         return f"{naming.short(self._display(module_of(qual)))} · {func_of(qual)}"
@@ -139,6 +146,7 @@ class Delta:
             kind = "new" if not bf else "gone" if not hf else "sig" if bf.sig != hf.sig else "body"
             route = (self.h.entries.get(hq or "") or self.b.entries.get(bq or "") or (None, None))[1]
             side, qual = (self.h, hq) if hq else (self.b, bq or "")
+            self.listed.add((bool(hq), qual))
             src_before = self._source(self.base, bf, b_paths or "") if bf else None
             src_now = self._source(self.head, hf, h_paths or "") if hf else None
             fns.append(
@@ -158,16 +166,19 @@ class Delta:
                     "ch": self._calls_of(self.h, hq) if hq else [],
                     "missed": sorted(set(side.missed.get(qual, []))),
                     "guessed": sorted(self._label(t) for t in side.calls.get(qual, ()) if (qual, t) in side.guessed),
+                    "refs": sorted(self._label(t) for t in side.calls.get(qual, ()) if (qual, t) in side.refs),
                     "bstart": bf.start if bf and self.base.text(b_paths or "") is not None else None,
                     "bend": bf.end if bf and self.base.text(b_paths or "") is not None else None,
                     "hstart": hf.start if hf and self.head.text(h_paths or "") is not None else None,
                     "hend": hf.end if hf and self.head.text(h_paths or "") is not None else None,
                     "docs_only": readers.same_but_docs(h_paths or b_paths or "", src_before, src_now),
+                    "lines": flows.count_lines(bf, hf, src_before, src_now),
                 }
             )
         consts_before, consts_now = self.b.consts.get(mod, {}), self.h.consts.get(mod, {})
         return {
             "name": naming.short(self._display(mod)),
+            "module": mod,
             "leaf": naming.leaf(self._display(mod)),
             "group": self.labels[self._display(mod)],
             "file": h_paths or b_paths,
@@ -218,6 +229,7 @@ class Delta:
                 "before": sorted(set(self.edges_before.get(key, []))),
                 "now": sorted(set(self.edges_now.get(key, []))),
                 "guessed": sorted(self.guessed_before.get(key, set()) | self.guessed_now.get(key, set())),
+                "refs": sorted(self.refs_before.get(key, set()) | self.refs_now.get(key, set())),
             }
         return edges
 
@@ -289,47 +301,73 @@ class Delta:
         )
         return gone, new, touched
 
+    def _step(
+        self, index: Index, other: Index, qual: str, depth: int, guessed: bool = False, named: bool = False
+    ) -> Data:
+        """One step of a flow: the function `qual` as `index` has it, compared with `other`."""
+        mod = module_of(qual)
+        box = self.node(mod)
+        if qual not in other.defs:
+            state = "only"
+        else:
+            state = "same" if other.defs[qual].digest == index.defs[qual].digest else "changed"
+        step = {
+            "id": qual,
+            "m": self.nid.get(box),
+            "mod": naming.short(self._display(mod)) if mod in self.status else box[4:],
+            "fn": func_of(qual),
+            "d": depth,
+            "st": state,
+        }
+        if guessed:
+            step["g"] = True
+        if named:
+            step["r"] = True
+        return step
+
     def _steps(self, index: Index, other: Index, start: str) -> list[Data]:
-        """What an entry point runs, in the order its calls are written. Depth first, each once."""
-        out: list[Data] = []
-        seen: set[str] = set()
+        """What an entry point runs, in the order its calls are written. Depth first, each once.
 
-        def walk(qual: str, depth: int, guessed: bool = False) -> None:
-            if qual in seen or len(out) >= MAX_STEPS or depth > MAX_DEPTH:
+        Past MAX_STEPS, the steps that are changed (and the calls that lead to them) are kept first,
+        then the rest in written order: a command's first branches do not use up the room.
+        """
+        seen: dict[str, tuple[int, bool, bool, str]] = {}  # in walk order: depth, guessed, named, caller
+
+        def walk(qual: str, depth: int, caller: str, guessed: bool = False, named: bool = False) -> None:
+            if qual in seen or len(seen) >= MAX_WALK or depth > MAX_DEPTH:
                 return
-            seen.add(qual)
-            self.flow_functions.add(qual)
-            mod = module_of(qual)
-            box = self.node(mod)
-            if qual not in other.defs:
-                state = "only"
-            else:
-                state = "same" if other.defs[qual].digest == index.defs[qual].digest else "changed"
-            step = {
-                "m": self.nid.get(box),
-                "mod": naming.short(self._display(mod)) if mod in self.status else box[4:],
-                "fn": func_of(qual),
-                "d": depth,
-                "st": state,
-            }
-            if guessed:
-                step["g"] = True
-            out.append(step)
+            seen[qual] = (depth, guessed, named, caller)
             for _, callee in sorted(set(index.ordered.get(qual, ()))):
-                walk(callee, depth + 1, (qual, callee) in index.guessed)
+                walk(callee, depth + 1, qual, (qual, callee) in index.guessed, (qual, callee) in index.refs)
 
-        walk(start, 0)
+        walk(start, 0, "")
+        keep = list(seen)
+        if len(keep) > MAX_STEPS:
+            mine = {q for q in seen if q not in other.defs or other.defs[q].digest != index.defs[q].digest}
+            for q in sorted(mine):  # the calls that lead to a changed step
+                while q := seen[q][3]:
+                    mine.add(q)
+            wanted = [q for q in seen if q in mine][: 3 * MAX_STEPS]
+            for q in seen:
+                if len(wanted) >= MAX_STEPS:
+                    break
+                if q not in wanted and (not seen[q][3] or seen[q][3] in wanted):
+                    wanted.append(q)
+            keep = [q for q in seen if q in set(wanted)]
+        out = []
+        for qual in keep:
+            depth, guessed, named, _ = seen[qual]
+            self.flow_functions.add(qual)
+            out.append(self._step(index, other, qual, depth, guessed, named))
         return out
 
     def _flow_keys(self, index: Index) -> dict[str, str]:
-        """The entry points of a commit by label. A route's label says which route it is; the label of
-        another kind (`main` of two programs) is shared, so it gets the module: "main · app.cli"."""
-        count = Counter(label for kind, label in index.entries.values() if kind != "route")
+        """The entry points of a commit by label. Two entry points that share a label (`main` of two programs,
+        a route that two servers each handle) get the module: "main · app.cli"."""
+        count = Counter(label for _, label in index.entries.values())
         return {
-            label
-            if kind == "route" or count[label] == 1
-            else f"{label} · {naming.short(self._display(module_of(q)))}": q
-            for q, (kind, label) in index.entries.items()
+            label if count[label] == 1 else f"{label} · {naming.short(self._display(module_of(q)))}": q
+            for q, (_, label) in index.entries.items()
         }
 
     def flows(self) -> list[Data]:
@@ -348,30 +386,38 @@ class Delta:
         return sorted(out, key=lambda f: (FLOW_ORDER.index(f["state"]), -len(f["before"]) - len(f["now"]), f["label"]))
 
     def reader_totals(self) -> Tally:
-        """How the calls were linked, counting only calls inside functions the page draws.
+        """How the calls were linked, counting only calls made by the functions the map draws.
 
-        A function that exists now is counted as it is now; a deleted one as it was before.
+        Those are the functions it lists (new, changed or deleted ones of the changed modules) and the
+        steps of its flows; call `modules()` and `flows()` first. A function that exists now is counted
+        as it is now; a deleted one as it was before. Unchanged functions that the map does not draw are
+        not counted, so followed + guessed + missed is the number of counted calls inside the drawn ones.
         """
-        drawn = set(self.flow_functions)
-        for mod in self.status:
-            drawn.update(self.b.by_module.get(mod, ()), self.h.by_module.get(mod, ()))
         total = Tally()
-        for qual in drawn:
-            index = self.h if qual in self.h.defs else self.b
-            total = total.plus(index.tally.get(qual, Tally()))
+        drawn = self.listed | {(qual in self.h.defs, qual) for qual in self.flow_functions}
+        for now, qual in drawn:
+            total = total.plus((self.h if now else self.b).tally.get(qual, Tally()))
         return total
 
 
-def build(base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: int = 0) -> Data:
+def build(
+    base: Snapshot,
+    head: Snapshot,
+    title: str,
+    repo_url: str,
+    skipped: list[dict[str, str]] | None = None,
+    agent: flows.Agent | None = None,
+) -> Data:
     """The data the page draws for the change from `base` to `head`.
 
-    `skipped` is how many source files could not be read; it is only added when not zero.
+    `skipped` lists the source files that were not read, each as {path, why}; it is only added when there are some.
+    `agent` is the flows an agent wrote (see flows.py); they are checked and put before the computed ones.
     """
     delta = Delta(base, head)
-    mods = delta.modules()
+    mods = delta.modules()  # first: it lists the functions the totals count
     edges = delta.links()
     gone, new, touched = delta.routes()
-    flows = delta.flows()
+    entry = delta.flows()
     totals = delta.reader_totals()
     data: Data = {
         "mods": mods,
@@ -383,17 +429,19 @@ def build(base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: in
         "bsha": base.sha,
         "hsha": head.sha,
         "hidden": delta.hidden,
-        "flows": flows,
         "reader": {
+            "scope": READER_SCOPE,
             "followed": totals.followed,
             "guessed": totals.guessed,
             "missed": totals.missed,
+            "refs": totals.refs,
             "languages": [
                 r.language for r in readers.READERS if r.language in {*base.index.languages, *head.index.languages}
             ],
         },
         "counts": {k: sum(1 for v in delta.status.values() if v == k) for k in ("new", "gone", "changed")},
         "title": title,
+        **flows.arrange(delta, mods, entry, agent),
     }
     if skipped:
         data["skipped"] = skipped

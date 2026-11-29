@@ -84,7 +84,7 @@ void Box::next() {}
     assert ("name", "go2", None) in got  # `util` is a namespace: lower case, no class of that name
     assert ("attr", "make", "Other") in got
     assert ("attr", "f", "a") in got
-    assert ("attr", "g", "p") in got
+    assert ("attr", "g", "p->") in got  # `->` is kept: the linker may look through a smart pointer
     assert ("attr", "h", "self") in got
     assert ("attr", "next", "self") in got  # `next()` names a method of the class: it is `this->next()`
     assert ("name", "go", None) in got
@@ -134,7 +134,7 @@ int main() { signal(SIGINT, onsig); std::thread t(worker, 1); svr.Get("/hi", hel
     assert found["onsig"].entry == ("task", "signal SIGINT")
     assert found["worker"].entry == ("task", "thread worker")
     assert found["hello"].entry == ("route", "GET /hi")
-    assert ("name", "onsig", None) in calls("void f() { signal(SIGINT, onsig); }", "f")
+    assert ("ref", "onsig", None) in calls("void f() { signal(SIGINT, onsig); }", "f")
 
 
 def test_consts() -> None:
@@ -173,11 +173,104 @@ def test_bad_input_does_not_raise(source: bytes) -> None:
     assert parse_source(source) is not None
 
 
+NASTY = [
+    [
+        "#define DEFINE_OPS(n) static const struct ops n = { .read = n##_read, [2] = f }",
+        "DEFINE_OPS(a);",
+        "SYSCALL_DEFINE3(x, int, a, int, b) { return a; }",
+    ],
+    [
+        "int f(a, b) int a; char *b; { return a; }",
+        "int (*g(int x))(int) { return 0; }",
+        "int (*h)(int) = 0;",
+    ],
+    [
+        "#if A",
+        "void f() {",
+        "#elif B",
+        "void g() {",
+        "#else",
+        "int h() {",
+        "#endif",
+        "}",
+    ],
+    [
+        "template <class T, int N = 3> struct S { template <class U> auto f(U u) -> decltype(u) { return u; } };",
+        "template <> void S<int>::g() {}",
+    ],
+    [
+        "struct P { P operator+(const P&) const; operator bool() const { return true; }",
+        "P& operator()(int) = delete; };",
+        "void* operator new(size_t) { return 0; }",
+    ],
+    [
+        "namespace { struct { int a; } x; void f() {} }",
+        "struct { int (*cb)(int); } t = { .cb = f };",
+        "static void (*const tbl[])(void) = { f, g };",
+    ],
+    [
+        "auto l = [](int a) { return [=](int b) { return a + b; }; };",
+        "void f() { auto g = [this, &x = y]() mutable noexcept -> int { return 1; }; }",
+    ],
+    [
+        "[[nodiscard]] __attribute__((noreturn)) static inline void f(void)",
+        '__attribute__((cold)) { __asm__ volatile("nop"); }',
+        "int x __attribute__((aligned(8)));",
+    ],
+    [
+        "struct s a = { .x = 1, .y = { [0] = 2 } };",
+        "int f(void) { return ({ int t = 1; t; }) + (int)sizeof(struct s) + typeof(a.x) {0}; }",
+    ],
+    [
+        'extern "C" { void f(void) {} }',
+        'extern "C" void g(void) {}',
+        'extern "C++" { namespace n { void h() {} } }',
+    ],
+    [
+        "void f() try { g(); } catch (...) { h(); }",
+        "A::A() try : B(1) {} catch (...) {}",
+        "void A::~A() {}",
+    ],
+    [
+        "class A final : public B<int>, virtual C { using B::f; friend void g(); A() = default;",
+        "~A() override = default; };",
+    ],
+    [
+        "typedef struct { int (*fn)(void); } T;",
+        "enum class E : int { a, b };",
+        "using F = void (*)(int);",
+        "void (*signal(int, void (*)(int)))(int);",
+    ],
+    [
+        "int main(void) { for (;;) { switch (x) { case 1: goto out; default: break; } } out: return 0; }",
+    ],
+    [
+        "void f() { a->b->c.d(e)->f(g)(h); (*p)(1); ((void (*)(int))q)(2); x.template y<int>(); T::template z<1>(); }",
+    ],
+    [
+        "concept C = requires(T t) { t.f(); };",
+        "template <C T> void f(T) requires true {}",
+        "co_await x; co_return;",
+    ],
+    [
+        "#define X(a) a",
+        "X(void f() {})",
+        "void (g)(void) {}",
+        "int (h)(int) { return 1; }",
+    ],
+]
+
+
+@pytest.mark.parametrize("source", NASTY)
+def test_nasty_sources_do_not_raise(source: list[str]) -> None:
+    parse_source("\n".join(source).encode())  # every shape of declarator, macro and extension: the reader never raises
+
+
 @pytest.fixture
 def project():  # type: ignore[no-untyped-def]
     def build(files: dict[str, str]) -> Index:
         records = {p: parse_source(s.encode()) for p, s in files.items()}
-        return Index({p: r for p, r in records.items() if r})
+        return Index({p: READER.finish(p, r) for p, r in records.items() if r})
 
     return build
 
@@ -202,3 +295,93 @@ def test_linker_follows_a_call_to_a_method_declared_in_a_header(project) -> None
         }
     )
     assert index.tally["app.main:main"].followed >= 1
+
+
+def test_linker_does_not_follow_a_static_function_of_another_file(project) -> None:  # type: ignore[no-untyped-def]
+    index = project(
+        {
+            "common.h": "static inline int twice(int x) { return 2 * x; }\n",
+            "a.c": '#include "common.h"\nstatic void on_connect(void) {}\n'
+            "int a(void) { on_connect(); return twice(1); }\n",
+            "b.c": '#include "common.h"\nint b(void) { on_connect(); return twice(2); }\n',
+        }
+    )
+    assert index.calls["a:a"] == {"a:on_connect", "common_h:twice"}  # its own file's static, and a header's
+    assert index.calls["b:b"] == {"common_h:twice"}  # `on_connect` there is something else
+
+
+def test_linker_follows_chains_and_return_types(project) -> None:  # type: ignore[no-untyped-def]
+    index = project(
+        {
+            "a.cpp": "class Cfg { public: Cfg& set(int v); int build(); };\n"
+            "Cfg make();\nCfg make() { return Cfg(); }\n"
+            "template <class T> class Ptr { public: T* operator->(); int get() { return 0; } };\n"
+            "class Node { public: int size(); Ptr<Node> next() const; Ptr<Node> head_; };\n"
+            "int Cfg::build() { return 1; }\nCfg& Cfg::set(int v) { return *this; }\n"
+            "int Node::size() { return 0; }\nPtr<Node> Node::next() const { return head_; }\n"
+            "int run(Node& n) { auto c = make(); n.next()->size(); n.head_->size(); n.head_.get();"
+            " return c.set(1).set(2).build(); }\n"
+            "using Alias = Cfg;\nint viaAlias(Alias a) { return a.build(); }\n"
+            "template <class D> int fromBase(D* d) { d->go(); return 0; }\n"
+        }
+    )
+    assert index.calls["a:run"] >= {"a:Cfg.set", "a:Cfg.build", "a:Node.size", "a:Ptr.get"}
+    assert index.calls["a:viaAlias"] == {"a:Cfg.build"}
+    assert index.tally["a:fromBase"].total == 0  # `D` is a template parameter, not a library class
+
+
+def test_functions_named_but_not_called_are_references() -> None:
+    got = calls(
+        "void f(int cb, Ops* o) { run(1, handler, &Box::step, cb, LIMIT); o->read = reader; x = (void*)other; }", "f"
+    )
+    assert [c for c in got if c[0] == "ref"] == [
+        ("ref", "handler", None),
+        ("ref", "step", "Box"),
+        ("ref", "reader", None),
+        ("ref", "other", None),
+    ]  # fmt: skip  (`cb` is a parameter, LIMIT is a constant)
+
+
+def test_a_table_of_functions_is_a_function_that_refers_to_each() -> None:
+    record = parse_source(
+        b"static const struct ops fops = { .read = rd, .write = &wr, .flags = F_X };\n"
+        b'struct cmd table[] = { {"get", getCommand, 2}, {MAKE("set", 1, setCommand), .args = A} };\n'
+        b"int ints[] = { 1, 2 };\n"
+    )
+    assert record is not None
+    found = {f.qual: f for f in record.funcs}
+    assert set(found) == {"fops", "table"}
+    assert [c.name for c in found["fops"].calls] == ["rd", "wr"]
+    assert found["fops"].shown == "static const struct ops fops"
+    assert {(kind, label, call.name) for kind, label, call in record.routes} == {
+        ("command", "get", "getCommand"), ("command", "set", "setCommand"),
+    }  # fmt: skip
+
+
+def test_entry_macros_syscalls_and_grpc_methods() -> None:
+    record = parse_source(
+        b"static int ext4_init(void) { return 0; }\nmodule_init(ext4_init);\nmodule_exit(ext4_exit);\n"
+        b"SYSCALL_DEFINE3(read, unsigned int, fd, char *, buf, size_t, n) { return 0; }\n"
+        b"class Impl final : public Greeter::Service {\n"
+        b"  Status Say(ServerContext* c, const R* r, S* s) override { return {}; }\n};\n"
+    )
+    assert record is not None
+    found = {f.qual: f for f in record.funcs}
+    assert found["ext4_init"].entry == ("main", "module_init")
+    assert found["sys_read"].entry == ("command", "syscall read")
+    assert found["Impl.Say"].entry == ("route", "RPC /Greeter/Say")
+    assert [(k, label, c.name) for k, label, c in record.routes] == [("task", "module_exit", "ext4_exit")]
+
+
+def test_linker_follows_a_reference_and_registers_the_entry_in_another_file(project) -> None:  # type: ignore[no-untyped-def]
+    index = project(
+        {
+            "src/server.h": "void getCommand(int c);\n",
+            "src/t_string.c": '#include "server.h"\nvoid getCommand(int c) {}\n',
+            "src/commands.def": 'struct cmd t[] = { {"get", getCommand, 2} };\n',
+            "src/server.c": '#include "server.h"\nvoid run(void (*cb)(int)) { cb(1); }\n'
+            "void start(void) { run(getCommand); }\n",
+        }
+    )
+    assert index.entries["src.t_string:getCommand"] == ("command", "get")
+    assert index.calls["src.server:start"] >= {"src.t_string:getCommand"}

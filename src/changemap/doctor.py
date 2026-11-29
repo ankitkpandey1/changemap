@@ -9,7 +9,7 @@ import tempfile
 from importlib import resources
 
 from changemap import __version__, remote
-from changemap.cache import cache_dir
+from changemap.cache import Cache, cache_dir, cache_file
 from changemap.errors import ChangemapError
 from changemap.git import run
 
@@ -70,7 +70,24 @@ def _cache_problem() -> str:
     return ""
 
 
-def report(paths: bool = True) -> tuple[str, bool]:
+def _cache(clear: bool, paths: bool) -> str:
+    """Where the parsed-file cache is, how big, and that it was cleared if it was."""
+    path = cache_file()
+    shown = str(path) if paths else "the parsed-file cache"
+    if not path.exists():
+        return f"{shown} (empty)"
+    cache = Cache()
+    try:
+        if clear:
+            cache.clear()
+        size, count = cache.size(), cache.count()
+    finally:
+        cache.close()
+    state = "cleared" if clear else f"{size / 1_000_000:.0f} MB, {count:,} files read"
+    return f"{shown} ({state}; `changemap doctor --clear-cache` empties it)"
+
+
+def report(paths: bool = True, clear_cache: bool = False) -> tuple[str, bool]:
     """The text `doctor` prints, and whether everything needed is there. `paths=False` leaves folder names out."""
     git, gh, size = _version("git"), _version("gh"), _page_size()
     missing, unwritable = _missing_grammars(), _cache_problem()
@@ -106,6 +123,7 @@ def report(paths: bool = True) -> tuple[str, bool]:
             "remotes",
             f"{count} kept, {used / 1_000_000:.1f} MB{where_kept}, deleted after {remote.CACHE_DAYS} days unused",
         ),
+        ("parsed", _cache(clear_cache, paths)),
     ]
     text = "\n".join(f"{name:<10}{value}" for name, value in rows)
     if fixes:

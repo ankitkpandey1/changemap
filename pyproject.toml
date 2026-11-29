@@ -10,21 +10,33 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-authors = [{ name = "The changemap authors" }]
+authors = [{ name = "ankitkpandey1" }]
 keywords = [
     "pull request",
+    "pull request review",
     "code review",
-    "call graph",
-    "diff",
-    "visualization",
     "ai code review",
+    "ai generated code",
+    "call graph",
+    "call graph diff",
+    "diff",
+    "code visualization",
+    "pr visualization",
     "architecture map",
+    "tree-sitter",
+    "static analysis",
+    "claude code",
+    "codex",
+    "cursor",
+    "github copilot",
     "agent skill",
+    "offline",
 ]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Developers",
+    "Natural Language :: English",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
@@ -33,8 +45,10 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Implementation :: CPython",
     "Topic :: Software Development :: Quality Assurance",
     "Topic :: Software Development :: Version Control :: Git",
+    "Topic :: Utilities",
     "Typing :: Typed",
 ]
 # Each grammar is a wheel of its own, built against the stable ABI, so it works on every Python from 3.10.
@@ -53,7 +67,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13"]
+dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.8", "mypy>=1.13"]
 
 [project.urls]
 Homepage = "https://github.com/ankitkpandey1/changemap"

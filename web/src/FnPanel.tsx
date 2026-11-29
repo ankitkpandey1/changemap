@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Bot, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink } from "lucide-react";
 import { Code, Diff } from "./Diff";
-import { CallList, Crumbs, Tabs, Tag, type Props } from "./common";
+import { CallList, Crumbs, ROOT, Tabs, Tag, trail, type Props } from "./common";
+import { TestFiles } from "./Extras";
+import { CallLinks, rememberPlace, restorePlace, written, type CallLink } from "./links";
 import { allCalls, changedFns } from "./model";
+import { flowsAt, stepFrom, stopsOf } from "./nav";
+import { agentPrompt } from "./prompt";
 import { fnSource, startLine, type Side } from "./source";
-import { WORD, type Data, type Fn, type Mod, type View } from "./types";
+import { WORD, type Data, type Fn, type Mod, type Stop, type View } from "./types";
 
 function Source({ data, side, file, line }: { data: Data; side: "before" | "now"; file: string | null; line: number | null }) {
   if (!data.repo || !file) return null;
@@ -118,17 +122,242 @@ export function Signature({ f }: { f: Fn }) {
   );
 }
 
-export function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; index: number } }) {
+/** Where in a flow the reader is: Previous and Next move along it, and the map moves with them. */
+function StopBar({ data, flow, stop, mode, go }: { data: Data; flow: number; stop: Stop; mode: Props["mode"]; go: Props["go"] }) {
+  const list = stopsOf(data, flow, mode);
+  const at = list.findIndex((w) => w.stop.side === stop.side && w.stop.n === stop.n);
+  const view: View = { kind: "flow", index: flow, stop };
+  const [prev, next] = [stepFrom(data, view, mode, -1), stepFrom(data, view, mode, 1)];
+  const f = data.flows![flow];
+  return (
+    <div className="walk" role="group" aria-label="Walk this flow">
+      <button className="btn" disabled={!prev} onClick={() => prev && go(prev)} title="Previous step (p)">
+        <ChevronLeft size={14} aria-hidden="true" /> Previous
+      </button>
+      <span className="mut small">
+        Step {stop.n} of {f[stop.side].length}
+        {at >= 0 && list.length !== f[stop.side].length ? ` · changed function ${at + 1} of ${list.length}` : ""}
+      </span>
+      <button className="btn" disabled={!next} onClick={() => next && go(next)} title="Next step (n)">
+        Next <ChevronRight size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+/** Where a call to a function goes: its step in the flow being walked, else its own page. */
+function target(data: Data, mod: string, fn: string, flow: { index: number; stop: Stop } | undefined, mode: Props["mode"]): View {
+  const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
+  const at = flow ? stopsOf(data, flow.index, mode).find((w) => w.step.m === mod && w.step.fn === fn) : undefined;
+  if (flow && at) return { kind: "flow", index: flow.index, stop: at.stop };
+  return index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod };
+}
+
+/** The calls written in a function's code that go to a function of the map, by the name the code uses. A name two callees share is left out: nothing is linked by guess. */
+export function callLinks(
+  data: Data,
+  id: string,
+  name: string,
+  flow: { index: number; stop: Stop } | undefined,
+  mode: Props["mode"],
+  run: (v: View, m: string, f: string) => void,
+): Map<string, CallLink> {
+  const steps = flow ? data.flows![flow.index][flow.stop.side] : [];
+  const list = flow ? stopsOf(data, flow.index, mode) : [];
+  const at = flow ? list.findIndex((w) => w.stop.side === flow.stop.side && w.stop.n === flow.stop.n) : -1;
+  const after = at >= 0 ? list[at + 1]?.step : undefined;
+  const out = new Map<string, CallLink>();
+  const bad = new Set<string>();
+  const seen = new Map<string, string>();
+  for (const c of allCalls(data)) {
+    if (c.a !== id || c.fa !== name || c.ref || (c.b === id && c.fb === name) || !data.mods[c.b]) continue;
+    const key = written(c.fb);
+    const here = `${c.b}\0${c.fb}`;
+    if (seen.has(key) && seen.get(key) !== here) bad.add(key);
+    seen.set(key, here);
+    const n = steps.findIndex((s) => s.m === c.b && s.fn === c.fb);
+    out.set(key, {
+      title: `${data.mods[c.b].name} · ${c.fb}${n >= 0 ? ` (step ${n + 1})` : ""}`,
+      step: n >= 0 ? n + 1 : undefined,
+      next: n >= 0 && ((!!after && after.m === c.b && after.fn === c.fb) || (!!flow && n + 1 === flow.stop.n + 1)),
+      run: () => run(target(data, c.b, c.fb, flow, mode), c.b, c.fb),
+    });
+  }
+  for (const k of bad) out.delete(k);
+  return out;
+}
+
+/** At the top of the code: which step called this one, and on which line of its code. */
+function ReachedFrom({ data, id, name, flow, mode, go }: { data: Data; id: string; name: string; flow: { index: number; stop: Stop }; mode: Props["mode"]; go: Props["go"] }) {
+  const steps = data.flows![flow.index][flow.stop.side];
+  const me = flow.stop.n - 1;
+  let j = me - 1;
+  while (j >= 0 && steps[j].d >= steps[me].d) j--;
+  const from = j >= 0 && steps[me].d > 0 ? steps[j] : null;
+  if (!from || !from.m) return null;
+  const pm = data.mods[from.m];
+  const pf = pm?.fns.find((x) => x.name === from.fn);
+  const side: Side = flow.stop.side === "before" ? "before" : "now";
+  const text = pf ? fnSource(pm, pf, side) : null;
+  const k = text ? text.split("\n").findIndex((l) => new RegExp(`\\b${written(name)}\\s*\\(`).test(l)) : -1;
+  const line = pf && k >= 0 ? startLine(pm, pf, side) + k : null;
+  void id;
+  return (
+    <p className="reached-from">
+      Reached from{" "}
+      <button className="linkish" onClick={() => go(target(data, from.m!, from.fn, flow, mode))}>
+        step {j + 1}
+        {line ? `, line ${line}` : ""}: <code>{from.fn}</code>
+      </button>
+    </p>
+  );
+}
+
+/** Where the flow goes from this function, and who calls it, as names that can be clicked. */
+function NextCalls({ data, id, name, flow, mode, go }: { data: Data; id: string; name: string; flow?: { index: number; stop: Stop }; mode: Props["mode"]; go: Props["go"] }) {
+  const stops = flow ? stopsOf(data, flow.index, mode) : [];
+  const to = (mod: string, fn: string): View => {
+    const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
+    const at = stops.find((w) => w.step.m === mod && w.step.fn === fn);
+    if (flow && at) return { kind: "flow", index: flow.index, stop: at.stop };
+    return index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod };
+  };
+  const all = allCalls(data);
+  const pick = (list: typeof all, side: "a" | "b") => {
+    const seen = new Set<string>();
+    return list.filter((c) => {
+      const k = side === "a" ? `${c.a}:${c.fa}` : `${c.b}:${c.fb}`;
+      return c.when !== "before" && !seen.has(k) && !!seen.add(k);
+    });
+  };
+  // the calls that are steps of the flow come first, in step order; then the rest
+  const rank = (c: (typeof all)[number]) => {
+    const i = stops.findIndex((w) => w.step.m === c.b && w.step.fn === c.fb);
+    return i < 0 ? 1e6 : i;
+  };
+  const next = pick(
+    all.filter((c) => c.a === id && c.fa === name && !(c.b === id && c.fb === name)).sort((x, y) => rank(x) - rank(y)),
+    "b",
+  );
+  const from = pick(
+    all.filter((c) => c.b === id && c.fb === name && !(c.a === id && c.fa === name)),
+    "a",
+  );
+  const links = (list: typeof all, side: "a" | "b") =>
+    list.slice(0, 8).map((c, i) => {
+      const [m, f] = side === "a" ? [c.a, c.fa] : [c.b, c.fb];
+      return (
+        <span key={m + f}>
+          {i > 0 && ", "}
+          <button className="linkish" onClick={() => go(to(m, f))} title={data.mods[m].name}>
+            <code>{f}</code>
+          </button>
+        </span>
+      );
+    });
+  if (!next.length && !from.length) return null;
+  return (
+    <div className="next-calls">
+      {next.length > 0 && (
+        <p>
+          <b>Calls next:</b> {links(next, "b")}
+          {next.length > 8 && <span className="mut small"> and {next.length - 8} more, listed below</span>}
+        </p>
+      )}
+      {from.length > 0 && (
+        <p>
+          <b>Called by:</b> {links(from, "a")}
+          {from.length > 8 && <span className="mut small"> and {from.length - 8} more, listed below</span>}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The flows a function is on, each one a click back to the flow at this function. */
+function OnFlows({ data, id, name, now, go }: { data: Data; id: string; name: string; now: number | null; go: Props["go"] }) {
+  const list = flowsAt(data, id, name);
+  if (!list.length) return <p className="mut small on-flows">Not on any flow: nothing that runs from an entry point or from another changed function reaches it.</p>;
+  return (
+    <p className="on-flows">
+      <span className="mut small">{list.length === 1 ? "On this flow:" : `On ${list.length} flows:`}</span>
+      {list.slice(0, 8).map((x) => {
+        const f = data.flows![x.index];
+        return (
+          <button
+            key={x.index}
+            className={`chip${x.index === now ? " here" : ""}`}
+            aria-current={x.index === now ? "true" : undefined}
+            onClick={() => go({ kind: "flow", index: x.index, stop: x.stop })}
+          >
+            {f.by === "agent" && <Bot size={12} aria-hidden="true" />}
+            <span className="chip-text">{f.label}</span>
+            <span className="mut"> · step {x.stop.n}</span>
+          </button>
+        );
+      })}
+      {list.length > 8 && <span className="mut small">and {list.length - 8} more</span>}
+    </p>
+  );
+}
+
+/** Copies plain text for an AI agent: what to explain, where it is, and what is around it. No model is called here. */
+function CopyPrompt({ data, id, index, reached }: { data: Data; id: string; index: number; reached?: { title: string; step: number; of: number } }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const text = agentPrompt(data, id, index, reached);
+  return (
+    <>
+      <button
+        className="btn"
+        onClick={() =>
+          navigator.clipboard.writeText(text).then(
+            () => setState("copied"),
+            () => setState("failed"),
+          )
+        }
+        title="Copies a text that tells an AI agent which function to explain, where it is, and what calls it. Nothing is sent."
+      >
+        <ClipboardCopy size={14} aria-hidden="true" /> {state === "copied" ? "Copied" : "Copy prompt for an agent"}
+      </button>
+      {state === "failed" && <span className="mut small"> The browser did not allow copying. Select the text in the box below.</span>}
+      {state === "failed" && <textarea className="prompt-text" readOnly rows={8} value={text} onFocus={(e) => e.currentTarget.select()} />}
+    </>
+  );
+}
+
+export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { kind: "fn"; id: string; index: number }; flow?: { index: number; stop: Stop } }) {
   const m = data.mods[view.id];
   const f = m.fns[view.index];
+  const links = useMemo(
+    () =>
+      callLinks(data, view.id, f.name, flow, mode, (v) => {
+        rememberPlace();
+        go(v);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, view.id, f.name, flow?.index, flow?.stop.side, flow?.stop.n, mode],
+  );
+  useEffect(restorePlace, [view.id, view.index, flow?.stop.n]);
   const calls = allCalls(data);
+  const into = calls.filter((c) => !c.ref && c.b === view.id && c.fb === f.name);
+  const out = calls.filter((c) => !c.ref && c.a === view.id && c.fa === f.name);
+  const intoRefs = calls.filter((c) => c.ref && c.b === view.id && c.fb === f.name);
+  const outRefs = calls.filter((c) => c.ref && c.a === view.id && c.fa === f.name);
   return (
     <>
       <Crumbs
         go={go}
-        items={[["All packages", { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, { kind: "mod", id: view.id }], [f.name, null]]}
+        items={
+          flow
+            ? [
+                [ROOT, { kind: "overview" }],
+                [data.flows![flow.index].label, { kind: "flow", index: flow.index }],
+                [`Step ${flow.stop.n}: ${f.name}`, null],
+              ]
+            : trail(data, lens, view.id, f.name)
+        }
       />
-      <Walk data={data} view={view} go={go} />
+      {flow ? <StopBar data={data} flow={flow.index} stop={flow.stop} mode={mode} go={go} /> : <Walk data={data} view={view} go={go} />}
       <h2>
         <code>{f.name}</code>
       </h2>
@@ -136,8 +365,22 @@ export function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: str
         <Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments changed" : WORD[f.kind]}</Tag> {f.route && <span className="route">{f.route}</span>}{" "}
         <span className="mut small">in {m.name}</span>
       </p>
+      <NextCalls data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />
+      <OnFlows data={data} id={view.id} name={f.name} now={flow?.index ?? null} go={go} />
+      <TestFiles data={data} mod={view.id} name={f.name} />
       <Signature f={f} />
-      <FnCode key={view.id + view.index} m={m} f={f} />
+      {flow && <ReachedFrom data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />}
+      <CallLinks.Provider value={links}>
+        <FnCode key={view.id + view.index} m={m} f={f} />
+      </CallLinks.Provider>
+      <p className="srcs">
+        <CopyPrompt
+          data={data}
+          id={view.id}
+          index={view.index}
+          reached={flow ? { title: data.flows![flow.index].label, step: flow.stop.n, of: data.flows![flow.index][flow.stop.side].length } : undefined}
+        />
+      </p>
       <p className="srcs">
         {f.kind !== "new" && <Source data={data} side="before" file={m.file} line={f.bline} />}
         {f.kind !== "gone" && <Source data={data} side="now" file={m.file} line={f.hline} />}
@@ -148,9 +391,31 @@ export function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: str
           Run by the framework for <span className="route">{f.route}</span>.
         </p>
       )}
-      {(!f.route || calls.some((c) => c.b === view.id && c.fb === f.name)) && <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.fb === f.name)} side="a" go={go} />}
+      {(!f.route || into.length > 0) && <CallList data={data} calls={into} side="a" go={go} />}
       <h3>Calls</h3>
-      <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.fa === f.name)} side="b" go={go} />
+      <CallList data={data} calls={out} side="b" go={go} />
+      {(intoRefs.length > 0 || outRefs.length > 0) && (
+        <>
+          {outRefs.length > 0 && (
+            <>
+              <h3>Refers to</h3>
+              <p className="mut small">A reference is a name that is stored or handed over, such as in a table or as a callback. The code here does not call it; something else may, later.</p>
+              <CallList data={data} calls={outRefs} side="b" go={go} quiet />
+            </>
+          )}
+          {intoRefs.length > 0 && (
+            <>
+              <h3>Is referred to by</h3>
+              {outRefs.length === 0 && (
+                <p className="mut small">
+                  A reference is a name that is stored or handed over, such as in a table or as a callback. These places do not call this function; something else may, later.
+                </p>
+              )}
+              <CallList data={data} calls={intoRefs} side="a" go={go} quiet />
+            </>
+          )}
+        </>
+      )}
       {!!f.missed?.length && (
         <>
           <h3>Calls the script could not follow</h3>

@@ -204,8 +204,10 @@ class Watcher:
         interval: float = POLL,
         heartbeat: float = HEARTBEAT,
         use_cache: bool = True,
+        flows: Path | None = None,
     ):
         self.repo = WorkingRepo(repo.path)
+        self.flows = flows  # a flows file an agent writes; read again on every build, and may not exist yet
         self.base = self.repo.commit(base)  # fixed now, so a commit made later does not move it
         self.interval, self.heartbeat, self.use_cache = interval, heartbeat, use_cache
         self.hub = _Hub()
@@ -251,10 +253,21 @@ class Watcher:
 
     # polling ------------------------------------------------------------------------------
 
+    def _stamps(self) -> dict[str, Stamp]:
+        """The source files' stamps, and the flows file's, so a new flows file redraws the page too."""
+        found = self.repo.stamps()
+        if self.flows:
+            try:
+                info = os.stat(self.flows)
+            except OSError:
+                return found
+            found[str(self.flows)] = (info.st_mtime_ns, info.st_size)
+        return found
+
     def _poll(self) -> None:
         cache = Cache(enabled=self.use_cache)
         try:
-            seen = self.repo.stamps()
+            seen = self._stamps()
             self._rebuild(cache, set(), first=True)
         except ChangemapError as problem:
             self._failed = problem
@@ -266,7 +279,7 @@ class Watcher:
         broken = False  # the file listing failed last time
         while not self._stop.wait(self.interval):
             try:
-                now = self.repo.stamps()
+                now = self._stamps()
             except ChangemapError as problem:
                 self._problem(str(problem))
                 broken = True
@@ -287,7 +300,16 @@ class Watcher:
         hub = self.hub
         try:
             self.repo.refresh(self.repo.stamps())
-            data = pipeline.build(self.repo, self.base, WORKTREE, cache=cache, title="Working tree", url="")
+            data = pipeline.build(
+                self.repo,
+                self.base,
+                WORKTREE,
+                cache=cache,
+                title="Working tree",
+                url="",
+                agent_flows=self.flows,
+                watching=True,
+            )
         except ChangemapError as problem:
             self._problem(str(problem))
             return
@@ -295,12 +317,15 @@ class Watcher:
             self._problem(f"changemap could not rebuild ({type(crash).__name__}). Save the file again.")
             return
         data["hsha"] = WORKTREE
-        skipped = int(data.get("skipped", 0))
-        if not first and skipped > int(hub.data.get("skipped", 0)):
+        skipped = len(data.get("skipped", ()))
+        if not first and skipped > len(hub.data.get("skipped", ())):
             self._problem(self._unreadable(sorted(changed)))
             return
         at = _now()
         before = hub.data or None
+        for note in data.get("flow_notes", ()):
+            if note not in hub.data.get("flow_notes", ()):
+                print(note, file=sys.stderr, flush=True)
         marks = fresh(before, data, sorted(changed), at)
         with hub.cond:
             hub.version += 1
@@ -416,10 +441,18 @@ def _make_server(watcher: Watcher, port: int) -> ThreadingHTTPServer:
     return server
 
 
-def run(repo: Repo, base: str, *, port: int = 0, open_browser: bool = False, use_cache: bool = True) -> int:
+def run(
+    repo: Repo,
+    base: str,
+    *,
+    port: int = 0,
+    open_browser: bool = False,
+    use_cache: bool = True,
+    flows: Path | None = None,
+) -> int:
     """`changemap --watch`: serve until Ctrl-C."""
     try:
-        watcher = Watcher(repo, base, port=port, use_cache=use_cache)
+        watcher = Watcher(repo, base, port=port, use_cache=use_cache, flows=flows)
     except OSError:
         raise ChangemapError(f"Could not use port {port}. Pick another with --port.") from None
     watcher.start()

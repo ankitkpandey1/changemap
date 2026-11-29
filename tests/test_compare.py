@@ -6,6 +6,12 @@ from typing import Any
 
 from conftest import Project, compare, function, links, module
 
+
+def reader(data: dict[str, Any]) -> dict[str, Any]:
+    """The reader totals without the sentence that says what they count."""
+    return {k: v for k, v in data["reader"].items() if k != "scope"}
+
+
 A = "pkg/a.py"
 B = "pkg/b.py"
 
@@ -30,7 +36,24 @@ def test_package_init_is_a_module_of_its_own(project: Project) -> None:
     head = project.commit({"pkg/__init__.py": "X = 2\n"})
     data = compare(project, base, head)
     assert module(data, "pkg/__init__.py")["status"] == "changed"
-    assert module(data, "pkg/__init__.py")["name"] == "pkg.__init__"
+    assert module(data, "pkg/__init__.py")["name"] == "pkg"
+
+
+def test_a_folders_index_file_is_named_for_the_folder_and_stays_apart_from_a_file_of_that_name(
+    project: Project,
+) -> None:
+    files = {
+        "lib/auth/index.js": "exports.a = 1;\n",
+        "lib/auth.js": "exports.b = 1;\n",
+        "lib/response.js": "exports.c = 1;\n",
+    }
+    base = project.commit(files)
+    head = project.commit(
+        {path: text.replace("1", "2") for path, text in files.items()} | {"lib/solo/index.js": "x();\n"}
+    )
+    data = compare(project, base, head)
+    assert [module(data, path)["name"] for path in files] == ["auth.index", "lib.auth", "lib.response"]
+    assert module(data, "lib/solo/index.js")["name"] == "lib.solo"
 
 
 def lines_of(data: dict[str, Any], file: str, name: str) -> str:
@@ -92,30 +115,45 @@ def test_call_through_a_typed_parameter(project: Project) -> None:
 
 def test_call_guessed_by_a_unique_method_name(project: Project) -> None:
     base = project.commit({B: "class Svc:\n    def unique_name(self):\n        pass\n", A: "def run(s):\n    pass\n"})
-    head = project.commit({A: "def run(s):\n    s.unique_name()\n"})
+    head = project.commit({A: "from pkg.b import Svc\n\ndef run(s):\n    s.unique_name()\n"})
     data = compare(project, base, head)
     fn = function(data, A, "run")
     assert fn["ch"] == ["pkg.b · Svc.unique_name"]
     assert fn["guessed"] == ["pkg.b · Svc.unique_name"]
-    assert data["reader"] == {"followed": 0, "guessed": 1, "missed": 0, "languages": ["Python"]}
+    assert reader(data) == {"followed": 0, "guessed": 1, "missed": 0, "refs": 0, "languages": ["Python"]}
     assert next(iter(data["edges"].values()))["guessed"] == [["run", "Svc.unique_name"]]
+
+
+def test_a_receiver_named_like_a_class_is_a_guess_for_it(project: Project) -> None:
+    classes = "class Svc:\n    def work(self):\n        pass\n\nclass Other:\n    def work(self):\n        pass\n"
+    base = project.commit({B: classes + "def unique_name():\n    pass\n", A: "def run(s):\n    pass\n"})
+    head = project.commit({A: "def run(s, svc, other):\n    s.work()\n    svc.work()\n    other.work()\n"})
+    fn = function(compare(project, base, head), A, "run")
+    # a receiver named like a class is a guess for it; `s` could be either of the two, so it is missed
+    assert fn["guessed"] == ["pkg.b · Other.work", "pkg.b · Svc.work"] and fn["missed"] == ["s.work()"]
 
 
 def test_call_that_cannot_be_followed_is_counted_as_missed(project: Project) -> None:
     classes = "class One:\n    def work(self):\n        pass\n\nclass Two:\n    def work(self):\n        pass\n"
     base = project.commit({B: classes, A: "def run(s):\n    pass\n"})
-    head = project.commit({A: "def run(s):\n    s.work()\n"})
+    head = project.commit({A: "from pkg.b import One, Two\n\ndef run(s):\n    s.work()\n"})
     data = compare(project, base, head)
     fn = function(data, A, "run")
     assert fn["missed"] == ["s.work()"]
     assert fn["ch"] == []
-    assert data["reader"] == {"followed": 0, "guessed": 0, "missed": 1, "languages": ["Python"]}
+    assert reader(data) == {"followed": 0, "guessed": 0, "missed": 1, "refs": 0, "languages": ["Python"]}
 
 
 def test_calls_into_libraries_and_builtins_are_not_counted(project: Project) -> None:
     base = project.commit({A: "def run():\n    pass\n"})
     head = project.commit({A: "import os\n\ndef run(x):\n    os.getcwd()\n    len(x)\n    x.get('k')\n"})
-    assert compare(project, base, head)["reader"] == {"followed": 0, "guessed": 0, "missed": 0, "languages": ["Python"]}
+    assert reader(compare(project, base, head)) == {
+        "followed": 0,
+        "guessed": 0,
+        "missed": 0,
+        "refs": 0,
+        "languages": ["Python"],
+    }
 
 
 def test_emitting_an_event_runs_its_listener(project: Project) -> None:
@@ -161,6 +199,16 @@ def test_route_entry_point_and_its_ordered_flow(project: Project) -> None:
     assert [r[0] for r in data["touched_routes"]] == ["GET /items"]
 
 
+def test_two_handlers_of_one_route_are_two_flows(project: Project) -> None:
+    def server(body: str) -> str:
+        return f'from litestar import get\n\n@get("/items")\ndef items():\n    {body}\n'
+
+    base = project.commit({A: server("pass"), B: server("pass")})
+    head = project.commit({A: server("return 1")})
+    data = compare(project, base, head)
+    assert [(f["label"], f["state"]) for f in data["flows"]] == [("GET /items · pkg.a", "touched")]
+
+
 def test_added_route_is_a_flow_and_a_new_route(project: Project) -> None:
     base = project.commit({A: "def f():\n    pass\n"})
     head = project.commit({B: 'from litestar import post\n\n@post("/make")\ndef make():\n    pass\n'})
@@ -175,7 +223,14 @@ def test_reader_totals_count_only_drawn_functions(project: Project) -> None:
     head = project.commit({A: "from pkg.quiet import one\n\ndef run():\n    one()\n    one()\n    one()\n"})
     data = compare(project, base, head)
     # The 20 calls inside the untouched module are not drawn, so they are not counted.
-    assert data["reader"] == {"followed": 3, "guessed": 0, "missed": 0, "languages": ["Python"]}
+    assert reader(data) == {"followed": 3, "guessed": 0, "missed": 0, "refs": 0, "languages": ["Python"]}
+
+
+def test_reader_totals_say_what_they_count(project: Project) -> None:
+    base = project.commit({A: "def f():\n    pass\n"})
+    head = project.commit({A: "def f():\n    g()\n\ndef g():\n    pass\n"})
+    scope = compare(project, base, head)["reader"]["scope"]
+    assert "functions this map draws" in scope
 
 
 def test_reader_totals_add_up_and_use_before_side_for_deleted_functions(project: Project) -> None:
@@ -187,7 +242,7 @@ def test_reader_totals_add_up_and_use_before_side_for_deleted_functions(project:
     )
     head = project.commit({}, remove=(A,))
     data = compare(project, base, head)
-    assert data["reader"] == {"followed": 2, "guessed": 0, "missed": 0, "languages": ["Python"]}
+    assert reader(data) == {"followed": 2, "guessed": 0, "missed": 0, "refs": 0, "languages": ["Python"]}
 
 
 def test_flow_steps_count_towards_the_totals(project: Project) -> None:
@@ -199,7 +254,7 @@ def test_flow_steps_count_towards_the_totals(project: Project) -> None:
     )
     data = compare(project, base, head)
     assert [s["fn"] for s in data["flows"][0]["now"]] == ["x", "mid", "leaf"]
-    assert data["reader"] == {"followed": 3, "guessed": 0, "missed": 0, "languages": ["Python"]}
+    assert reader(data) == {"followed": 3, "guessed": 0, "missed": 0, "refs": 0, "languages": ["Python"]}
 
 
 def test_test_files_are_left_out(project: Project) -> None:
@@ -234,7 +289,8 @@ def test_unreadable_files_are_skipped_and_counted(project: Project) -> None:
         }
     )
     data = compare(project, base, head)
-    assert data["skipped"] == 3
+    assert [s["path"] for s in data["skipped"]] == ["pkg/latin.py", "pkg/syntax.py", "pkg/zero_byte.py"]
+    assert {s["why"] for s in data["skipped"]} == {"could not be parsed"}
     assert module(data, A)["status"] == "changed"
     assert not any(m["file"] in ("pkg/syntax.py", "pkg/latin.py", "pkg/zero_byte.py") for m in data["mods"].values())
 
@@ -243,3 +299,42 @@ def test_same_input_gives_the_same_data(project: Project) -> None:
     base = project.commit({A: "def f():\n    pass\n", B: "def g():\n    pass\n"})
     head = project.commit({A: "from pkg.b import g\n\ndef f():\n    g()\n"})
     assert compare(project, base, head) == compare(project, base, head)
+
+
+def test_typed_receiver_follows_the_one_class_that_implements_the_method(project: Project) -> None:
+    repo = "export interface Repo { find(): void }\nexport class Mem implements Repo { find() {} }\n"
+    other = "export class Lib2 { go() {} }\nexport class Mine extends Parent {}\n"
+    base = project.commit({"src/repo.ts": repo, "src/other.ts": other, "src/run.ts": "export function run() {}\n"})
+    head = project.commit(
+        {
+            "src/run.ts": 'import { Repo } from "./repo";\nimport { Mine } from "./other";\n'
+            "export function run(r: Repo, m: Mine) { r.find(); m.go(); }\n"
+        }
+    )
+    counts = compare(project, base, head)["reader"]
+    # `find` is defined by the one class that implements `Repo`; `Mine` may inherit `go` from a library parent
+    assert (counts["followed"], counts["guessed"], counts["missed"]) == (1, 0, 0)
+
+
+def test_a_field_that_shares_a_method_name_with_its_own_class_is_not_a_recursion(project: Project) -> None:
+    base = project.commit({A: "class App:\n    def param(self, x):\n        pass\n"})
+    head = project.commit({A: "class App:\n    def param(self, x):\n        self.router.param(x)\n"})
+    assert reader(compare(project, base, head)) == {
+        "followed": 0,
+        "guessed": 0,
+        "missed": 0,
+        "refs": 0,
+        "languages": ["Python"],
+    }
+
+
+def test_a_class_imported_through_a_barrel_is_found_where_it_is_declared(project: Project) -> None:
+    files = {
+        "src/svc/impl.ts": "export class Svc { work() {} }\n",
+        "src/svc/index.ts": 'export * from "./impl";\n',
+        "src/run.ts": "export function run() {}\n",
+    }
+    base = project.commit(files)
+    head = project.commit({"src/run.ts": 'import { Svc } from "./svc";\nexport function run(s: Svc) { s.work(); }\n'})
+    counts = compare(project, base, head)["reader"]
+    assert (counts["followed"], counts["guessed"], counts["missed"]) == (1, 0, 0)

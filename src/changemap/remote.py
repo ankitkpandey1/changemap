@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
-from changemap import readers
+from changemap import readers, scope
 from changemap.cache import Cache, cache_dir
 from changemap.errors import ChangemapError
 from changemap.git import Repo, run
@@ -356,13 +356,14 @@ STEPS: tuple[list[str], ...] = (["--depth=1", "--filter=blob:none"], ["--filter=
 NET = ("-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60")  # a stalled transfer ends in a minute
 
 
-def fetch(repo: Repo, target: Target, cache: Cache) -> tuple[str, str, str, str, str]:
-    """Fetch what the page needs. Returns (base sha, head sha, title, repo url, one line saying what is compared)."""
+def fetch(repo: Repo, target: Target, cache: Cache) -> tuple[str, str, str, str, str, str]:
+    """Fetch what the page needs. Returns (base sha, head sha, title, repo url, one line saying what is compared,
+    description). The title and description are empty unless the site's web API gave them."""
     shown = clean(target.url)
     _say(f"Reading {shown} without a clone.")
     with _locked(repo.path):
         _clear_stale_locks(repo.path)
-        title = ""
+        title = about = ""
         if target.kind == "range":
             wants: list[Want] = [
                 (target.head_url or target.url, target.head, HEAD_REF),
@@ -375,14 +376,14 @@ def fetch(repo: Repo, target: Target, cache: Cache) -> tuple[str, str, str, str,
             said = f"Compared {target.base} ({base[:7]}) with {target.head} ({head[:7]}) on {shown}."
         else:
             info = _request_info(target)
-            title = info.title
+            title, about = info.title, info.about
             wants = _request_commits(repo, target, info)
             head, base = repo.commit(HEAD_REF), repo.commit(BASE_REF)
             if not info.fork_point:
                 base = _fork_point(repo, target, base, head, wants)
             said = f"Compared pull request {target.number} ({base[:7]} to {head[:7]}) on {shown}, with no clone."
         _blobs(repo, target, [base, head], cache, wants)
-    return base, head, title or repo.subject(head), repo.remote_url(), said
+    return base, head, title, repo.remote_url(), said, about
 
 
 def _say(text: str) -> None:
@@ -534,6 +535,7 @@ class Info:
     """What a site's web API says about a pull request. Every field may be empty."""
 
     title: str = ""
+    about: str = ""  # the description, as written
     base: str = ""  # a commit id
     head: str = ""
     head_url: str = ""  # git address of the head when it is a fork
@@ -551,16 +553,28 @@ def _request_info(target: Target) -> Info:
         if target.site == "github":
             reply = _api(target.host, f"repos/{target.path}/pulls/{target.number}")
             title, base = _text(_dig(reply, "title")), _sha(_dig(reply, "base", "sha"))
-            return Info(title=title, base=base, head=_sha(_dig(reply, "head", "sha")))
+            return Info(title=title, about=_text(_dig(reply, "body")), base=base, head=_sha(_dig(reply, "head", "sha")))
         if target.site == "gitlab":
             quoted = urllib.parse.quote(target.path, safe="")
             reply = _get_json(f"{root}/api/v4/projects/{quoted}/merge_requests/{target.number}", target.host)
             title, base = _text(_dig(reply, "title")), _sha(_dig(reply, "diff_refs", "base_sha"))
-            return Info(title=title, base=base, head=_sha(_dig(reply, "diff_refs", "head_sha")), fork_point=True)
+            return Info(
+                title=title,
+                about=_text(_dig(reply, "description")),
+                base=base,
+                head=_sha(_dig(reply, "diff_refs", "head_sha")),
+                fork_point=True,
+            )
         if target.site == "gitea":
             reply = _get_json(f"{root}/api/v1/repos/{target.path}/pulls/{target.number}", target.host)
             title, base = _text(_dig(reply, "title")), _sha(_dig(reply, "merge_base"))
-            return Info(title=title, base=base, head=_sha(_dig(reply, "head", "sha")), fork_point=True)
+            return Info(
+                title=title,
+                about=_text(_dig(reply, "body")),
+                base=base,
+                head=_sha(_dig(reply, "head", "sha")),
+                fork_point=True,
+            )
         if target.site == "bitbucket":
             return _bitbucket(target)
     except ApiError as problem:
@@ -581,6 +595,7 @@ def _bitbucket(target: Target) -> Info:
     (base, _), (head, head_repo) = full
     return Info(
         title=_text(_dig(reply, "title")),
+        about=_text(_dig(reply, "description")),
         base=base,
         head=head,
         head_url=f"https://bitbucket.org/{head_repo}" if head_repo != target.path else "",
@@ -670,9 +685,11 @@ def _blobs(repo: Repo, target: Target, shas: list[str], cache: Cache, wants: Seq
     asked for whatever its size), so the 2 MB cap of `readers.looks_generated` still applies afterwards.
     """
     trees = [repo.tree(sha) for sha in shas]
-    wanted = sorted({tree[p] for tree in trees for p in readers.source_paths(tree)})
-    known = cache.get(wanted)
-    wanted = [b for b in wanted if b not in known]
+    path_of = {tree[p]: p for tree in trees for p in readers.source_paths(tree)}
+    if len(path_of) > scope.FILES:  # too many to read: the reading asks for the files it needs (`fetch_blobs`)
+        return
+    known = cache.known({blob: readers.stamp(path) for blob, path in path_of.items()})
+    wanted = sorted(b for b in path_of if b not in known)
     absent = _absent(repo, wanted)
     stats.update(tree=len({b for t in trees for b in t.values()}), wanted=len(wanted), fetched=len(absent))
     if not absent:
@@ -684,6 +701,11 @@ def _blobs(repo: Repo, target: Target, shas: list[str], cache: Cache, wants: Seq
         # A server that will not send files by id: take the two commits whole, and every file is here.
         _say("This server cannot send single files, so it sends the whole commits.")
         _get(repo, target, wants, steps=[["--depth=1"], []])
+
+
+def needs(repo: Repo, target: Target) -> Callable[[Sequence[str]], object]:
+    """What the reading calls to have files made local before it reads them."""
+    return lambda oids: fetch_blobs(repo, target, oids)
 
 
 def fetch_blobs(repo: Repo, target: Target, oids: Sequence[str]) -> int:

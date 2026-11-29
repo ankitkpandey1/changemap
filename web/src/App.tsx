@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
-import { ArrowLeft, ArrowRight, Flag, GitCompareArrows, Keyboard, ListChecks, Maximize2, Moon, Pencil, PanelRightOpen, Redo2, Search, Sun, Undo2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Flag, FolderTree, GitCompareArrows, Keyboard, LayoutGrid, ListChecks, Maximize2, Moon, Pencil, PanelRightOpen, Redo2, Search, Sun, Undo2, X } from "lucide-react";
 import { useFlags, useStored, storeKey, type Verdict } from "./flags";
-import { layout, type Placed } from "./layout";
+import { layout, peek, type Placed } from "./layout";
+import { LOOSE, NONE, isPartBox, lensIds, type Lens } from "./lens";
+import { partsOf, worthParts } from "./parts";
 import { Legend } from "./Legend";
 import { KeyHelp } from "./KeyHelp";
 import { LiveLine } from "./LiveLine";
 import { MapView, type Badge } from "./MapView";
 import { arrows, clsId, fnId, fnsOf, isCls, isFn, isPkg, parseCls, parseFn, pkgId, rep, reveal } from "./model";
-import { flowSteps, focusOf, fromHash, needs, toHash, type Loc } from "./nav";
+import { defaultPins, flowSteps, fnOfView, focusOf, fromHash, likelyOpens, needs, stepFrom, stopsOf, toHash, type Loc } from "./nav";
 import { Panel } from "./Panel";
 import { answerCounts, planItems, say, usePlanEdits, type PlanCtl } from "./plan";
 import { addFresh, carry, carryView, clearMark, decodeKey, encodeKey, marks, type Link } from "./watch";
@@ -41,6 +43,47 @@ function useSeen(data: Data) {
   return [seen, mark] as const;
 }
 
+const PANEL_MIN = 320;
+
+/** The edge between the map and the details: drag it, or use the arrow keys, to make the panel wider or narrower. */
+function Grip({ width, set }: { width: number | null; set: (w: number, keep: boolean) => void }) {
+  const clamp = (w: number) => Math.round(Math.max(PANEL_MIN, Math.min(innerWidth * 0.8, w)));
+  const at = () => width ?? document.querySelector("aside")?.getBoundingClientRect().width ?? 420;
+  return (
+    <div
+      className="grip"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Make the details panel wider or narrower"
+      aria-valuenow={Math.round(at())}
+      aria-valuemin={PANEL_MIN}
+      tabIndex={0}
+      title="Drag to resize. Double click to reset."
+      onDoubleClick={() => set(0, true)}
+      onKeyDown={(e) => {
+        const d = e.key === "ArrowLeft" ? 40 : e.key === "ArrowRight" ? -40 : 0;
+        if (!d) return;
+        e.preventDefault();
+        set(clamp(at() + d), true);
+      }}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        const el = e.currentTarget;
+        el.setPointerCapture(e.pointerId);
+        const move = (m: PointerEvent) => set(clamp(innerWidth - m.clientX), false);
+        const up = (m: PointerEvent) => {
+          el.releasePointerCapture(e.pointerId);
+          el.removeEventListener("pointermove", move);
+          el.removeEventListener("pointerup", up);
+          set(clamp(innerWidth - m.clientX), true);
+        };
+        el.addEventListener("pointermove", move);
+        el.addEventListener("pointerup", up);
+      }}
+    />
+  );
+}
+
 const GLYPH_ORDER: Verdict[] = ["ask", "reject", "accept"];
 
 export function App({ source, link }: { source: Data; link: Link | null }) {
@@ -51,11 +94,23 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   const [loc, setLoc] = useState<Loc>(() => fromHash(location.hash, data));
   // Boxes the reader opened by hand stay open. Boxes a view needs close again when the view is left,
   // so the map does not fill up while moving between flows and functions.
-  const [pinned, setPinned] = useState<Set<string>>(() => new Set());
+  const [pinned, setPinned] = useState<Set<string>>(() => defaultPins(data));
+  // by part or by folder: the page picks the one that shows the change best, until the reader picks
+  const [chosen, choose] = useStored<"parts" | "folders" | null>("changemap:lens", null);
+  const [agentOn, setAgentOn] = useStored<boolean>("changemap:agent", true);
+  const lens: Lens = useMemo(() => {
+    const has = !plan && !!partsOf(data, agentOn)?.list.some((p) => p.by !== "loose");
+    return { parts: has && (chosen ? chosen === "parts" : worthParts(data)), agent: agentOn };
+  }, [data, plan, chosen, agentOn]);
+  const hasAgent = !plan && !!data.flows?.some((f) => f.by === "agent");
+  const canParts = !plan && !!partsOf(data, true)?.list.some((p) => p.by !== "loose");
   const [trail, setTrail] = useState(() => addFresh(new Map(), source));
   const [edit, setEdit] = useState(false);
   const [linking, setLinking] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
+  const [kept, keepWidth] = useStored<number | null>("changemap:panel", null);
+  const [dragged, drag] = useState<number | null>(null);
+  const panelW = dragged ?? (kept && kept > 0 ? kept : null);
 
   // A live page got new data: the reader stays where they are, with ids worked out again from file and function names.
   const [shown, setShown] = useState(source);
@@ -67,9 +122,12 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
     setLinking(null);
   }
 
-  const openKey = [...new Set([...pinned, ...needs(data, loc.view)])].sort().join(" ");
+  const openKey = [...new Set([...(lens.parts ? [] : pinned), ...needs(data, loc.view, lens), ...lensIds(lens)])].sort().join(" ");
   const open = useMemo(() => new Set(openKey ? openKey.split(" ") : []), [openKey]);
-  const [lay, setLay] = useState<(Placed & { of: Data }) | null>(null);
+  const [made, setLay] = useState<(Placed & { of: Data }) | null>(null);
+  // a layout made before is used in the same render, so Back and Forward draw at once
+  const reuse = peek(data, open);
+  const lay = useMemo(() => (reuse ? { ...reuse, of: data } : made), [reuse, made, data]);
   const [fitKey, setFitKey] = useState(0);
   const [seen, markSeen] = useSeen(source);
   const search = useRef<HTMLInputElement>(null);
@@ -104,6 +162,27 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
     };
   }, [data, open]);
 
+  // when the picture is up and the page is quiet, the boxes a click is likely to open are laid out on a second worker
+  const ready = !!lay && lay.of === data;
+  useEffect(() => {
+    if (!ready) return;
+    let live = true;
+    const todo = likelyOpens(data, lens, pinned);
+    const next = (i: number) => {
+      if (!live || i >= todo.length) return;
+      layout(data, todo[i], true).then(
+        () => next(i + 1),
+        () => next(i + 1),
+      );
+    };
+    const t = setTimeout(() => next(0), 400);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, data, lens]);
+
   const show = useCallback((next: Loc) => {
     setLoc(next);
     setFitKey((k) => k + 1);
@@ -131,7 +210,8 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
 
   // opening a box clears its "just changed" mark
   const v0 = loc.view;
-  const looked = v0.kind === "mod" ? v0.id : v0.kind === "cls" ? clsId(v0.id, v0.name) : v0.kind === "fn" && data.mods[v0.id]?.fns[v0.index] ? fnId(v0.id, data.mods[v0.id].fns[v0.index].name) : null;
+  const at = fnOfView(data, v0);
+  const looked = v0.kind === "mod" ? v0.id : v0.kind === "cls" ? clsId(v0.id, v0.name) : at ? fnId(at.id, data.mods[at.id].fns[at.index].name) : null;
   const [lastLooked, setLastLooked] = useState<string | null>(null);
   if (looked !== lastLooked) {
     setLastLooked(looked);
@@ -142,10 +222,16 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [looked]);
 
+  // the opening picture: everything as it was drawn first, with the summary beside it
   const whole = useCallback(() => {
-    setPinned(new Set());
-    go({ mode: loc.mode, view: { kind: "overview" } });
-  }, [go, loc.mode]);
+    setPinned(defaultPins(data));
+    go({ mode: loc.mode, view: { kind: "overview" }, panel: !plan });
+  }, [go, loc.mode, data, plan]);
+  const pickLens = (next: "parts" | "folders") => {
+    choose(next);
+    setPinned(defaultPins(data));
+    go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
+  };
 
   const items = useMemo(() => (plan ? planItems(data) : []), [data, plan]);
   const ctl: PlanCtl | null = plan ? { items, edit, edits, linking, setLinking } : null;
@@ -165,7 +251,12 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
       } else if (e.key === "Escape") {
         search.current?.blur();
         if (linking) setLinking(null);
+        // back to the opening picture; once more closes the summary
+        else if (loc.view.kind !== "overview" || plan) go({ mode: loc.mode, view: { kind: "overview" }, panel: !plan });
         else go({ mode: loc.mode, view: { kind: "overview" } });
+      } else if ((e.key === "n" || e.key === "p") && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('[role="dialog"]')) {
+        const to = stepFrom(data, loc.view, loc.mode, e.key === "n" ? 1 : -1);
+        if (to) go({ mode: loc.mode, view: to, panel: true });
       } else if (plan && (e.ctrlKey || e.metaKey) && !typing() && (e.key === "z" || e.key === "Z" || e.key === "y")) {
         e.preventDefault();
         if (e.key === "y" || e.shiftKey) edits.redo();
@@ -189,6 +280,13 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
       }
       return;
     }
+    if (isPartBox(id)) {
+      const part = partsOf(data, lens.agent)?.list.find((p) => p.id === id);
+      const here = v0.kind === "loose" ? LOOSE : v0.kind === "flow" ? (partsOf(data, lens.agent)?.list.find((p) => p.flow === v0.index)?.id ?? null) : null;
+      if (!part || here === id) go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
+      else go({ mode: loc.mode, view: part.flow === null ? { kind: "loose" } : { kind: "flow", index: part.flow } });
+      return;
+    }
     if (isPkg(id)) {
       const group = id.slice(2);
       if (open.has(id)) {
@@ -210,7 +308,11 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
     } else if (isFn(id)) {
       const { mod, fn } = parseFn(id);
       const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
-      go({ mode: loc.mode, view: index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod } });
+      // a function of the flow being walked is a stop of it; in a part it is a stop of the part's flow
+      const flow =
+        v0.kind === "flow" ? v0.index : lens.parts ? (partsOf(data, lens.agent)?.list.find((p) => p.mods.includes(mod) && p.fns.some((x) => x.mod === mod && x.name === fn))?.flow ?? null) : null;
+      const stop = flow === null ? undefined : stopsOf(data, flow, loc.mode).find((w) => w.step.m === mod && w.step.fn === fn)?.stop;
+      go({ mode: loc.mode, view: stop ? { kind: "flow", index: flow!, stop } : index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod } });
     } else if (open.has(id) && fnsOf(data, id).length) {
       close((x) => x === id || (isCls(x) && parseCls(x).mod === id));
       const g = data.mods[id].group;
@@ -231,9 +333,25 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
       const n = ++count[side];
       if (!s.m) continue;
       const id = rep(data, drawn, s.m, s.fn);
-      if (!out.has(id)) out.set(id, { n, side });
+      if (id !== NONE && !out.has(id)) out.set(id, { n, side });
     }
     return out;
+  }, [data, drawn, loc]);
+  // hops the agent claims: dotted lines from the step above, since there is no call to draw
+  const claims = useMemo(() => {
+    const out = new Map<string, [string, string]>();
+    if (loc.view.kind !== "flow") return [];
+    const f = data.flows![loc.view.index];
+    for (const side of loc.mode === "before" ? (["before"] as const) : loc.mode === "now" ? (["now"] as const) : (["now", "before"] as const)) {
+      f[side].forEach((s, i, list) => {
+        let j = i - 1;
+        while (j >= 0 && list[j].d !== s.d - 1) j--;
+        if (!s.claimed || !s.m || j < 0 || !list[j].m) return;
+        const [a, b] = [rep(data, drawn, list[j].m!, list[j].fn), rep(data, drawn, s.m, s.fn)];
+        if (a !== b && isFn(a) && isFn(b)) out.set(`${a}>${b}`, [a, b]);
+      });
+    }
+    return [...out.values()];
   }, [data, drawn, loc]);
   const arrow = useMemo(() => (loc.view.kind === "link" ? (arrows(data, drawn, loc.mode).find((a) => a.id === (loc.view as { id: string }).id) ?? null) : null), [data, drawn, loc]);
 
@@ -262,6 +380,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   const fresh = useMemo(() => marks(data, trail), [data, trail]);
 
   const v = loc.view;
+  const here = fnOfView(data, v);
   const picked =
     v.kind === "pkg"
       ? pkgId(v.group)
@@ -269,34 +388,43 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
         ? v.id
         : v.kind === "cls"
           ? clsId(v.id, v.name)
-          : v.kind === "fn"
-            ? fnId(v.id, data.mods[v.id].fns[v.index].name)
+          : here
+            ? fnId(here.id, data.mods[here.id].fns[here.index].name)
             : v.kind === "link"
               ? v.id
               : null;
   // Arrows between the functions of one module are drawn for the picked function and the steps of a flow only.
   const inside = useMemo(() => {
     const out = new Set<string>();
-    const fn = v.kind === "fn" ? data.mods[v.id].fns[v.index].name : null;
+    const fn = here ? data.mods[here.id].fns[here.index].name : null;
     const steps = new Set(flowSteps(data, v, loc.mode).map(([s]) => `${s.m}\0${s.fn}`));
     for (const a of arrows(data, drawn, loc.mode))
       if (
         a.inner &&
-        (a.id === picked ||
-          a.calls.some((c) => (v.kind === "fn" && ((c.a === v.id && c.fa === fn) || (c.b === v.id && c.fb === fn))) || (steps.has(`${c.a}\0${c.fa}`) && steps.has(`${c.b}\0${c.fb}`))))
+        (a.id === picked || a.calls.some((c) => (here && ((c.a === here.id && c.fa === fn) || (c.b === here.id && c.fb === fn))) || (steps.has(`${c.a}\0${c.fa}`) && steps.has(`${c.b}\0${c.fb}`))))
       )
         out.add(a.id);
     return out;
-  }, [data, drawn, v, loc.mode, picked]);
+  }, [data, drawn, v, here, loc.mode, picked]);
   // what to keep in sight when the lit boxes do not fit: the picked box, or the first step of a flow
   const first = flowSteps(data, v, loc.mode).find(([s]) => s.m)?.[0];
-  const primary = v.kind === "flow" ? (first ? rep(data, drawn, first.m!, first.fn) : null) : picked;
+  const primary = v.kind === "flow" && !here ? (first ? rep(data, drawn, first.m!, first.fn) : null) : picked;
+  // the stops either side of the one being walked come into view with it
+  const near = useMemo(() => {
+    if (v.kind !== "flow" || !v.stop) return [];
+    const list = stopsOf(data, v.index, loc.mode);
+    const at = list.findIndex((w) => w.stop.side === v.stop!.side && w.stop.n === v.stop!.n);
+    // and the functions the picked one calls, since those are where the flow goes
+    const calls = picked ? arrows(data, drawn, loc.mode).flatMap((a) => (a.s === picked && a.t !== picked ? [a.t] : [])) : [];
+    return [...new Set([...list.slice(Math.max(at - 1, 0), at + 2).flatMap((w) => (w.step.m ? [rep(data, drawn, w.step.m, w.step.fn)] : [])), ...calls])].filter((id) => id !== NONE);
+  }, [data, drawn, v, loc.mode, picked]);
   const short = (s: string) => s.slice(0, 7);
   const q = v.kind === "search" ? v.q : "";
   // The map has the whole width until something is clicked; details then open beside it.
   const side = v.kind !== "overview" || !!loc.panel;
   const modes = data.plan && data.built ? [...PLAN_MODES, ["built", "Plan against built"] as [Mode, string]] : plan ? PLAN_MODES : MODES;
   const { answered, total } = answerCounts(items, flags);
+  const hasRefs = useMemo(() => !!data.reader?.refs || Object.values(data.edges).some((e) => e.refs?.length), [data]);
   const empty = !!data.notice && !Object.keys(data.mods).length;
 
   return (
@@ -386,6 +514,11 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
           Dashed means planned by a model. It is a claim, not computed from code.
         </p>
       )}
+      {data.notice && !empty && !plan && (
+        <p className="claim" role="note">
+          {data.notice}
+        </p>
+      )}
       <main>
         <section className="map" aria-label="Map of the change">
           {empty && (
@@ -404,6 +537,8 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
                 picked={picked}
                 primary={primary}
                 trail={v.kind === "flow"}
+                near={near}
+                claims={claims}
                 inside={inside}
                 badges={badges}
                 seen={seen}
@@ -423,15 +558,43 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
             <p className="mut wait">Drawing the map…</p>
           )}
           <div className="map-top">
+            {canParts && (
+              <div className="seg lens" role="group" aria-label="How the change is drawn">
+                <button aria-pressed={lens.parts} onClick={() => pickLens("parts")} title="One box for each group of changed functions that belong together">
+                  <LayoutGrid size={14} aria-hidden="true" /> By part
+                </button>
+                <button aria-pressed={!lens.parts} onClick={() => pickLens("folders")} title="Packages, then modules, then functions, as they are in the code">
+                  <FolderTree size={14} aria-hidden="true" /> By folder
+                </button>
+              </div>
+            )}
+            {hasAgent && (
+              <button
+                className={`pill${agentOn ? " on" : ""}`}
+                aria-pressed={agentOn}
+                onClick={() => {
+                  setAgentOn(!agentOn);
+                  go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
+                }}
+                title="The agent's flows are its own account of the change. They are not checked. Hide them to see only what the script worked out."
+              >
+                <Bot size={14} aria-hidden="true" /> Agent's flows {agentOn ? "shown" : "hidden"}
+              </button>
+            )}
             {!side && (
               <button className="pill" onClick={() => go({ mode: loc.mode, view: { kind: "overview" }, panel: true })}>
                 <PanelRightOpen size={14} aria-hidden="true" /> Summary
               </button>
             )}
-            {(pinned.size > 0 || v.kind !== "overview") && (
+            {(v.kind !== "overview" || !sameSet(pinned, defaultPins(data))) && (
               <button className="pill" onClick={whole}>
                 <Maximize2 size={14} aria-hidden="true" /> Whole picture
               </button>
+            )}
+            {lay && !(lay.of === data && sameSet(lay.open, open)) && (
+              <span className="picking" role="status">
+                Drawing the map…
+              </span>
             )}
             {linking && (
               <span className="picking" role="status">
@@ -442,16 +605,17 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
               </span>
             )}
           </div>
-          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} />
+          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} refs={hasRefs} />
         </section>
+        {side && <Grip width={panelW} set={(w, keep) => (keep ? (drag(null), keepWidth(w)) : drag(w))} />}
         {side && (
-          <aside aria-label="Details" className={v.kind === "fn" || v.kind === "flow" ? "wide" : ""}>
+          <aside aria-label="Details" className={v.kind === "fn" || v.kind === "flow" || v.kind === "loose" ? "wide" : ""} style={panelW ? { width: panelW, maxWidth: "80vw" } : undefined}>
             <div className="panel-bar">
               <button className="icon close" onClick={() => go({ mode: loc.mode, view: { kind: "overview" } })} aria-label="Close this panel" title="Close (Esc)">
                 <X size={17} aria-hidden="true" />
               </button>
             </div>
-            <Panel data={data} view={v} mode={loc.mode} seen={seen} arrow={arrow} flags={flags} plan={ctl} marks={fresh} go={(view) => go({ mode: loc.mode, view, panel: true })} />
+            <Panel data={data} view={v} mode={loc.mode} seen={seen} arrow={arrow} flags={flags} plan={ctl} marks={fresh} lens={lens} go={(view) => go({ mode: loc.mode, view, panel: true })} />
           </aside>
         )}
       </main>

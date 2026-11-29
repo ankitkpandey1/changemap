@@ -8,6 +8,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -280,4 +281,19 @@ def test_a_deleted_file_is_gone_from_the_map(repo: Project, start: Start) -> Non
     gone = module_id(data, "app/lib.py")
     assert data["mods"][gone]["status"] == "gone"
     assert data["watch"]["fresh"]["mods"] == [gone]
+    stream.close()
+
+
+def test_watch_reads_the_flows_file_again_and_survives_a_bad_one(repo: Project, start: Start, tmp_path: Path) -> None:
+    flows = tmp_path / "flows.json"  # not there yet
+    _, client = start(flows=flows)
+    assert client.data()["flows"] == []
+    stream = client.stream(since=1)
+    flows.write_text(json.dumps({"flows": [{"title": "Greeting", "steps": ["app.hello:greet"]}]}))
+    stream.wait_for("build")
+    assert [(f["label"], f["by"]) for f in client.data()["flows"]] == [("Greeting", "agent")]
+    flows.write_text("{")  # half written
+    stream.wait_for("build", after=1)
+    data = client.data()
+    assert data["flows"] == [] and "not valid JSON" in data["flow_notes"][0]
     stream.close()

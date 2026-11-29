@@ -16,7 +16,7 @@ function mapKey(key: string, one: (id: string) => string | null): string | null 
   const lead = key.startsWith("l:") ? "l:" : "";
   const parts = key.slice(lead.length).split(">");
   const out = parts.map((p) => {
-    if (p.startsWith("p:")) return p;
+    if (p.startsWith("p:") || p.startsWith("part:")) return p;
     if (isFn(p) || isCls(p)) {
       const { mod, fn } = parseFn(p);
       const to = one(mod);
@@ -57,8 +57,14 @@ export function carryView(from: Data, to: Data, view: View): View {
       return id ? { kind: "link", id } : { kind: "overview" };
     }
     case "flow": {
-      const index = (to.flows ?? []).findIndex((f) => f.label === from.flows?.[view.index]?.label);
-      return index >= 0 ? { kind: "flow", index } : { kind: "flows" };
+      // the same flow by its label, and the same stop by the function it is on
+      const was = from.flows?.[view.index];
+      const index = (to.flows ?? []).findIndex((f) => f.label === was?.label);
+      if (index < 0) return { kind: "flows" };
+      const name = (s: { id?: string; mod: string; fn: string }) => s.id ?? `${s.mod}:${s.fn}`;
+      const step = view.stop ? was?.[view.stop.side][view.stop.n - 1] : undefined;
+      const n = step && view.stop ? to.flows![index][view.stop.side].findIndex((s) => name(s) === name(step)) : -1;
+      return { kind: "flow", index, ...(n >= 0 && view.stop ? { stop: { side: view.stop.side, n: n + 1 } } : {}) };
     }
     default:
       return view;

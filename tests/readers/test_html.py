@@ -123,3 +123,8 @@ def test_linker_follows_template_includes_and_macros(monkeypatch: pytest.MonkeyP
     index = Index({p: r for p, r in records.items() if r})
     assert index.calls["t.page_html:page"] == {"t.base_html:page"}
     assert index.calls["t.page_html:c"] == {"t.part_html:page"}
+
+
+def test_a_vite_page_loads_the_module_of_a_typescript_file() -> None:
+    assert READER.module_name("src/main.tsx") == "src.main"
+    assert kinds('<script type="module" src="/src/main.tsx"></script>') == [("module", "src.main", None)]
