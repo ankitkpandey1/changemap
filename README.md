@@ -119,24 +119,42 @@ The flags export looks like this:
 
 ## Plan before code
 
-Ask your agent to plan first. `changemap --plan plan.json --open` draws the plan on today's
-code before any code is written. Planned boxes are dashed, and the page says on screen that a
-dashed line is a model's claim, not something computed.
+Ask your agent to plan first. It writes a small plan file and opens it for you:
 
-![The plan view: a plan drawn on today's code, with accept, reject and ask on each item](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/plan.png)
+    changemap --plan plan.json --watch --open
 
-- Accept, reject or ask a question on any box, function or arrow, with a note.
-- Press "Copy for the AI". The answers go back to the agent, which plans again.
+The page shows the plan like a finished change that has not been made yet: the parts of the
+work, what each function does and its steps, and the calls between them. Planned boxes are
+dashed, and the key says that dashed means planned by the agent, not code yet.
+
+![The plan view: the parts of a plan on the map, one part open with its steps, and the answer buttons](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/plan.png)
+
+- Answer only what you want changed. On any part, function, step or call: **OK**, **Not
+  needed**, **Ask** (with a note) or **More detail**. On a call you can also pick another
+  function with **Call this instead**. No answer means no objection.
+- Press **Send**. Nothing is copied or pasted: the command your agent ran prints your answers
+  and ends, so the agent reads them, changes the plan and opens it again. The same page then
+  shows the new plan and marks what changed since your answers.
+- Press **Approve** when the plan is right. The agent writes the code from it.
 - When the code exists, compare the plan with what was built:
 
       changemap --plan plan.json BASE HEAD
 
-  Each planned item shows as built, not found in the code, and the code shows what was built
-  but never planned. For a pull request on a server, give its address instead of BASE HEAD.
+  Each part of the plan shows what was built, what was not found in the code, and what was
+  built but never planned. For a pull request on a server, give its address instead of BASE HEAD.
 
-The plan file format is in [`SPEC.md`](https://github.com/ankitkpandey1/changemap/blob/main/SPEC.md)
-section 9. This repository's own plan is
-[`plan/plan.json`](https://github.com/ankitkpandey1/changemap/blob/main/plan/plan.json).
+The page is served on `127.0.0.1` only. Your answers are kept in `plan.answers.json` beside the
+plan file and go nowhere else. Without `--watch` the command writes the page as a file; a file
+cannot send, so it gives the answers as text to copy.
+
+A plan that does not fit the code (a "new" file that exists, a call to a function that is not
+there) is not drawn. The command tells the agent each problem in one line.
+
+The plan file format is in
+[`plan-file.md`](https://github.com/ankitkpandey1/changemap/blob/main/skills/changemap/references/plan-file.md).
+Two plans of this repository are in
+[`plan/`](https://github.com/ankitkpandey1/changemap/tree/main/plan), and
+[`examples/`](https://github.com/ankitkpandey1/changemap/tree/main/examples) has them drawn.
 
 ## Watch an agent work
 
@@ -271,17 +289,21 @@ delete the skill folder or run `claude plugin uninstall changemap@changemap`.
 ## Options
 
     changemap [BASE HEAD] [--out FILE] [--open] [--json FILE] [--outline FILE] [--flows FILE]
-              [--repo DIR] [--remote URL] [--plan FILE] [--no-cache] [--watch] [--port N] [--version]
+              [--repo DIR] [--remote URL] [--plan FILE] [--no-cache] [--watch] [--port N]
+              [--stay] [--answers] [--version]
     changemap pr NUMBER       # uses gh; without it, reads origin
     changemap URL             # a pull request or compare link, or a merge request, with no clone
     changemap --remote URL BASE HEAD
     changemap --plan FILE [BASE HEAD | URL]
+    changemap --plan FILE --watch [--open] [--stay]   # serve the plan, print the answers, end
+    changemap --plan FILE --answers                   # print the last answers again
     changemap --watch [BASE]
     changemap doctor          # checks git, Python, the language packages, gh and the cache folder
     changemap feedback        # drafts an issue about changemap itself
 
-`changemap --help` lists every option. Exit codes: 0 the page was written, 1 `doctor` found a
-problem, 2 a plain error (the message says what to do) or a command typed wrong.
+`changemap --help` lists every option. Exit codes: 0 the page was written (or, with a plan,
+the answers were printed), 1 `doctor` found a problem, 2 a plain error (the message says what
+to do) or a command typed wrong.
 
 ## Feedback
 

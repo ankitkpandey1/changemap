@@ -1,15 +1,18 @@
 # Requirements
 
 What the owner needs from changemap, in his words where possible. Taken from an interview on
-2026-11-28. SPEC.md says how to build it; where the two disagree, this file wins and SPEC.md
-must be fixed.
+2026-11-28. What it says about answering a plan and about very large changes was added on
+2026-11-29, from what he said that day. SPEC.md says how to build it; where the two disagree,
+this file wins and SPEC.md must be fixed.
 
 ## The need in one paragraph
 
 AI writes pull requests of 1,000 to 15,000 lines. Nobody can read them line by line. The owner
 wants to open a change he did not write and understand it at the depth he chooses: the picture
 in 2 minutes, more in 10 minutes, everything he needs in 30. The same tool must work before the
-code exists (a plan), while the AI is coding, and on the finished pull request.
+code exists (a plan), while the AI is coding, and on the finished pull request. It must still
+work when the change is far larger: "Making millions of LoC diff accessible too, with least
+cognitive effort, UI does heavy lifting."
 
 ## Principles
 
@@ -26,6 +29,9 @@ code exists (a plan), while the AI is coding, and on the finished pull request.
    and are always marked as written by a model.
 6. **Bad names in the code are the code's problem.** The tool shows the names as they are and
    does not invent meanings for them.
+7. **No code, no friction.** "No code no friction solution. Agentic coding optimized." The
+   developer looks and clicks. He writes no code, no JSON and no command to answer the AI, and
+   copies nothing by hand between the page and the AI when the AI opened the page for him.
 
 ## What the user must be able to find out
 
@@ -76,7 +82,9 @@ All four, from the same map:
 
 ### The four moments
 
-1. **Plan before code.** The AI's intended change drawn on today's code.
+1. **Plan before code.** The AI's intended change drawn on today's code. "It is like changemap
+   which shows diff but before code change is actually made": the plan reads like a finished
+   change, with its parts, what each function does, its steps and the calls.
 2. **While the AI is coding.** `--watch`: the open page redraws on its own as files change,
    and what just changed is easy to spot.
 3. **Plan against built.** What was planned and built, planned and missing, built but never
@@ -85,10 +93,36 @@ All four, from the same map:
 
 ### Answering a plan
 
-- Comment on any planned box or arrow, and mark it accepted or rejected.
+- Any part, function, step or call of the plan takes an answer with one click: OK, Not needed,
+  Ask (with a note) or More detail. On a call there is also "Call this instead", picked from a
+  list. No answer means no objection, so the developer answers only what he wants changed.
 - The developer changes a plan by answering it, not by typing a new one: the page has no
   form to rename, add, delete or re-link boxes. The AI that wrote the plan changes it.
 - The page gives back the answers in a form the AI reads and re-plans from.
+- The answers go back with no copy and paste. The command that opened the page takes them
+  from the page, keeps them in one file beside the plan, and prints them for the AI when the
+  developer presses Send or Approve. A page opened as a plain file cannot send; it gives the
+  answers as text to copy.
+- When the AI has changed the plan, the same page shows the new plan and marks what is new,
+  changed or gone since the last answers. An answer stays on the thing it was given to, and
+  stops counting when the plan changes what it says there.
+- Approve ends the planning. The AI writes the code from the approved plan, and the same map
+  then shows the plan against what was built, part by part.
+- A plan that does not fit today's code is never shown to the developer. The tool refuses it
+  and tells the AI each problem in one line.
+- The one thing the page may write is the answers. It sends them only to the command that
+  serves it, on `127.0.0.1`; the command checks the address and a one-time token, and writes
+  only the answers file beside the plan. Nothing leaves the machine. (Allowed by the owner on
+  2026-11-29.)
+
+### Very large changes
+
+- A change of a million lines opens in seconds and shows a first screen a person can take
+  in: the biggest parts of the change, not every part.
+- Everything that is not drawn stays within reach: by search, by folder, and by lists that
+  grow a screen at a time.
+- The page does the heavy work. The reader is never asked to wait minutes or to scroll
+  thousands of boxes.
 
 ### Who uses it and how
 
@@ -135,6 +169,20 @@ is the product; if research shows a better form for some part, the builder may u
   touches. The folder view, packages as the code's own structure, is one click away ("By
   folder") and stays what the reader sees when they choose it. Both are drawn from the same
   data; a reader's choice is kept.
+- **The plan file.** Decision: the AI writes the plan as parts (what each is for, and its
+  functions in run order), files, and functions with one sentence on what each does, its steps
+  in plain words and its calls. A function is named `path:function` everywhere. The older
+  form, files with function names only, is still drawn.
+- **Answers to a plan.** Decision: four answers and silence. "Silence means no objection" is
+  a judgement: asking for an answer on every item made a six-file plan ask thirty questions.
+  Answers are given in the side panel or with one key each (`a`, `x`, `q`, `m`).
+- **How the answers get back.** Decision: the command that serves the plan waits, prints the
+  answers and ends, so the AI that ran it reads them as the command's output. The address of
+  the page is worked out from the plan's path, so a page left open finds the next plan.
+- **How much of a very large change is drawn.** Decision: the 24 biggest parts as a layered
+  picture and the 150 biggest of the smaller ones under it; lists show a screen and grow on
+  request; on a crowded picture only the two strongest arrows of each box show until a box is
+  pointed at or picked. These numbers are judgements from one test change.
 
 ## Quality bar
 
@@ -145,7 +193,7 @@ is the product; if research shows a better form for some part, the builder may u
 - Design choices are checked against research and the current state of the art, and the
   sources are written down.
 
-## Known gaps between this file and what exists (version 1.0.0)
+## Known gaps between this file and what exists (version 1.0.2 and the unreleased changes in CHANGELOG.md)
 
 Done:
 
@@ -163,8 +211,15 @@ Done:
 - The reader's totals (followed, matched by name, not followed) on the page and in the data
   file; calls matched by method name are marked.
 - Noise: tests left out; functions where only comments changed drawn grey and counted.
-- Plan before code (`--plan`), answering a plan (accept, reject, ask, edit, copy back to the AI)
-  and plan against built (`--plan FILE BASE HEAD`).
+- Plan before code (`--plan`): a plan with parts, what each function does, its steps and its
+  calls, checked against today's code before it is drawn.
+- Answering a plan by clicking (OK, Not needed, Ask, More detail, Call this instead), the
+  answers back to the AI through the command that serves the page (`--plan FILE --watch`),
+  the next plan on the same page with what changed marked, and Approve.
+- Plan against built (`--plan FILE BASE HEAD`), read by the plan's own parts.
+- A very large change: on one made-up change (40 packages, 4,000 files, 40,000 functions, 1.8
+  million changed lines) the first box is drawn in about 3 seconds in Chrome, where it took
+  169 seconds before, and the first screen has 165 boxes, where it had 26,878.
 - While the AI is coding (`--watch`).
 - The finished pull request, from a clone or by web address with no clone.
 - Python, TypeScript and JavaScript, Java, Rust, C and C++, HTML.
@@ -172,6 +227,16 @@ Done:
 
 Still missing or limited:
 
+- Very large changes were measured once, on a made-up repository, in one browser. On it the
+  command still takes about nine and a half minutes and 1.4 GB of memory, and the page is one
+  63 MB file; none of that was made smaller. One edit repeated in 40,000 functions is still
+  about 26,800 parts, and a part that the code gives no name is named by a list of its files.
+- A plan is compared with built code only between two commits. It is not redrawn against the
+  working tree while the AI is still writing the code.
+- An answer is given in the side panel or with a key, not on the box itself.
+- A plan cannot say that a file or a function is renamed. Files match by path and functions
+  by name.
+- The page that sends answers was tried in Chrome on Linux only.
 - Step order in a flow follows the order calls are written, not branches or loops.
 - Parts are cut by calls between changed functions only. A mutual-recursion cycle or one hub that
   everything calls can still make a part with many functions; it is then cut again below its starting

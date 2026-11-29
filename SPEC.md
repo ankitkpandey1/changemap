@@ -30,7 +30,10 @@ Who uses it:
                                  Bitbucket Cloud, read from the server with no clone
     changemap --remote URL BASE HEAD   two commits on any git server, with no clone
     changemap --watch [BASE]     the working tree against BASE, redrawn as files change
-    changemap --plan plan.json   draw a plan file on today's code (section 9)
+    changemap --plan plan.json   check a plan file and draw it on today's code (section 9)
+    changemap --plan plan.json --watch     serve the plan, wait for the developer's answers,
+                                           print them and end
+    changemap --plan plan.json --answers   print the developer's last answers again
     changemap --plan plan.json BASE HEAD   the plan against what was built
     changemap --plan plan.json URL         the same, for a pull request on a server
     changemap doctor             check git, Python, the language packages, optional gh and the
@@ -43,25 +46,33 @@ in the browser), `--json FILE` (also write the data file agents read; section 4)
 (also write a short plain-text outline for an agent; `-` is standard output, and then the page's
 path goes to standard error), `--flows FILE` (flows an agent wrote, checked against the map; read
 again on every rebuild with `--watch`, where a missing or bad file is a note and not an error),
-`--repo DIR`, `--port N` (with `--watch`), `--no-cache`.
+`--repo DIR`, `--port N` (with `--watch`), `--stay` (with `--plan --watch`: keep serving after
+the developer answers), `--no-cache`. With `--plan`, `--outline` writes the outline of the plan:
+its parts, functions and steps by the plan's own names.
 
 - `BASE` defaults to the merge base of `HEAD` and the repo's default branch. `HEAD` defaults to
   the current commit.
-- The command prints the path of the page it wrote.
-- Exit code 0 when a page was written. `doctor` exits non-zero only on a real failure. Errors
-  are one plain sentence that says what to do.
+- The command prints the path of the page it wrote. `--plan FILE --watch` prints the address
+  of the page, and then the answers; `--plan FILE --answers` prints only the answers.
+- Exit code 0 when a page was written, or when the answers were printed. `doctor` exits
+  non-zero only on a real failure. Errors are one plain sentence that says what to do; a plan
+  file that does not fit the code gives one line for each problem (section 9). Both end with
+  code 2.
 - `feedback` follows the flow in `skills/changemap/references/feedback.md`: a draft, never a
   filed issue without the user's yes. Feedback about the tool is not the same as flags.
 
 It reads both commits straight from git objects. It never checks anything out and never changes
-the working tree. On a local repository it makes no network request. The network is used only
+the working tree, with one exception: `--plan FILE --watch` writes the developer's answers to
+`FILE`'s name with `.answers.json` in place of `.json`, in the folder of the plan file, which
+may be inside the repository. On a local repository it makes no network request. The network is used only
 when asked: `pr` uses `gh` if installed (else it fetches from `origin`), `feedback` uses `gh`;
 `URL` and `--remote` fetch from the git server named
 (a shallow, filter-less-than-blobs fetch of the two commits and of the source files a reader
 reads, into a throwaway bare repository in the cache folder, deleted after 30 days unused) and,
 for a pull request link, ask that site's web API once or twice for the title and the base (through
 `gh` if installed). `--watch` serves the page on
-`127.0.0.1` only.
+`127.0.0.1` only. With `--plan` that server also takes the answers from its own page (section
+9); it takes nothing else and sends nothing off the machine.
 
 ## 3. How it is built
 
@@ -79,7 +90,9 @@ This split is the main design rule. A new language is a new reader and nothing e
 Layout:
 
     src/changemap/        Python package: cli.py, git.py, snapshot.py, reader.py (links calls),
-                          delta.py, plan.py, watch.py, remote.py, cache.py, page.py, page.html
+                          delta.py, plan.py, plancheck.py (the check of a plan file),
+                          answers.py (the answers file), planwatch.py (serves a plan and takes
+                          the answers), watch.py, remote.py, cache.py, page.py, page.html
       readers/            one adapter file per language; base.py is the contract
     web/                  page source (TypeScript); builds the page that ships as page.html
     skills/changemap/     the agent skill (Agent Skills format)
@@ -151,12 +164,20 @@ Definitions:
 
 REQUIREMENTS.md says what the page must do; this section says how it is built and what exists.
 The page in `web/` is the reference for behaviour. `examples/litestar-fullstack-react.html`
-shows it on a public pull request, and `examples/plan.html` shows the plan view.
+shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
+`examples/plan-loop-built.html` shows that plan against the code built from it.
 
 ### What the page does today
 
-- **The map is the first screen.** Boxes are packages: the ones the change touched, plus the
-  ones one call away. No click is needed to see the picture.
+- **The map is the first screen.** Boxes are the parts of the change, each holding the functions
+  it touches; "By folder" draws packages instead: the ones the change touched, plus the ones one
+  call away. No click is needed to see the picture.
+- **A very large change stays readable.** The map draws the 24 biggest parts as a layered
+  picture and the 150 biggest of the smaller parts under it, and says how many there are. The
+  others are reached by search and by folder. Lists in the panel show a screen and grow on
+  request. On a picture with more than 160 arrows, layout uses only the two strongest arrows
+  of each box; the other arrows are drawn when a box is pointed at or picked, and the map says
+  how many are waiting.
 - **Details open in place.** Click a package and it opens into its modules; a module opens into
   its functions and the calls between them. Click a box's title to close it. Neighbours keep
   their positions. Calls roll up to whatever boxes are on the map. Boxes a view opened close
@@ -285,7 +306,8 @@ more than Claude Code. Kept thin, because the tool does the work. Detail is in
 5. A summary only when the user asks: at most five plain sentences from the data file, labelled
    as written by a model. Never put model text into the page.
 6. When proposing a feature or a large change, write a plan file (section 9), run
-   `changemap --plan`, and wait for the user's review before writing code.
+   `changemap --plan FILE --watch --open`, read the answers it prints, change the plan and run
+   it again until the answers say approved. Write code only then.
 7. When the user hands back a flags Markdown file, answer or fix each item, then run
    changemap again.
 8. Feedback about the tool follows `references/feedback.md`: draft, search for duplicates,
@@ -297,32 +319,90 @@ installed separately.
 ## 9. Plan before code
 
 The same page shows a change that does not exist yet. When an AI proposes a feature, it also
-writes a small plan file in the delta format: modules it will add, delete and change, the
-links between them, the entry points, and one plain sentence per module on what it is for.
+writes a small plan file. The page draws it like a finished change: the parts of the work, the
+functions of each part in run order, what each function does and its steps, and the calls.
+The format, with an example, is in `skills/changemap/references/plan-file.md`.
 
-- `changemap --plan plan.json` draws the plan on top of the real index of the current commit.
-  Views: Today / After the plan / What the plan changes. The reader accepts, rejects or asks on
-  each item, edits the plan on the map, and copies the answers and edits back for the AI.
-- Planned boxes and arrows are dashed and the page says, on screen, that a dashed line is a
-  claim by a model and not computed from code.
-- After the code is written, `changemap --plan plan.json BASE HEAD` marks each planned item as
-  built, not found in the code, or built but not planned (a fourth view, "Plan against built").
-- Tokens are spent only on writing the plan file, which the model does anyway.
-- The skill tells the model to write the plan file and run this whenever it proposes work.
+**The plan file** (version 2; version 1, files with function names only, is still drawn):
 
-`plan/plan.json` in this repo is the plan for building this tool, written in that format;
-`examples/plan.html` is that plan drawn. `plan/README.md` describes the view.
+- `parts[]`: `title`, `why`, `steps` (functions in run order), optional `skim`.
+- `modules[]`: `path`, `status` (`new`, `changed`, `deleted`), `why`, `functions[]`. A function
+  is a signature as text, or `{sig, status, does, steps, calls}`; a step is plain words or
+  `{"call": "path:function", "text": ...}`.
+- `links[]` and `entries[]`, both optional; `title`, `note`, `base_sha`.
+- A function is named `path:function` everywhere.
+
+**The check** (`plancheck.py`). Before anything is drawn the file is compared with the code at
+HEAD: a `new` file must not exist, a `changed` or `deleted` one must; a `changed` or `deleted`
+function must be in its file; every call, step and link must name something in the plan or in
+the code; a removed link must be a call the code has. A plan with problems is not drawn: the
+command prints the count and one line for each problem and ends with code 2. When the files a
+plan marks `new` exist, the message names the command that shows the plan against the code.
+
+**The page.** Views: Today, After the plan, What the plan changes. The first screen is the
+plan's parts with their reasons and the calls between them. Planned boxes and arrows are
+dashed, and the key says that dashed means planned and not code yet. A function shows what it
+does and its steps; a step that is a call leads to the function it calls. Every part, function,
+step and call takes one of four answers (OK, Not needed, Ask with a note, More detail), by
+button or by key (`a`, `x`, `q`, `m`); a call also takes "Call this instead", picked from the
+functions of the plan and of the code. No answer means no objection. The page has no form to
+edit the plan.
+
+**The answers** (`answers.py`). An answer is kept under a key made of names (`f:path:function`,
+`part:title`, `c:from>to`, `s:path:function:` and a digest of the step), with a digest of what
+the plan said there. So an answer stays on the same thing when the plan is revised, and stops
+counting when the plan changes what it says there. The file is `plan.answers.json` beside
+`plan.json`; its state is `draft`, `sent` or `approved`, and it remembers what the plan said
+when the answers were last sent.
+
+**The hand-back** (`planwatch.py`). `changemap --plan FILE --watch` serves the page on
+`127.0.0.1` and waits.
+
+- The port is worked out from the plan's path, so the address is the same on every run and a
+  page left open finds the next run. `--port N` picks another.
+- The server takes one request that writes: `POST /answers` from its own page. It is refused
+  unless the `Host` is the server's own address, the content type is `application/json`, the
+  body is at most 1,000,000 bytes, and the header `X-Changemap-Token` holds the token made for
+  this run and given only to the page. It writes only the answers file.
+- Answers are saved as they are made. When the developer presses Send or Approve, the command
+  prints the answers (first line `changes asked`, `approved` or `approved with changes`; then
+  one line for each answer; then what to do next) and ends with code 0. `--stay` keeps it
+  serving. `--answers` prints the last answers again without serving.
+- When the plan file or HEAD changes, the page is drawn again. It marks what is new, changed
+  or gone since the answers were last sent, and shows the number of the round.
+- While the command is not running, the page says it is not connected, keeps the answers,
+  offers them as text to copy, and sends them when the command is back.
+- A page written as a file (`changemap --plan FILE` with no `--watch`) cannot send. It offers
+  the answers as text to copy.
+
+**Plan against built.** After the code is written, `changemap --plan FILE BASE HEAD` marks each
+planned item as built or not found in the code, and each changed thing the plan never named as
+built but not planned (a fourth view, "Plan against built"). The plan's parts are the parts of
+the page, each with how many of its functions were built, not found, or changed without being
+planned; a built function shows what the plan said beside its code. Files match by path and
+functions by name.
+
+Tokens are spent only on writing the plan file, which the model does anyway. The skill tells
+the model to write the plan file and run this whenever it proposes work.
+
+`plan/plan-loop.json` in this repo is the plan this hand-back was built from, in version 2;
+`plan/plan.json` is the plan for building the tool, in version 1. `examples/` holds both drawn.
+`plan/README.md` says how to draw them.
+
+Not built yet: a plan drawn against the working tree while the code is being written; answer
+buttons on the box itself; a way for a plan to say that something is renamed.
 
 ## 10. Acceptance and status
 
 What the tests check (`pytest`): small repositories written for the tests cover new, deleted and
 changed modules; body, signature and comment-only changes; calls followed, matched by name and
 not followed; routes and events with their ordered flows; test files left out; unreadable files
-counted; the plan, plan against built, `--watch`, remote reading and the cache; each language
-reader; and that the same input gives identical output.
+counted; the plan, the check of a plan file, the answers file and the server that takes the
+answers (its refusals too), plan against built, `--watch`, remote reading and the cache; each
+language reader; and that the same input gives identical output.
 
 Reproduced on a public pull request: `changemap ce750ec^ ce750ec` on litestar-fullstack gives
-8 new modules, 2 deleted, 15 changed, with the signals-to-listeners replacement visible on the
+7 new modules, 2 deleted, 16 changed, with the signals-to-listeners replacement visible on the
 map (`examples/litestar-fullstack-react.html`).
 
 Not done:

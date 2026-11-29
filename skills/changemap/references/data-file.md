@@ -29,7 +29,7 @@ before you rely on them.
 | `unclaimed` | Only with `--flows`: ids of changed functions on no flow the agent wrote. |
 | `flow_notes` | Only when something was wrong with the flows file: plain sentences, also printed on stderr. |
 | `new_routes`, `gone_routes`, `touched_routes` | Entry points added, removed, or (routes, `main` and commands only) that now reach changed code. Each item is `[label, handler, module id, {before, now}]`, and `before` and `now` list the module ids (`nodes`) and link ids (`edges`) reached. |
-| `plan`, `built` | Only with `--plan`: the plan's `title`, `note`, `base_sha`, `steps` and `entries`; and, with two commits, `built: true`. |
+| `plan`, `built` | Only with `--plan`: the plan's `title`, `note`, `base_sha`, `steps`, `entries` and `names`, and on a served page `round`; and, with two commits, `built: true`. See "With a plan" below. |
 | `watch` | Only with `--watch`: what the server says about the build. |
 
 ## Modules (`mods`)
@@ -114,11 +114,28 @@ members.
 
 ## With a plan (`--plan`)
 
-Modules, functions, links and entries from a plan carry `planned: true`, a `why` sentence and a
-`step` number (build order). With two commits (`--plan FILE BASE HEAD`), each planned item also
+A plan is drawn in the same shape as a change, so the fields above hold. What a plan adds:
+
+- `plan`: the plan's `title`, `note`, `base_sha`, `steps` (build order), `entries` and `names`
+  (every `path:function` a call may name). On a served page also `round`: `n`, `state`
+  (`draft`, `sent` or `approved`), the `answers` so far, and what is `fresh` or `gone` since
+  the answers were last sent.
+- Modules and links from the plan carry `planned: true`, and a module its `why` and `step`.
+- A planned function carries `sig`, `does`, `steps` (each with `text`, and `call` when the step
+  is a call) and `calls`. `src_before` and `src_now` are `null`: there is no code yet.
+- The plan's parts are in `flows`, each with `by: "agent"`, its `why`, and its functions as
+  steps in run order.
+- Every module, function, step, call, part and entry carries `key` and `dig`. `key` is made of
+  names (`f:path:function`, `part:title`), so it is the same in the next plan; `dig` changes
+  when the plan changes what it says there. The developer's answers are stored by `key`.
+
+With two commits (`--plan FILE BASE HEAD`) the data has `built: true`. Each planned item then
 has `built`: `"yes"` or `"no"` (found in the real change or not), and each item of the real
-change that the plan never named has `unplanned: true`. A plan's functions also carry `sig`, `src_before` and `src_now` (always `null`).
-`plan.entries[]` holds `label`, `kind`, `status`, `module_id`, `step`, `why` and `built`.
+change that the plan never named has `unplanned: true`. `plan.entries[]` holds `label`, `kind`,
+`status`, `module_id`, `step`, `why` and `built`.
+
+The developer's answers are not in this file. Read them from the output of
+`changemap --plan FILE --watch` or `changemap --plan FILE --answers` (see `plan-file.md`).
 
 ## Rules for using it
 

@@ -112,20 +112,38 @@ Never put model text into the page.
 
 ## 6. Plan before code
 
-When you propose a feature or a large change, draw the plan before writing code.
+When you propose a feature or a large change, show the plan before writing code. The user
+answers by clicking; you read the answers as the command's output. Nothing is copied by hand.
 
-1. Write `plan.json`. The format is in `references/plan-file.md`.
-2. Run `changemap --plan plan.json --open`.
-3. Tell the user: dashed boxes and arrows are a plan written by a model; they are a claim, not
-   computed from code. Wait for their review. Do not start the code.
-4. When they hand back their Markdown notes, read it, change the plan, and draw it again.
-5. Start coding only when the user says the plan is accepted.
+1. Write `plan.json`. The format, the check and the answers are in `references/plan-file.md`.
+2. Run `changemap --plan plan.json --watch --open`. If it prints problems, the plan does not
+   fit the code: fix each line and run it again. The user never sees a plan with problems.
+3. The command prints the page's address and then waits for the user. It can wait a long time,
+   so run it in the background or with a long timeout. Tell the user in one line: the plan is
+   open in the browser; dashed boxes are your plan, not code; answer only what should change,
+   then press Send or Approve.
+4. When the user presses Send or Approve, the command prints the answers and ends. If your
+   wait ran out first, nothing is lost: run the same command again (same address, the open
+   page reconnects), or run `changemap --plan plan.json --answers` to print the last answers.
+5. First line `changes asked`: change `plan.json` to answer every line (`not needed`,
+   `call instead`, `question`, `more detail`), leave unanswered items alone, and go to step 2.
+   The page then shows your new plan and marks what changed.
+6. First line `approved` or `approved with changes`: write the code now. With changes, make
+   them as you write; do not open another round. Do not write code before this line.
 
-After the code exists, compare the plan with what was built:
-`changemap --plan plan.json BASE HEAD --open` (or `changemap --plan plan.json URL` for a pull
-request on a server). Each planned item is marked built, not found in
-the code, and the page lists what was built but never planned. Modules match by file path and
-functions by name, so a renamed item shows as not found.
+Do not edit `plan.answers.json`; the page writes it. With `--stay` the command keeps serving
+after an answer. Without `--watch` the command only writes the page as a file, which cannot
+send: the user would have to copy the answers to you.
+
+After the code exists, compare the plan with what was built (the approval prints the exact
+command): `changemap --plan plan.json BASE HEAD --open`, or `changemap --plan plan.json URL` for
+a pull request on a server. Each part of the plan shows what was built, what was not found in
+the code and what was built but never planned. Files match by path and functions by name, so a
+renamed item shows as not found. Once the planned files exist, `changemap --plan plan.json`
+alone is refused; use the command with BASE and HEAD.
+
+For a large plan, `changemap --plan plan.json --outline -` prints it by its parts, functions
+and steps, so you can check it reads well before you open it.
 
 ## 7. Watch while you code
 

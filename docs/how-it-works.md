@@ -20,7 +20,9 @@ checked on repeated runs, with and without the cache).
    are listed with the ordered steps they run, before and now.
 5. **Write the page.** The data goes inside one prebuilt HTML file. The page draws it in your
    browser. It makes no network request. (With a web address, step 1 reads from a throwaway
-   repository in your cache, filled from the git server; see the README.)
+   repository in your cache, filled from the git server; see the README. A page served by
+   `--watch` talks only to the command that serves it, on `127.0.0.1`: it asks for new
+   drawings, and a plan page sends your answers there.)
 
 ## How a call is linked
 

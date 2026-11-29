@@ -6,6 +6,74 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- A plan reads like a finished change that has not been made yet. Version 2 of the plan file
+  has parts (what each is for, and its functions in run order), and for each function one
+  sentence on what it does, its steps in plain words and its calls. The first screen of a plan
+  is its parts with their reasons. Version 1 files are still drawn.
+- A plan file is checked against the code before it is drawn. One that does not fit (a "new"
+  file that exists, a call to a function that is not there, a path that matches nothing) is
+  refused with one line for each problem and exit code 2.
+- Answers to a plan, by clicking: OK, Not needed, Ask (with a note) and More detail on any part,
+  function, step or call, and "Call this instead" on a call, picked from a list. Keys `a`, `x`,
+  `q` and `m` do the same. No answer means no objection.
+- `changemap --plan FILE --watch` serves the plan on `127.0.0.1`, takes the answers from its own
+  page, keeps them in `FILE`'s folder as `plan.answers.json`, prints them when the developer
+  presses Send or Approve, and ends. Nothing is copied by hand. `--stay` keeps it serving;
+  `--answers` prints the last answers again.
+- When the plan file changes, the served page draws the next round and marks what is new,
+  changed or gone since the last answers. An answer stays on the thing it was given to.
+- Plan against built is read by the plan's own parts: each part with what was built, what was
+  not found in the code and what changed without being planned. A built function shows what the
+  plan said beside its code.
+- `--outline` with `--plan` writes the outline of the plan by its parts, functions and steps.
+- `--stay` without a served plan, and `--answers` without a plan, say what they go with.
+- `plan/plan-loop.json`, the plan this work was built from, and two example pages:
+  `examples/plan-loop.html` and `examples/plan-loop-built.html`.
+- Arrow keys move between boxes on the map. "Skip to the map" is the first Tab stop.
+- A "Wrap" button on a diff, so the changed end of a long line is not off the edge.
+
+### Changed
+- A very large change opens in seconds. The map draws the 24 biggest parts and the 150 biggest
+  of the smaller ones, and says how many there are; search and "By folder" reach the others.
+  Lists in the panel show a screen and grow on request. On a crowded picture only the two
+  strongest arrows of each box show until a box is pointed at or picked. On a made-up change of
+  40,000 functions the first box is drawn in about 3 seconds, where it took 169.
+- The first screen draws its text at a readable size (11 px or more at 1440 by 900) and lets
+  the picture run past the edge, where it used to shrink everything to fit.
+  "By folder" does the same: a picture too big for the screen opens at 80% (it was 45%) and is
+  read by panning and the small map.
+- The key sits under the map and no longer covers boxes.
+- "By folder" groups the files of a source folder that holds several projects (such as
+  `web/src`) into one box each, where they were loose boxes before.
+- A plan page has a one-row header: the views are one "Show" choice, and the header holds one
+  send button.
+- Today, on a plan page, shows only what is in the code today.
+- The functions of a part of a plan are one column of cards with one right edge.
+- In a list, a function name that does not fit beside its tags goes to its own line whole. It
+  used to break in the middle of a word.
+- `docs/` screenshots and the pages in `examples/` are made again with this page.
+- A box you have looked at is marked with an eye, not a tick.
+- The plan page that is a file (no `--watch`) gives only the answers as text to copy, not the
+  whole plan again.
+
+### Fixed
+- An answer no longer moves to another item when the plan is revised. Answers are kept by
+  file path and function name, not by position.
+- A plan with `functions`, `links` or `entries` that are not lists, or a `status` that is not
+  text, gets one plain line and no traceback. A module status the tool does not know is refused
+  instead of drawn as "changed".
+- A plan against built no longer shows text left from planning ("No code is written until you
+  accept the plan", "0 of 6 answered").
+- Small wording: "1 modules", a header that read "on" with no commit after it, a changed
+  command listed under commands the plan adds.
+- Comparing a commit with itself says so, on the page and in the terminal.
+- A page that is watching says "No source file has changed yet", not that nothing changed
+  between two commits.
+- The page no longer scrolls sideways at phone width.
+- An untouched file that sits beside changed files of its folder (`web/src/lens.ts`) is drawn
+  inside that folder's box, not loose beside it.
+
 ### Removed
 - "Edit the plan" on the plan page: the forms to rename, add and delete modules and functions
   and to draw links, Undo and Redo, and "Download edited plan.json". The developer answers a
