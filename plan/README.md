@@ -2,7 +2,9 @@
 
 `plan.json` is the plan for building changemap, written in the format the tool reads (see
 `SPEC.md` section 9 and `skills/changemap/references/plan-file.md`). It was written by a model
-before any code, so every item is a claim.
+before any code, so every item is a claim. Once the code was built, the module paths and function
+names were corrected to the layout that was really built; nothing planned was removed because it
+was not built.
 
 Draw it with `changemap --plan plan/plan.json`. [`examples/plan.html`](../examples/plan.html) is
 that plan drawn on this repository's code at `d38f6c3`, and

@@ -197,15 +197,20 @@ file, and labels it as written by a model.
 
 ## How it compares
 
-- [CG-Diff](https://arxiv.org/abs/2609.32057) (research paper): organises pull request review
-  around call-graph subgraphs. changemap is a tool you can run, with a page and flows.
-- calldiff: a call-tree diff with tree-sitter and JSON or Markdown output. It writes no page.
-- [CodeBoarding](https://github.com/CodeBoarding/CodeBoarding): maps of a whole project's
-  architecture, with a model. changemap maps one change and uses none.
-- Diffcore: groups changed files into flows, with an optional model step. changemap draws
-  before and now on a call map.
-- [Greptile](https://www.greptile.com): hosted, with sequence diagrams written by a model.
-  changemap runs on your machine.
+- [CG-Diff](https://arxiv.org/abs/2609.32057) (research paper, 2026): organises pull request
+  review around call-graph subgraphs and tests it in a web interface. changemap is a tool you
+  can run, with a page and flows.
+- calldiff (an npm package): a call-tree diff between git refs, built on tree-sitter, with
+  terminal, JSON, YAML or Markdown output. It writes no page.
+- [CodeBoarding](https://github.com/CodeBoarding/CodeBoarding): architecture diagrams of a
+  whole project, with a model naming and describing the parts. It also has a pull request
+  review that groups changes by component. changemap maps one change and uses no model.
+- [Diffcore](https://github.com/jamesaphoenix/diff-core): groups changed files into flows,
+  with an optional model step, and shows them in a desktop app or editor extension. changemap
+  draws before and now on a call map, in one offline page.
+- [Greptile](https://www.greptile.com): a model-based review service whose reviews can include
+  generated diagrams. It runs in the cloud or on your own servers. changemap runs on your
+  machine and uses no model.
 - [difftastic](https://difftastic.wilfred.me.uk) and
   [SemanticDiff](https://semanticdiff.com): structural diffs of code. They show lines and
   syntax; changemap shows how the parts connect. Use them together.

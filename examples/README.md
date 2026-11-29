@@ -51,7 +51,9 @@ tool.
     changemap --plan plan/plan.json d38f6c3 883f6e7 --out plan-against-built.html
 
 Each planned item shows as built or not found in the code, and the code that was built but never
-planned is listed. The result is plain and not flattering: the plan was written as a first
-guess, and the code was laid out differently (the plan puts the language readers in
-`changemap/extract/`; they ended up in `changemap/readers/`), so most planned modules show as
-"not found". Modules match by file path, so a renamed file is not found.
+planned is listed. The plan was written as a first guess. After the code was built, its module
+paths and function names were corrected to the layout that was really built (the language readers
+sit in `src/changemap/readers/`, and a `pipeline.py` and `snapshot.py` sit between the command and
+the readers), so the page shows what the plan got right in intent. Planned things that were not
+built, or not changed in this range, still show as "not found". Modules match by file path, so a
+renamed file is not found.
