@@ -95,6 +95,10 @@ class Reader(Protocol):
     # file of the project declares is a library's. False when it is a hint (Python annotations may be partial
     # or strings), so the call stays a guess by method name.
     exact_types: bool
+    # True when code usually names a receiver after its class (`this.router`, `client`), so of the classes with a
+    # method of that name the ones the caller can see or that the receiver is named like are a fair guess. False
+    # when it does not (Rust's `fut`, `inner`): a method name many classes share stays missed, not guessed.
+    named_receivers: bool
 
     def is_test(self, path: str) -> bool:
         """Test files are left out of the map."""

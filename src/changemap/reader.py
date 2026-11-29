@@ -85,6 +85,7 @@ class Index:
         self._imports: dict[str, dict[str, str]] = {}
         self._lang: dict[str, str] = {}  # module -> language
         self._exact: dict[str, bool] = {}  # module -> are the types its language writes exact
+        self._by_class: dict[str, bool] = {}  # module -> are receivers named after their class
         self._builtins: dict[str, frozenset[str]] = {}  # module -> the method names its language's objects all have
         self._emits: list[tuple[str, str, int]] = []
         self._local: set[str] = set()  # "module:qual" of the functions only their own module can call
@@ -145,6 +146,7 @@ class Index:
         self._lang[mod] = reader.language if reader else ""
         self._builtins[mod] = reader.builtins if reader else frozenset()
         self._exact[mod] = reader.exact_types if reader else False
+        self._by_class[mod] = reader.named_receivers if reader else True
         self.consts[mod] = record.consts
         self._imports[mod] = record.imports
         self._members[mod] = record.members
@@ -573,7 +575,8 @@ class Index:
             return target, False
         # Receiver of unknown type: go by the method name, among the classes the caller could be holding.
         candidates = [] if name in self._builtins[mod] else self._by_method.get((self._lang[mod], name), [])
-        candidates = [c for c in candidates if self._plausible(mod, base, c, cls)]
+        if self._by_class[mod]:
+            candidates = [c for c in candidates if self._plausible(mod, base, c, cls)]
         if not candidates:
             return None
         return (candidates[0], True) if len(candidates) == 1 else (None, False)

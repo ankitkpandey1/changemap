@@ -206,6 +206,21 @@ def test_a_type_that_a_project_module_does_not_declare_is_a_librarys() -> None:
     assert not index.calls["Use:Use.run"] and not index.tally["Use:Use.run"].missed and not index.guessed
 
 
+def test_a_method_name_is_narrowed_by_what_the_caller_sees_only_where_receivers_are_named_by_class() -> None:
+    def build(ext: str) -> Index:
+        return Index(
+            {
+                f"a.{ext}": record(func("A.poll", cls="A")),
+                f"b.{ext}": record(func("B.poll", cls="B")),
+                f"use.{ext}": record(func("go", (attr("poll", "fut"),)), imports={"A": "a:A"}),
+            }
+        )
+
+    ts, rs = build("ts"), build("rs")
+    assert ts.calls["use:go"] == {"a:A.poll"} and ts.guessed
+    assert not rs.calls["use:go"] and not rs.guessed and rs.tally["use:go"].missed == 1
+
+
 def test_a_function_that_is_only_named_is_a_reference_not_a_followed_call() -> None:
     index = Index(
         {

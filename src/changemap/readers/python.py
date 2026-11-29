@@ -172,6 +172,7 @@ class PythonReader:
     extensions: tuple[str, ...] = (".py",)
     builtins = frozenset(n for t in (dict, list, str, set, bytes, tuple) for n in dir(t))
     exact_types = False
+    named_receivers = True
 
     def is_test(self, path: str) -> bool:
         return "/tests/" in path or "/test_" in path or path.startswith("tests/") or "conftest" in path

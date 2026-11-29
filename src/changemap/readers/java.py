@@ -571,6 +571,7 @@ class JavaReader:
     extensions: tuple[str, ...] = (".java",)
     builtins = BUILTINS
     exact_types = True
+    named_receivers = True
 
     def is_test(self, path: str) -> bool:
         return "/src/test/" in "/" + path or path.endswith(("Test.java", "Tests.java", "IT.java"))

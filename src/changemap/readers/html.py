@@ -311,6 +311,7 @@ class HtmlReader:
     extensions: tuple[str, ...] = (".html", ".htm", ".jinja", ".jinja2", ".njk")
     builtins: frozenset[str] = frozenset()
     exact_types = False
+    named_receivers = True
 
     def is_test(self, path: str) -> bool:
         *folders, name = path.split("/")
