@@ -280,11 +280,14 @@ function NextCalls({ data, id, name, flow, mode, go }: { data: Data; id: string;
 
 /** The flows a function is on, each one a click back to the flow at this function. */
 function OnFlows({ data, id, name, now, go }: { data: Data; id: string; name: string; now: number | null; go: Props["go"] }) {
-  const list = flowsAt(data, id, name);
+  const every = flowsAt(data, id, name);
+  // a computed flow that the agent's or the plan's parts already cover is folded away on the first screen: not named here either
+  const own = every.filter((x) => !data.flows![x.index].covered);
+  const list = own.length ? own : every;
   if (!list.length) return <p className="mut small on-flows">Not on any flow: nothing that runs from an entry point or from another changed function reaches it.</p>;
   return (
     <p className="on-flows">
-      <span className="mut small">{list.length === 1 ? "On this flow:" : `On ${list.length} flows:`}</span>
+      <span className="mut small">{data.plan ? "Where it runs:" : list.length === 1 ? "On this flow:" : `On ${list.length} flows:`}</span>
       {list.slice(0, 8).map((x) => {
         const f = data.flows![x.index];
         return (

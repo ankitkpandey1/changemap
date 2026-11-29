@@ -137,7 +137,9 @@ export function PartsList({ data, agent, go }: { data: Data; agent: boolean; go:
       )}
       {parts.covered.length > 0 && (
         <details className="skipped">
-          <summary>Computed flows already covered by the agent's flows · {parts.covered.length}</summary>
+          <summary>
+            Computed flows already covered by {data.plan ? "the plan's parts" : "the agent's flows"} · {parts.covered.length}
+          </summary>
           {parts.covered.map((i) => (
             <FlowRow key={i} data={data} index={i} go={go} />
           ))}

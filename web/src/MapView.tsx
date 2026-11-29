@@ -15,7 +15,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { Bot, ChevronDown, ChevronRight, Check, CircleCheck, CircleHelp, CirclePlus, CircleX, Flag } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CirclePlus, CircleX, Eye, Flag } from "lucide-react";
 import { absolute, arrowWords, type Placed, type Pt } from "./layout";
 import { BY_PART, LOOSE, NO_AGENT } from "./lens";
 import { builtWords, partsOf } from "./parts";
@@ -105,7 +105,7 @@ function Marks({ d }: { d: BoxData }) {
   return (
     <>
       {Icon && <Icon size={14} className={`ans ans-${d.verdict}`} aria-label={word} />}
-      {d.seen && !d.verdict && <Check size={12} aria-label="looked at" className="seen" />}
+      {d.seen && !d.verdict && <Eye size={12} aria-label="looked at" className="seen" />}
       {d.flagged && <Flag size={13} className="flagged" aria-label="flagged" />}
       {d.mark && <i className={`fresh-dot ${d.mark}`} role="img" aria-label={MARK_SAY[d.mark]} title={MARK_SAY[d.mark]} />}
     </>
