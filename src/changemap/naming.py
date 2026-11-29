@@ -51,6 +51,16 @@ def top(module: str) -> str:
     return parts(module)[0]
 
 
+def _folder(module: str) -> list[str]:
+    """The folders a module is shown under. A file that sits straight in a project's `src`
+    (`web/src/App.tsx`) has no folder left once the layout is dropped, so it is under its project (`web`)."""
+    shown = parts(module)[:-1]
+    if shown or "." not in module:
+        return shown
+    above = [name for name in module.split(".")[:-1] if name != "src"]
+    return above[-1:] or ["src"]
+
+
 def group_labels(modules: Iterable[str]) -> dict[str, str | None]:
     """The package label to draw each module under, or None when it stands alone.
 
@@ -59,7 +69,7 @@ def group_labels(modules: Iterable[str]) -> dict[str, str | None]:
     module says nothing, so a module alone in its folder joins the folder above when that one
     already holds a group, and otherwise stays ungrouped.
     """
-    folders = {m: parts(m)[:-1] for m in modules}
+    folders = {m: _folder(m) for m in modules}
     own = Counter(f[-1] for f in folders.values() if f)
     labels: dict[str, str | None] = {}
     for module, folder in folders.items():

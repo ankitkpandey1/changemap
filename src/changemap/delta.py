@@ -446,8 +446,11 @@ def build(
     if skipped:
         data["skipped"] = skipped
     if not delta.status:
+        same = bool(data["bsha"]) and data["bsha"] == data["hsha"]
         data["notice"] = (
-            "No source files changed between these two commits."
+            "Both names are the same commit, so there is nothing to compare. Give two different commits."
+            if same
+            else "No source files changed between these two commits."
             if base.source_paths() or head.source_paths()
             else f"No source files were found. changemap reads {readers.languages()} so far."
         )

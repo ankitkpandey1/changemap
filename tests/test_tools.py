@@ -137,6 +137,18 @@ def test_a_packages_own_file_shows_the_package_name() -> None:
     assert naming.short("lib.response") == "lib.response"
 
 
+def test_files_straight_in_a_projects_src_are_grouped_under_the_project() -> None:
+    labels = naming.group_labels(["web.src.App", "web.src.Panel", "src.changemap.cli", "src.changemap.plan", "setup"])
+    assert labels == {
+        "web.src.App": "web",
+        "web.src.Panel": "web",
+        "src.changemap.cli": "changemap",
+        "src.changemap.plan": "changemap",
+        "setup": None,
+    }
+    assert naming.group_labels(["web.src.App", "top"]) == {"web.src.App": None, "top": None}
+
+
 def test_group_labels_are_folders() -> None:
     labels = naming.group_labels(["a.hooks.one", "b.hooks.two", "a.hooks.__init__", "top"])
     assert labels["a.hooks.one"] == labels["b.hooks.two"] == labels["a.hooks.__init__"] == "hooks"

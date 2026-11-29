@@ -290,8 +290,34 @@ function bend(a: Rect, b: Rect) {
   return `M${sx},${sy} C${x},${sy} ${x},${ty} ${tx},${ty}`;
 }
 
+/** The box nearest to `from` on the side an arrow key points to: boxes straight ahead win over boxes far to the side. */
+function boxToward(from: HTMLElement, key: string): HTMLElement | null {
+  const [dx, dy] = key === "ArrowLeft" ? [-1, 0] : key === "ArrowRight" ? [1, 0] : key === "ArrowUp" ? [0, -1] : [0, 1];
+  const mid = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  };
+  const [x, y] = mid(from);
+  let best: HTMLElement | null = null;
+  let least = Infinity;
+  from
+    .closest(".react-flow")
+    ?.querySelectorAll<HTMLElement>(".react-flow__node")
+    .forEach((el) => {
+      if (el === from || el.tabIndex < 0) return;
+      const [mx, my] = mid(el);
+      const ahead = (mx - x) * dx + (my - y) * dy;
+      const aside = Math.abs((mx - x) * dy) + Math.abs((my - y) * dx);
+      // a box that holds this one, or sits inside it, has its middle close by: it counts only when it is really on that side
+      if (ahead < 8) return;
+      const cost = ahead + 2.5 * aside;
+      if (cost < least) [best, least] = [el, cost];
+    });
+  return best;
+}
+
 /** The smallest zoom at which a function name can still be read. */
-const READ = 0.8;
+const READ = 0.9;
 /** The smallest zoom of the whole picture: a bigger picture is read by panning, not by shrinking it until nothing can be read. */
 const WHOLE = 0.45;
 /** The boxes open and the arrows open; they are not moved or deleted, so the reader is not told they can be. */
@@ -303,9 +329,9 @@ const ARIA = {
 };
 
 /** By part the names are the picture, so it is never drawn smaller than they can be read; the minimap shows the rest. */
-const PARTS_READ = 0.7;
-/** Room kept free around what is brought into view: buttons at the top, the key at the bottom. */
-const INSET = { top: 56, right: 72, bottom: 96, left: 28 };
+const PARTS_READ = 0.85;
+/** Room kept free around what is brought into view: buttons at the top and on the right. */
+const INSET = { top: 56, right: 72, bottom: 24, left: 28 };
 
 interface Props {
   data: Data;
@@ -854,6 +880,13 @@ export function MapView({
       onKeyDown={(e) => {
         // Tab reaches every box and arrow; Enter or Space on one does what a click does
         const el = e.target instanceof Element ? e.target.closest<HTMLElement>(".react-flow__node, .react-flow__edge") : null;
+        if (el?.classList.contains("react-flow__node") && e.key.startsWith("Arrow") && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          // an arrow key moves to the nearest box on that side, so the map is walked without counting Tabs
+          const to = boxToward(el, e.key);
+          e.preventDefault();
+          to?.focus();
+          return;
+        }
         if (!el || (e.key !== "Enter" && e.key !== " ")) return;
         e.preventDefault();
         if (el.classList.contains("react-flow__node")) onBox(el.dataset.id!);

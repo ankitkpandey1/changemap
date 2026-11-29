@@ -191,6 +191,8 @@ def _compare(args: argparse.Namespace) -> int:
             f"Could not write {problem.filename}. Check that the folder exists and can be written."
         ) from None
     print(said, file=sys.stderr)
+    if data.get("notice"):
+        print(data["notice"], file=sys.stderr)
     for note in data.get("flow_notes", []):
         print(note, file=sys.stderr)
     skipped = data.get("skipped")

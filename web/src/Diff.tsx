@@ -1,7 +1,7 @@
 import { Linked } from "./links";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Maximize2, X } from "lucide-react";
+import { Maximize2, WrapText, X } from "lucide-react";
 import { useStored } from "./flags";
 
 /** `from` is a run of removed lines that reappears elsewhere, `to` is where it reappears. */
@@ -399,6 +399,8 @@ export function Diff(props: DiffProps) {
   }, [lines, scrollA, scrollB]);
   const box = useRef<HTMLDivElement>(null);
   const [chosen, choose] = useStored<Style | null>("changemap:diff", null);
+  // a long line is wrapped, so the part of it that changed is never off the right edge
+  const [wrap, setWrap] = useStored<boolean>("changemap:wrap", true);
   const [width, setWidth] = useState(0);
   const [big, setBig] = useState(false);
   useLayoutEffect(() => {
@@ -450,13 +452,23 @@ export function Diff(props: DiffProps) {
             </button>
           ))}
         </div>
+        <button className="btn small-btn" aria-pressed={wrap} onClick={() => setWrap(!wrap)} title={wrap ? "Long lines are wrapped. Press to keep each line on one row." : "Wrap long lines"}>
+          <WrapText size={13} aria-hidden="true" /> Wrap
+        </button>
         {!large && (
           <button className="btn small-btn" onClick={() => setBig(true)}>
             <Maximize2 size={13} aria-hidden="true" /> Open large
           </button>
         )}
       </div>
-      <div className={`diff${split ? " diff-split" : ""}`} role="group" aria-label="Code before and now" ref={box} tabIndex={0} style={{ "--cols": cols } as React.CSSProperties}>
+      <div
+        className={`diff${split ? " diff-split" : ""}${wrap ? " diff-wrap" : ""}`}
+        role="group"
+        aria-label="Code before and now"
+        ref={box}
+        tabIndex={0}
+        style={{ "--cols": cols } as React.CSSProperties}
+      >
         {shown.map((x, i) =>
           "fold" in x ? (
             <Folded key={i} lines={x.fold} split={split} first={first} />

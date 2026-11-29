@@ -443,6 +443,9 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
 
   return (
     <div className="app">
+      <button className="skip" onClick={() => document.querySelector<HTMLElement>(".react-flow__node")?.focus()}>
+        Skip to the map
+      </button>
       <header>
         <div className="nav">
           <button className="icon" onClick={() => history.back()} aria-label="Back" title="Back (Alt + left arrow)">
@@ -458,7 +461,10 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
         <div className="what">
           {plan ? (
             <>
-              <span className="kind">{data.built ? "Plan against built" : `Plan · round ${data.plan!.round?.n ?? 1}`}</span> {data.plan!.title}
+              <span className="kind">{data.built ? "Plan against built" : `Plan · round ${data.plan!.round?.n ?? 1}`}</span>
+              <span className="title" title={data.plan!.title}>
+                {data.plan!.title}
+              </span>
               <span className="mut">{data.built ? `${short(data.bsha)} → ${short(data.hsha)}` : `drawn on ${short(data.bsha)}`}</span>
             </>
           ) : (
@@ -476,13 +482,27 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
         </div>
         {link && <LiveLine data={data} link={link} answers={answers} />}
         <div className="tools">
-          <div className="seg" role="group" aria-label="Which side to show">
-            {modes.map(([m, label]) => (
-              <button key={m} aria-pressed={loc.mode === m} onClick={() => go({ ...loc, mode: m })}>
-                {label}
-              </button>
-            ))}
-          </div>
+          {plan ? (
+            // a plan's header also holds the answers and the send buttons, so the rarely changed choice folds into one control
+            <label className="show">
+              <span>Show</span>
+              <select aria-label="What the map shows" value={loc.mode} onChange={(e) => go({ ...loc, mode: e.target.value as Mode })}>
+                {modes.map(([m, label]) => (
+                  <option key={m} value={m}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <div className="seg" role="group" aria-label="Which side to show">
+              {modes.map(([m, label]) => (
+                <button key={m} aria-pressed={loc.mode === m} onClick={() => go({ ...loc, mode: m })}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           <label className="find">
             <Search size={15} aria-hidden="true" />
             <input
@@ -528,89 +548,95 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
         <section className="map" aria-label="Map of the change">
           {empty && (
             <div className="notice" role="status">
-              {data.notice}
+              {data.watch?.live ? "No source file has changed yet. This page draws the change as soon as one does." : data.notice}
             </div>
           )}
-          {lay ? (
-            <ReactFlowProvider>
-              <MapView
-                data={data}
-                layout={lay}
-                open={lay.open}
-                mode={loc.mode}
-                focus={focus}
-                picked={picked}
-                primary={primary}
-                trail={v.kind === "flow"}
-                near={near}
-                claims={claims}
-                inside={inside}
-                badges={badges}
-                seen={seen}
-                flagged={flagged}
-                plan={plan}
-                verdicts={verdicts}
-                arrowVerdicts={arrowVerdicts}
-                fresh={fresh}
-                fitKey={fitKey}
-                ready={lay.of === data && sameSet(lay.open, open)}
-                onBox={onBox}
-                onArrow={(id) => go({ mode: loc.mode, view: { kind: "link", id } })}
-                onNothing={() => go({ mode: loc.mode, view: { kind: "overview" } })}
-              />
-            </ReactFlowProvider>
-          ) : (
-            <p className="mut wait">Drawing the map…</p>
-          )}
-          <div className="map-top">
-            {canParts && (
-              <div className="seg lens" role="group" aria-label="How the change is drawn">
-                <button aria-pressed={lens.parts} onClick={() => pickLens("parts")} title="One box for each group of changed functions that belong together">
-                  <LayoutGrid size={14} aria-hidden="true" /> By part
+          <div className="map-area">
+            {lay ? (
+              <ReactFlowProvider>
+                <MapView
+                  data={data}
+                  layout={lay}
+                  open={lay.open}
+                  mode={loc.mode}
+                  focus={focus}
+                  picked={picked}
+                  primary={primary}
+                  trail={v.kind === "flow"}
+                  near={near}
+                  claims={claims}
+                  inside={inside}
+                  badges={badges}
+                  seen={seen}
+                  flagged={flagged}
+                  plan={plan}
+                  verdicts={verdicts}
+                  arrowVerdicts={arrowVerdicts}
+                  fresh={fresh}
+                  fitKey={fitKey}
+                  ready={lay.of === data && sameSet(lay.open, open)}
+                  onBox={onBox}
+                  onArrow={(id) => go({ mode: loc.mode, view: { kind: "link", id } })}
+                  onNothing={() => go({ mode: loc.mode, view: { kind: "overview" } })}
+                />
+              </ReactFlowProvider>
+            ) : (
+              <p className="mut wait">Drawing the map…</p>
+            )}
+            <div className="map-top">
+              {canParts && (
+                <div className="seg lens" role="group" aria-label="How the change is drawn">
+                  <button aria-pressed={lens.parts} onClick={() => pickLens("parts")} title="One box for each group of changed functions that belong together">
+                    <LayoutGrid size={14} aria-hidden="true" /> By part
+                  </button>
+                  <button aria-pressed={!lens.parts} onClick={() => pickLens("folders")} title="Packages, then modules, then functions, as they are in the code">
+                    <FolderTree size={14} aria-hidden="true" /> By folder
+                  </button>
+                </div>
+              )}
+              {hasAgent && (
+                <button
+                  className={`pill${agentOn ? " on" : ""}`}
+                  aria-pressed={agentOn}
+                  onClick={() => {
+                    setAgentOn(!agentOn);
+                    go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
+                  }}
+                  title={
+                    planParts
+                      ? "The parts are the plan's. Hide them to see the parts the script works out from the code."
+                      : "The agent's flows are its own account of the change. They are not checked. Hide them to see only what the script worked out."
+                  }
+                >
+                  <Bot size={14} aria-hidden="true" /> {planParts ? "Plan's parts" : "Agent's flows"} {agentOn ? "shown" : "hidden"}
                 </button>
-                <button aria-pressed={!lens.parts} onClick={() => pickLens("folders")} title="Packages, then modules, then functions, as they are in the code">
-                  <FolderTree size={14} aria-hidden="true" /> By folder
+              )}
+              {!side && (
+                <button className="pill" onClick={() => go({ mode: loc.mode, view: { kind: "overview" }, panel: true })}>
+                  <PanelRightOpen size={14} aria-hidden="true" /> Summary
                 </button>
-              </div>
-            )}
-            {hasAgent && (
-              <button
-                className={`pill${agentOn ? " on" : ""}`}
-                aria-pressed={agentOn}
-                onClick={() => {
-                  setAgentOn(!agentOn);
-                  go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
-                }}
-                title={
-                  planParts
-                    ? "The parts are the plan's. Hide them to see the parts the script works out from the code."
-                    : "The agent's flows are its own account of the change. They are not checked. Hide them to see only what the script worked out."
-                }
-              >
-                <Bot size={14} aria-hidden="true" /> {planParts ? "Plan's parts" : "Agent's flows"} {agentOn ? "shown" : "hidden"}
-              </button>
-            )}
-            {!side && (
-              <button className="pill" onClick={() => go({ mode: loc.mode, view: { kind: "overview" }, panel: true })}>
-                <PanelRightOpen size={14} aria-hidden="true" /> Summary
-              </button>
-            )}
-            {(v.kind !== "overview" || !sameSet(pinned, defaultPins(data))) && (
-              <button className="pill" onClick={whole}>
-                <Maximize2 size={14} aria-hidden="true" /> Whole picture
-              </button>
-            )}
-            {lay && !(lay.of === data && sameSet(lay.open, open)) && (
-              <span className="picking" role="status">
-                Drawing the map…
-              </span>
-            )}
+              )}
+              {(v.kind !== "overview" || !sameSet(pinned, defaultPins(data))) && (
+                <button className="pill" onClick={whole}>
+                  <Maximize2 size={14} aria-hidden="true" /> Whole picture
+                </button>
+              )}
+              {lay && !(lay.of === data && sameSet(lay.open, open)) && (
+                <span className="picking" role="status">
+                  Drawing the map…
+                </span>
+              )}
+            </div>
           </div>
           <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} refs={hasRefs} round={answers && Object.keys(answers.round.fresh).length ? answers.round.n : 0} asking={asking} />
         </section>
         {side && <Grip width={panelW} set={(w, keep) => (keep ? (drag(null), keepWidth(w)) : drag(w))} />}
         {side && (
-          <aside aria-label="Details" className={v.kind === "fn" || v.kind === "flow" || v.kind === "loose" ? "wide" : ""} style={panelW ? { width: panelW, maxWidth: "80vw" } : undefined}>
+          <aside
+            aria-label="Details"
+            className={v.kind === "fn" || v.kind === "flow" || v.kind === "loose" ? (plan && !data.built ? "wide planned" : "wide") : ""}
+            style={panelW ? { width: panelW, maxWidth: "80vw" } : undefined}
+          >
             <div className="panel-bar">
               <button className="icon close" onClick={() => go({ mode: loc.mode, view: { kind: "overview" } })} aria-label="Close this panel" title="Close (Esc)">
                 <X size={17} aria-hidden="true" />
@@ -620,7 +646,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
           </aside>
         )}
       </main>
-      {help && <KeyHelp onClose={() => setHelp(false)} />}
+      {help && <KeyHelp onClose={() => setHelp(false)} answering={asking} />}
     </div>
   );
 }

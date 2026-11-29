@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 const KEYS: [string, string][] = [
   ["/", "Find a module or function"],
   ["Tab, then Enter or Space", "Move between the boxes and arrows of the map, and open one"],
+  ["Arrow keys", "From a box, move to the nearest box on that side"],
   ["j and k", "Next and previous changed function, while a function is open"],
   ["n and p", "Next and previous step of a flow, while a flow is open"],
   ["Esc", "Close this list, then the panel, then go back to the whole picture"],
@@ -11,8 +12,15 @@ const KEYS: [string, string][] = [
   ["?", "Show this list"],
 ];
 
+const ANSWER_KEYS: [string, string][] = [
+  ["a", "OK: answer what is open"],
+  ["x", "Not needed"],
+  ["q", "Ask a question about it"],
+  ["m", "More detail, on a part or a function"],
+];
+
 /** The keys the page answers to. Esc or the button closes it and puts the focus back where it was. */
-export function KeyHelp({ onClose }: { onClose: () => void }) {
+export function KeyHelp({ onClose, answering = false }: { onClose: () => void; answering?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const was = document.activeElement;
@@ -44,7 +52,7 @@ export function KeyHelp({ onClose }: { onClose: () => void }) {
       >
         <h2 id="keys-title">Keys</h2>
         <dl>
-          {KEYS.map(([k, what]) => (
+          {[...KEYS.slice(0, 3), ...(answering ? ANSWER_KEYS : []), ...KEYS.slice(3)].map(([k, what]) => (
             <div key={k}>
               <dt>
                 <kbd>{k}</kbd>
