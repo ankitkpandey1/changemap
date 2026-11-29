@@ -288,3 +288,10 @@ def test_a_long_builder_chain_is_followed_to_its_end() -> None:
         }
     )
     assert index.tally["m.U:U.f"].followed == 30 and index.tally["m.U:U.f"].guessed == 0
+
+
+def test_a_field_of_an_anonymous_class_is_typed() -> None:
+    found = funcs(
+        "class A { Object f() { return new Thing() { final AtomicLong n = make(); void g() { n.add(); } }; } }"
+    )
+    assert found["A.f"].types.get("n") == "AtomicLong"

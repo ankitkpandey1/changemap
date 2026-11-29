@@ -421,7 +421,13 @@ class _Scan:
             elif kind == "explicit_constructor_invocation":
                 if node.children and node.children[0].type == "super" and self.info.superclass:
                     self._new(self.info.superclass, node)
-            elif kind in ("local_variable_declaration", "resource", "enhanced_for_statement", "catch_formal_parameter"):
+            elif kind in (
+                "local_variable_declaration",
+                "field_declaration",
+                "resource",
+                "enhanced_for_statement",
+                "catch_formal_parameter",
+            ):
                 self._declared(node)
             elif kind in ("formal_parameter", "spread_parameter"):
                 self.names[_param_name(node)] = _type_name(_param_type(node)) or ""
@@ -437,7 +443,7 @@ class _Scan:
             types = [c for c in node.named_children if c.type == "catch_type"]
             kind = _type_name(types[0].named_children[0]) if types and len(types[0].named_children) == 1 else None
         pairs = [(node.child_by_field_name("name"), node.child_by_field_name("value"))]
-        if node.type == "local_variable_declaration":
+        if node.type in ("local_variable_declaration", "field_declaration"):
             pairs = [
                 (d.child_by_field_name("name"), d.child_by_field_name("value"))
                 for d in node.children
