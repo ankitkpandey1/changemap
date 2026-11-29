@@ -299,3 +299,14 @@ def test_routes_under_nest_and_scope_and_command_enums() -> None:
     assert {(label, call.name) for kind, label, call in record.routes if kind == "command"} == {
         ("command check", "check"), ("command run-all", "run_all")
     }  # fmt: skip
+
+
+def test_a_use_beside_its_mod_is_a_path_from_this_file() -> None:
+    files = {
+        "crates/a/src/lib.rs": "mod task;\npub use task::spawn;",
+        "crates/a/src/task.rs": "pub fn spawn() {}",
+        "crates/b/src/task.rs": "pub fn spawn() {}",
+        "examples/x.rs": "use a;\nfn main() { a::spawn(); }",
+    }
+    index = Index({path: READER.finish(path, read(src)) for path, src in files.items()})
+    assert index.calls["examples.x:main"] == {"a.task:spawn"}

@@ -550,6 +550,11 @@ class _File:
 
     def record(self) -> Record:
         imports = dict(self.imports)
+        children = {name for name, value in imports.items() if value == f"self:{name}"}  # `mod name;`
+        for name, value in imports.items():  # `use name::f;` beside `mod name;` is `self::name::f`
+            module, _, member = value.rpartition(":")
+            if module.partition(".")[0] in children:
+                imports[name] = f"self.{module}:{member}"
         if not any(key.startswith("*") for key in imports):  # with a glob, a name may come from it
             for name in self.used:
                 if name not in imports:  # a prelude or library type, or a module of this crate
