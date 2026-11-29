@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from changemap import readers
@@ -80,17 +81,13 @@ class Index:
                 if i < len(parts) - 1:
                     self._within[".".join(parts[i:-1])].append(mod)
         self._stars: dict[str, list[str]] = {}
-        self._included_by: dict[str, list[str]] = defaultdict(list)
         for mod, imports in self._imports.items():
             targets = []
             for value in imports.values():
                 if value.endswith(":*") and (found := self._star(value[:-2])):
                     targets += [m for m in found if m != mod]
             self._stars[mod] = list(dict.fromkeys(targets))
-            for target in self._stars[mod]:
-                self._included_by[target].append(mod)
         self._closures: dict[str, frozenset[str]] = {}
-        self._sights: dict[str, frozenset[str]] = {}
         self._routes: dict[tuple[str, str], list[str]] = defaultdict(list)
         self._link()
 
@@ -171,23 +168,20 @@ class Index:
             found = self._closures[mod] = frozenset(seen)
         return found
 
-    def _sight(self, mod: str) -> frozenset[str]:
-        """The modules whose names `mod` sees: those its stars reach, and those that include or implement them."""
-        found = self._sights.get(mod)
-        if found is None:
-            reach = set(self._closure(mod))
-            for target in self._closure(mod):
-                reach.update(self._included_by.get(target, ()))
-            found = self._sights[mod] = frozenset(reach)
-        return found
+    def _sees(self, mod: str) -> Callable[[str], bool]:
+        """Whether `mod` sees the names of a module: those its stars reach, and those that include or implement
+        them. Asked per module, never built as a set: in a C tree a file sees most of the project."""
+        reach = self._closure(mod)
+        stars = self._stars
+        return lambda other: other in reach or not reach.isdisjoint(stars.get(other, ()))
 
     def _join(self, module: str, name: str) -> str:
         return module + name if module.endswith("/") else f"{module}.{name}"
 
     def _offered(self, mod: str, key: str, implementers: bool = True) -> list[str]:
         """The functions named `key` in the modules that `mod` sees through star imports."""
-        sight = self._sight(mod) if implementers else self._closure(mod)
-        return [self._named[f"{m}:{key}"] for m in self._where.get(key, ()) if m in sight]
+        sees = self._sees(mod) if implementers else self._closure(mod).__contains__
+        return [self._named[f"{m}:{key}"] for m in self._where.get(key, ()) if sees(m)]
 
     def _exported(self, modules: list[str], name: str, local: str, depth: int = 0) -> str | None:
         """What module(s) offer under `name`: a function of its own, or one it re-exports through a star import.
@@ -209,7 +203,8 @@ class Index:
     def _homes(self, mod: str, cls: str) -> list[tuple[str, str]] | None:
         """(module, class there) for each place the class `cls` is meant in `mod`; None for a library class."""
         if mod in self._classes.get(cls, ()):  # and the files it is declared or defined in beside this one
-            return [(mod, cls), *((m, cls) for m in self._classes[cls] if m != mod and m in self._sight(mod))]
+            sees = self._sees(mod)
+            return [(mod, cls), *((m, cls) for m in self._classes[cls] if m != mod and sees(m))]
         imported = self._imports[mod].get(cls)
         if imported:
             module, _, name = imported.rpartition(":")
@@ -217,8 +212,8 @@ class Index:
             if not found:
                 return None
             return [(m, name if name and name != "default" else cls) for m in found]
-        sight = self._sight(mod)
-        homes = [(m, cls) for m in self._classes.get(cls, ()) if m in sight]
+        sees = self._sees(mod)
+        homes = [(m, cls) for m in self._classes.get(cls, ()) if sees(m)]
         return homes or (
             None if self._exact[mod] else []
         )  # a type nobody here declares: a library's, if it is written exactly
