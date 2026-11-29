@@ -1,5 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Background, BaseEdge, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, useReactFlow, useStoreApi, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
+import {
+  Background,
+  BaseEdge,
+  Controls,
+  Handle,
+  MarkerType,
+  MiniMap,
+  Position,
+  ReactFlow,
+  useReactFlow,
+  useReactFlowStoreApi,
+  type Edge,
+  type EdgeProps,
+  type Node,
+  type NodeProps,
+} from "@xyflow/react";
 import { Bot, ChevronDown, ChevronRight, Check, CircleCheck, CircleHelp, CircleX, Flag } from "lucide-react";
 import { absolute, arrowWords, type Placed, type Pt } from "./layout";
 import { BY_PART, LOOSE, NO_AGENT } from "./lens";
@@ -331,7 +346,7 @@ export function MapView({
   onNothing,
 }: Props) {
   const flow = useReactFlow();
-  const store = useStoreApi();
+  const store = useReactFlowStoreApi();
   const first = useRef(true);
   const boxes = useMemo(() => absolute(layout.boxes), [layout]);
   // an arrow that only says "this was already there" is drawn for the box under the pointer, so a big picture stays readable
@@ -689,7 +704,7 @@ export function MapView({
   useEffect(() => {
     if (!ready) return;
     const t = setTimeout(() => {
-      const { width: W, height: H } = store.getState();
+      const { width: W, height: H } = store.viewportStore.getState();
       if (!W || !H) return;
       const room = { w: W - INSET.left - INSET.right, h: H - INSET.top - INSET.bottom };
       const around = (ids: string[]): Rect | null => {
