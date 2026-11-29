@@ -160,6 +160,7 @@ class PlanWatcher:
         finally:
             self._ready.set()
         pending = False
+        drawn = seen  # the plan file and the commit of the last drawing that worked or was tried
         while not self._stop.wait(self.interval):
             try:
                 now = self._stamp()
@@ -169,11 +170,12 @@ class PlanWatcher:
             moved = now != seen
             seen = now
             if pending and not moved:  # a whole tick with no save: the file is whole
-                self._rebuild(cache)
+                self._rebuild(cache, code_only=now[0] == drawn[0])
+                drawn = now
             pending = moved
         cache.close()
 
-    def _rebuild(self, cache: Cache, first: bool = False) -> None:
+    def _rebuild(self, cache: Cache, first: bool = False, code_only: bool = False) -> None:
         hub = self.hub
         try:
             data, warnings = pipeline.draw_plan(self.repo, self.plan_path, cache=cache)
@@ -183,7 +185,10 @@ class PlanWatcher:
             # the page keeps the last good plan; the lines go to the agent, who is likely still writing the file
             print(str(problem), file=sys.stderr, flush=True)
             self._problem(
-                "The plan file has problems, so this is the plan as it was. The agent has been told.", quiet=True
+                "The code has a new commit that the plan does not fit, so this is the plan as it was drawn before."
+                if code_only
+                else "The plan file has problems, so this is the plan as it was. The agent has been told.",
+                quiet=True,
             )
             return
         except Exception as crash:  # keep serving the last good page whatever went wrong

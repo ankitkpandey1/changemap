@@ -61,7 +61,13 @@ export interface Part {
   reached: number;
   unknown: string[];
   claimed: number;
+  /** plan against built: its functions the plan named and the code has, named and not found, and changed without being named */
+  built?: { yes: number; no: number; extra: number };
 }
+
+/** A part's functions against the built code, in words: "4 built · 1 not found · 1 not planned". */
+export const builtWords = (b: NonNullable<Part["built"]>) =>
+  [b.yes && `${b.yes} built`, b.no && `${b.no} not found`, b.extra && `${b.extra} not planned`].filter(Boolean).join(" · ") || "nothing of it changed";
 
 export interface Parts {
   list: Part[];
@@ -167,8 +173,10 @@ function build(data: Data, withAgent: boolean): Parts | null {
       into.push({ mod: s.m, name: s.fn, index, kind: f ? f.kind : "same", docs: !!f?.docs_only });
     }
   };
-  const make = (p: Omit<Part, "added" | "removed" | "changed" | "mods" | "drawn" | "lines">, lines: Part["lines"]): Part => {
+  const judged = !!data.plan && !!data.built;
+  const make = (p: Omit<Part, "added" | "removed" | "changed" | "mods" | "drawn" | "lines" | "built">, lines: Part["lines"]): Part => {
     const real = p.fns.filter((f) => f.index >= 0 && !f.docs);
+    const fn = (f: PartFn) => data.mods[f.mod].fns[f.index];
     const sum = real.reduce((t, f) => [t[0] + (data.mods[f.mod].fns[f.index].lines?.[0] ?? 0), t[1] + (data.mods[f.mod].fns[f.index].lines?.[1] ?? 0)], [0, 0]) as [number, number];
     return {
       ...p,
@@ -178,6 +186,7 @@ function build(data: Data, withAgent: boolean): Parts | null {
       mods: [...new Set(p.fns.map((f) => f.mod))],
       drawn: new Set(p.fns.slice(0, PART_MAX).map((f) => key(f.mod, f.name))),
       lines: lines ?? (real.some((f) => data.mods[f.mod].fns[f.index].lines) ? sum : null),
+      ...(judged ? { built: { yes: real.filter((f) => fn(f).built === "yes").length, no: real.filter((f) => fn(f).built === "no").length, extra: real.filter((f) => fn(f).unplanned).length } } : {}),
     };
   };
   for (const i of shown) {
@@ -190,12 +199,16 @@ function build(data: Data, withAgent: boolean): Parts | null {
     const fns = all.filter((x) => !home.has(key(x.mod, x.name)));
     const spans = [...new Set((f.spans ?? []).map(short))];
     const where = spans.length ? ` in ${spans.slice(0, 2).join(", ")}` : "";
-    const rest = Math.max((f.changed ?? fns.length) - 1, 0);
+    // an earlier part has some of its functions: it is named and counted by the ones it still draws
+    const taken = !isAgent(f) && fns.length < all.length;
+    const own = fns.filter((x) => x.index >= 0 && !x.docs);
+    const rest = Math.max((taken ? own.length : (f.changed ?? fns.length)) - 1, 0);
+    const lead = taken && own.length ? own[0].name : f.label.split(" · ")[0];
     const p = make(
       {
         id: partBox(i),
         flow: i,
-        title: isAgent(f) ? f.label : (f.title ?? `${plainName(f.label.split(" · ")[0])}${rest ? ` and ${rest} more` : ""}${f.label.includes(" · ") ? "" : where}`),
+        title: isAgent(f) ? f.label : ((taken ? undefined : f.title) ?? `${plainName(lead)}${rest ? ` and ${rest} more` : ""}${taken || f.label.includes(" · ") ? "" : where}`),
         together: f.together,
         small: smallSet.has(i),
         by: isAgent(f) ? "agent" : "computed",
@@ -208,7 +221,7 @@ function build(data: Data, withAgent: boolean): Parts | null {
         unknown: f.unknown ?? [],
         claimed: [...f.now, ...f.before].filter((s) => s.claimed).length,
       },
-      f.lines ?? null,
+      taken ? null : (f.lines ?? null),
     );
     for (const x of fns) home.set(key(x.mod, x.name), p);
     list.push(p);

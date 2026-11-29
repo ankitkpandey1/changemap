@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import type { Mode } from "./types";
 
 /** What the colours and lines mean, on one line that can be folded away. */
-export function Legend({ plan, mode, live, refs, round = 0 }: { plan: boolean; mode: Mode; live: boolean; refs: boolean; round?: number }) {
+export function Legend({ plan, mode, live, refs, round = 0, asking = false }: { plan: boolean; mode: Mode; live: boolean; refs: boolean; round?: number; asking?: boolean }) {
   const [shut, setShut] = useState(() => {
     try {
       const saved = localStorage.getItem("changemap:legend");
@@ -70,10 +70,10 @@ export function Legend({ plan, mode, live, refs, round = 0 }: { plan: boolean; m
             <i className="ln l-before dashed-key" />
             call to remove
           </span>
-          <span className="mut" title="Dashed means planned by the agent. It is a claim: no code is written yet.">
-            dashed: planned, not code yet
+          <span className="mut" title="Dashed means planned by the agent. It is a claim, not computed from code.">
+            {asking ? "dashed: planned, not code yet" : "dashed: what the plan said"}
           </span>
-          <span className="mut">{"your answers: ✓ OK  ✕ not needed  ? question  + more detail"}</span>
+          {asking && <span className="mut">{"your answers: ✓ OK  ✕ not needed  ? question  + more detail"}</span>}
           {round > 0 && (
             <span>
               <i className="fresh-dot new" />

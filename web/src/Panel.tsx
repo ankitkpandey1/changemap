@@ -225,17 +225,23 @@ export function languages({ reader }: Data) {
 }
 
 /** The size of the whole change in one line: functions by kind, and the lines when the data says. */
-function headline(data: Data) {
-  const mods = Object.values(data.mods);
+function headline(mods: Mod[]) {
   const c = tally(mods);
   const lines = mods.flatMap((m) => m.fns.filter((f) => !f.docs_only && f.lines)).reduce((t, f) => [t[0] + f.lines![0], t[1] + f.lines![1]], [0, 0]);
   return { ...c, lines: lines[0] || lines[1] ? lines : null, mods: mods.length, fns: c.added + c.removed + c.changed };
 }
 
 function Overview({ data, go, lens }: Props) {
-  const mods = Object.values(data.mods);
+  // against a plan only what the code has is counted: a planned thing that was not found is not a change
+  const judged = !!data.plan && !!data.built;
+  const mods = judged
+    ? Object.values(data.mods)
+        .filter((m) => m.built !== "no" && m.status !== "other")
+        .map((m) => ({ ...m, fns: m.fns.filter((f) => f.built !== "no") }))
+    : Object.values(data.mods);
   const flows = data.flows ?? [];
-  const h = headline(data);
+  const h = headline(mods);
+  const ownParts = judged && flows.some((f) => f.planned);
   const parts = partsOf(data, lens.agent);
   const showParts = lens.parts && !!parts;
   const newPkgs = [...packages(data)].filter(([, ids]) => ids.every((id) => data.mods[id].status === "new"));
@@ -250,8 +256,17 @@ function Overview({ data, go, lens }: Props) {
   return (
     <>
       {data.plan && data.built && <BuiltSummary data={data} go={go} />}
-      <h2>The change at a glance</h2>
-      <p className="mut small">The numbers, the parts and the biggest changes are worked out from the code of the two commits. No AI wrote them.</p>
+      {judged ? (
+        <>
+          <h3>The code that was built</h3>
+          <p className="mut small">These numbers are worked out from the code of the two commits.{ownParts ? " The parts are the plan's." : ""}</p>
+        </>
+      ) : (
+        <>
+          <h2>The change at a glance</h2>
+          <p className="mut small">The numbers, the parts and the biggest changes are worked out from the code of the two commits. No AI wrote them.</p>
+        </>
+      )}
       {data.notice && mods.length > 0 && (
         <p className="note" role="note">
           {data.notice}
@@ -273,13 +288,23 @@ function Overview({ data, go, lens }: Props) {
 
       {showParts && (
         <>
-          <h3>The change in {parts!.list.filter((p) => p.by !== "loose").length === 1 ? "one part" : `${parts!.list.filter((p) => p.by !== "loose").length} parts`}</h3>
-          <p className="mut small">
-            {parts!.total.toLocaleString()} functions · {parts!.list.filter((p) => p.by !== "loose").length} parts · {(parts!.total - parts!.inParts).toLocaleString()} on their own.{" "}
-            {parts!.inParts.toLocaleString()} of them are in a part: changed functions that call each other. The map draws the first parts, and the smaller ones in a grid below. Click one to open it.
-          </p>
+          {ownParts ? (
+            <>
+              <h3>Part by part</h3>
+              <p className="mut small">Each part of the plan with what the code has of it, then the changed code that is in no part. Click one to open it.</p>
+            </>
+          ) : (
+            <>
+              <h3>The change in {parts!.list.filter((p) => p.by !== "loose").length === 1 ? "one part" : `${parts!.list.filter((p) => p.by !== "loose").length} parts`}</h3>
+              <p className="mut small">
+                {parts!.total.toLocaleString()} functions · {parts!.list.filter((p) => p.by !== "loose").length} parts · {(parts!.total - parts!.inParts).toLocaleString()} on their own.{" "}
+                {parts!.inParts.toLocaleString()} of them are in a part: changed functions that call each other. The map draws the first parts, and the smaller ones in a grid below. Click one to open
+                it.
+              </p>
+            </>
+          )}
           <PartsList data={data} agent={lens.agent} go={go} />
-          <AgentProblems data={data} go={go} />
+          {!ownParts && <AgentProblems data={data} go={go} />}
         </>
       )}
 
@@ -288,9 +313,9 @@ function Overview({ data, go, lens }: Props) {
           <h3>Packages</h3>
           <p className="mut small">The map draws these. Click one to open it.</p>
           {groups.slice(0, 12).map(([g, ids]) => (
-            <Row key={g} onClick={() => go({ kind: "pkg", group: g })} right={<Counts mods={ids.map((id) => data.mods[id])} />}>
+            <Row key={g} onClick={() => go({ kind: "pkg", group: g })} right={judged ? undefined : <Counts mods={ids.map((id) => data.mods[id])} />}>
               <code>{g}</code>
-              <span className="mut small">{pkgLine(data, ids)}</span>
+              {!judged && <span className="mut small">{pkgLine(data, ids)}</span>}
             </Row>
           ))}
           {groups.length > 12 && <p className="mut small">and {groups.length - 12} more packages, on the map.</p>}
@@ -322,10 +347,14 @@ function Overview({ data, go, lens }: Props) {
         </>
       )}
 
-      <h3>Biggest changes</h3>
-      {big.map((id) => (
-        <ModRow key={id} data={data} id={id} go={go} />
-      ))}
+      {!judged && (
+        <>
+          <h3>Biggest changes</h3>
+          {big.map((id) => (
+            <ModRow key={id} data={data} id={id} go={go} />
+          ))}
+        </>
+      )}
 
       <OtherFiles data={data} />
 

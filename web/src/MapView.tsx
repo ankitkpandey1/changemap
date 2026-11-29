@@ -18,7 +18,7 @@ import {
 import { Bot, ChevronDown, ChevronRight, Check, CircleCheck, CircleHelp, CirclePlus, CircleX, Flag } from "lucide-react";
 import { absolute, arrowWords, type Placed, type Pt } from "./layout";
 import { BY_PART, LOOSE, NO_AGENT } from "./lens";
-import { partsOf } from "./parts";
+import { builtWords, partsOf } from "./parts";
 import { arrows, boxName, classesOf, clsStatus, drawnIn, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, tree, type VNode } from "./model";
 import type { Mark } from "./watch";
 import { WORD, type Data, type Mod, type Mode, type Status, type Verdict } from "./types";
@@ -54,7 +54,7 @@ export interface Badge {
 }
 
 /** What a part says about itself on the picture by part. */
-type PartCard = { agent: boolean; planned: boolean; skim: boolean; loose: boolean; small: boolean; funcs: number; lines: [number, number] | null; more: string };
+type PartCard = { agent: boolean; planned: boolean; skim: boolean; loose: boolean; small: boolean; funcs: number; lines: [number, number] | null; more: string; built?: string };
 
 type BoxData = {
   kind: "part" | "pkg" | "mod" | "cls" | "fn";
@@ -189,7 +189,7 @@ function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
         <span className="box-line">
           {c.agent && !c.planned && (
             <span className="by-agent">
-              <Bot size={11} aria-hidden="true" /> agent, not checked
+              <Bot size={11} aria-hidden="true" /> {c.built ? "from the plan" : "agent, not checked"}
             </span>
           )}
           {c.skim && " · safe to skim · "}
@@ -197,12 +197,12 @@ function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
         </span>
         <span className="part-foot">
           <span className="mut">
-            {c.funcs} function{c.funcs === 1 ? "" : "s"}
-            {c.lines ? ` · +${c.lines[0].toLocaleString()} −${c.lines[1].toLocaleString()} lines` : ""}
+            {c.built ?? `${c.funcs} function${c.funcs === 1 ? "" : "s"}`}
+            {c.lines && (!c.built || c.lines[0] || c.lines[1]) ? ` · +${c.lines[0].toLocaleString()} −${c.lines[1].toLocaleString()} lines` : ""}
           </span>
-          <Counts d={d} />
+          {!c.built && <Counts d={d} />}
         </span>
-        <Bar d={d} />
+        {!c.built && <Bar d={d} />}
         {c.more && <span className="mut small">{c.more}</span>}
         {badge}
       </div>
@@ -436,7 +436,8 @@ export function MapView({
         const p = partsOf(data, !open.has(NO_AGENT))!.list.find((x) => x.id === n.id)!;
         const real = p.fns.filter((f) => f.index >= 0 && !f.docs);
         const all = (k: string) => real.length > 0 && real.every((f) => f.kind === k);
-        const status: Status = all("new") ? "new" : all("gone") ? "gone" : "changed";
+        const judged = mode === "built" && !!p.built;
+        const status: Status = judged ? "other" : all("new") ? "new" : all("gone") ? "gone" : "changed";
         d = {
           status,
           mini: status,
@@ -455,7 +456,21 @@ export function MapView({
             funcs: real.length,
             lines: p.lines,
             more: p.fns.length > p.drawn.size ? `Draws ${p.drawn.size} of ${p.fns.length}; the panel lists all.` : "",
+            built: judged ? builtWords(p.built!) : undefined,
           },
+          // against the built code a part is drawn by what was found of it
+          built:
+            judged && p.built
+              ? p.built.no && !p.built.yes && !p.built.extra
+                ? "no"
+                : p.built.extra && !p.built.yes && !p.built.no
+                  ? "extra"
+                  : p.built.no || p.built.extra
+                    ? "mixed"
+                    : p.built.yes
+                      ? "yes"
+                      : undefined
+              : undefined,
         };
         gone = p.fns.length > 0 && p.fns.every((f) => fnHidden(mode, f.kind));
       } else if (n.kind === "pkg") {

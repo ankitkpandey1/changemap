@@ -328,10 +328,11 @@ def against_built(
     carried = ("loose", "unclaimed") if own else ("loose", "unclaimed", "flow_notes")
     data.pop("loose", None)
     data.update(built=True, hsha=head.sha, **{k: real[k] for k in carried if k in real})
+    data["counts"] = real["counts"]  # of the code that was built, not of the plan
     where = _merge_modules(data["mods"], real["mods"], head)
     edge_where = _merge_links(data, real["edges"], where, _existing_links(head), head)
     _judge_entries(data, base, head, where)
-    _carry_routes(data, real, where, edge_where)
+    _carry_routes(data, real, where, edge_where, own)
     return data
 
 
@@ -384,7 +385,7 @@ def _judge_entries(data: Data, base: Snapshot, head: Snapshot, where: dict[str, 
             )
 
 
-def _carry_routes(data: Data, real: Data, where: dict[str, str], edge_where: dict[str, str]) -> None:
+def _carry_routes(data: Data, real: Data, where: dict[str, str], edge_where: dict[str, str], own: bool) -> None:
     """The real routes and flows at HEAD, with their box and arrow ids changed to this page's ids."""
 
     def reach(r: Data) -> Data:
@@ -402,15 +403,31 @@ def _carry_routes(data: Data, real: Data, where: dict[str, str], edge_where: dic
     def steps(rows: list[Data]) -> list[Data]:
         return [{**s, "m": where.get(s["m"])} for s in rows]
 
-    said = {f["label"]: f for f in data["flows"]}  # what the plan says about each part, by title
+    # what the plan says about each part, by title; none when the flows are from a file of their own
+    said = {f["label"]: f for f in data["flows"]} if own else {}
 
     def flow(f: Data) -> Data:
         out = {**f, "before": steps(f["before"]), "now": steps(f["now"])}
         if f.get("by") == "agent" and f["label"] in said:
-            out.update(key=said[f["label"]]["key"], dig=said[f["label"]]["dig"], planned=True)
+            plan = said[f["label"]]
+            out.update(key=plan["key"], dig=plan["dig"], planned=True)
+            # a step is drawn in the box the plan has for its file, also when the code there did not change
+            box = {s["id"]: s for s in plan["before"] + plan["now"]}
+            for side in ("before", "now"):
+                out[side] = [
+                    {**s, "m": box[s["id"]]["m"], "mod": box[s["id"]]["mod"]} if s["id"] in box else s
+                    for s in out[side]
+                ]
+            # a planned function that the code does not have stays in its part, where it is shown as not found
+            have = {(s["m"], s["fn"]) for s in out["before"] + out["now"]}
+            for side in ("before", "now"):
+                out[side] = out[side] + [s for s in plan[side] if (s["m"], s["fn"]) not in have and s["st"] == "only"]
         return out
 
-    data["flows"] = [flow(f) for f in real["flows"]]
+    kept = {f["label"] for f in real["flows"]}
+    lost = [f for f in said.values() if f["label"] not in kept]  # parts with nothing of theirs in the code
+
+    data["flows"] = [flow(f) for f in real["flows"]] + [{**f, "planned": True} for f in lost]
 
 
 def _merge_modules(mods: Data, real: Data, head: Snapshot) -> dict[str, str]:
@@ -425,7 +442,10 @@ def _merge_modules(mods: Data, real: Data, head: Snapshot) -> dict[str, str]:
         if mine is None or not mods[mine]["planned"]:
             # real code the plan did not list; a box for untouched code (no file) is only copied
             mine = mine or f"u{len(where)}"
-            mods[mine] = {**r, "unplanned": True} if r["file"] else dict(r)
+            if r["file"] and r["status"] != "other":
+                mods[mine] = {**r, "unplanned": True, "fns": [{**f, "unplanned": True} for f in r["fns"]]}
+            else:
+                mods[mine] = dict(r)  # code that did not change, drawn because changed code calls it
         else:
             _judge_module(mods[mine], r)
         where[rid] = mine
@@ -516,7 +536,8 @@ def _merge_links(
                 mine.update({k: edge[k] for k in ("before", "now", "guessed", "refs") if k in edge})
         elif edge["when"] != "both":
             placed[rid] = f"x{len(data['edges'])}"
-            data["edges"][placed[rid]] = {**edge, "a": pair[0], "b": pair[1], "unplanned": True}
+            ends = mods[pair[0]].get("file") and mods[pair[1]].get("file")  # a package with no file is not a claim
+            data["edges"][placed[rid]] = {**edge, "a": pair[0], "b": pair[1], **({"unplanned": True} if ends else {})}
     return placed
 
 

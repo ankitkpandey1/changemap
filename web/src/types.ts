@@ -302,6 +302,8 @@ export interface PlanPart {
   dig?: string;
   /** made from the plan's build order because the plan names no parts */
   derived?: boolean;
+  /** plan against built: this flow is a part of the plan */
+  planned?: boolean;
 }
 
 export interface Flow extends PlanPart {

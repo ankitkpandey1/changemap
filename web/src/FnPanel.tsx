@@ -43,7 +43,7 @@ export function FnCode({ m, f }: { m: Mod; f: Fn }) {
   const items: [Tab, string][] = [["diff", "What changed"], ...(hasFile ? [["file", "Whole file"] as [Tab, string]] : []), ["before", "Before"], ["now", "Now"]];
   if (before == null || now == null) {
     const text = now ?? before;
-    if (!text) return <p className="mut">The code of this function is not in the page.</p>;
+    if (!text) return <p className="mut">{f.built === "no" ? "The code has no function with this name in this file." : "The code of this function is not in the page."}</p>;
     const isNew = before == null;
     return (
       <>

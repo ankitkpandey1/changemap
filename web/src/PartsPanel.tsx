@@ -1,7 +1,7 @@
 import { Bot, Layers, PackageOpen } from "lucide-react";
 import { Crumbs, FnRow, Paged, ROOT, Row, n, type Props } from "./common";
 import { NO_AGENT } from "./lens";
-import { fnById, partArrows, partsOf, type Part } from "./parts";
+import { builtWords, fnById, partArrows, partsOf, type Part } from "./parts";
 import { FlowRow } from "./FlowPanel";
 import type { Data, View } from "./types";
 
@@ -68,17 +68,31 @@ export function PartCard({ p, go }: { p: Part; go: Props["go"] }) {
   const k = p.fns.filter((f) => f.index >= 0 && !f.docs).length;
   return (
     <button className="card part-card" onClick={() => go(partView(p))}>
-      {p.by === "agent" ? <Bot size={15} aria-label="written by the agent, not checked" /> : p.by === "loose" ? <PackageOpen size={15} aria-hidden="true" /> : <Layers size={15} aria-hidden="true" />}
+      {p.by === "agent" ? (
+        <Bot size={15} aria-label={p.built ? "from the plan" : "written by the agent, not checked"} />
+      ) : p.by === "loose" ? (
+        <PackageOpen size={15} aria-hidden="true" />
+      ) : (
+        <Layers size={15} aria-hidden="true" />
+      )}
       <span className="card-main">
         <b>{p.title}</b>
         {p.starts && <span className="mut small one-line">{p.starts}</span>}
-        <span className="mut small">
-          {plural(k, "function")}
-          {p.lines ? ` · +${p.lines[0].toLocaleString()} −${p.lines[1].toLocaleString()} lines` : ""}
-          {p.by === "agent" ? " · written by the agent, not checked" : ""}
-        </span>
+        {p.built ? (
+          <span className="mut small">
+            {p.by === "agent" ? "From the plan · " : ""}
+            {builtWords(p.built)}
+            {p.lines && (p.lines[0] || p.lines[1]) ? ` · +${p.lines[0].toLocaleString()} −${p.lines[1].toLocaleString()} lines` : ""}
+          </span>
+        ) : (
+          <span className="mut small">
+            {plural(k, "function")}
+            {p.lines ? ` · +${p.lines[0].toLocaleString()} −${p.lines[1].toLocaleString()} lines` : ""}
+            {p.by === "agent" ? " · written by the agent, not checked" : ""}
+          </span>
+        )}
       </span>
-      <PartCounts p={p} />
+      {!p.built && <PartCounts p={p} />}
     </button>
   );
 }
@@ -98,7 +112,9 @@ export function PartsList({ data, agent, go }: { data: Data; agent: boolean; go:
       </div>
       {skim.length > 0 && (
         <details className="skipped">
-          <summary>Mechanical, safe to skim (the agent says) · {skim.length}</summary>
+          <summary>
+            Mechanical, safe to skim ({data.plan ? "the plan says" : "the agent says"}) · {skim.length}
+          </summary>
           <div className="cards">
             {skim.map((p) => (
               <PartCard key={p.id} p={p} go={go} />

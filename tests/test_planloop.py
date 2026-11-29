@@ -189,6 +189,10 @@ BAD = [
     (changed(parts__1__title="Make an invoice"), "two parts have this title"),
     (changed(links__0__from="shop/api.py"), "is marked removed, but today's code has no call"),
     (changed(version=3), "This changemap reads versions 1 and 2"),
+    (
+        changed(links=[{"from": "shop/api.py", "to": "shop/nope.py"}]),
+        "shop/nope.py is not in the plan and not in today's code",
+    ),
 ]
 
 
@@ -200,6 +204,27 @@ def test_a_plan_that_does_not_fit_the_code_is_refused_with_the_reason(
     code, _, err = run_cli("--plan", str(put(tmp_path, plan)), "--repo", str(shop.path), "--out", str(page))
     assert code == 2 and said in err, err
     assert "has 1 problem. Nothing was drawn." in err and not page.exists()
+
+
+def test_a_plan_that_is_already_being_built_is_pointed_at_the_comparison(
+    shop: Project, tmp_path: Path, run_cli: RunCli
+) -> None:
+    plan_file = put(tmp_path, PLAN)
+    data = drawn(shop, tmp_path)
+    answers.attach(data, None)
+    approved = sent(data, {}, state="approved")
+    answers.write(answers.file_for(plan_file), approved)
+    base = shop.git("rev-parse", "HEAD")
+    assert approved["on"] == base
+    assert f"changemap --plan {plan_file} {base[:7]} HEAD" in answers.say(approved, plan_file)
+    shop.commit({"shop/invoices.py": "def make(order_id):\n    return 1\n"})
+    code, _, err = run_cli("--plan", str(plan_file), "--repo", str(shop.path))
+    assert code == 2 and "is marked new, but the file exists today" in err
+    assert err.strip().endswith(f"see the plan against it: changemap --plan {plan_file} {base[:7]} HEAD.")
+    # and that command works
+    args = ("--plan", str(plan_file), base[:7], "HEAD", "--repo", str(shop.path), "--out", str(tmp_path / "b.html"))
+    code, _, err = run_cli(*args)
+    assert code == 0, err
 
 
 def test_every_problem_of_a_plan_is_listed_at_once(shop: Project, tmp_path: Path, run_cli: RunCli) -> None:
@@ -503,3 +528,59 @@ def test_a_plan_is_not_watched_with_commits_or_a_flows_file(shop: Project, tmp_p
     plan_file = put(tmp_path, PLAN)
     code, _, err = run_cli("--plan", str(plan_file), "HEAD", "--watch", "--repo", str(shop.path))
     assert code == 2 and "--watch" in err
+
+
+# the plan against what was built --------------------------------------------------------------------
+
+BUILT = {
+    "shop/api.py": SHOP["shop/api.py"]
+    + "\ndef create_invoice(request, order_id):\n    audit.log(order_id)\n    return invoices.make(order_id, 'DE')\n",
+    "shop/invoices.py": (
+        "from shop import orders, store\n\n"
+        "def make(order_id, country):\n    return store.save(order_id, orders.total(orders.find(order_id)))\n"
+    ),
+    "shop/orders.py": SHOP["shop/orders.py"].replace("return old_total(order)", "return sum(order)"),
+    "shop/audit.py": "def log(what):\n    print(what)\n",
+}
+
+
+def test_a_built_plan_is_read_by_its_parts_with_what_the_code_has(shop: Project, tmp_path: Path) -> None:
+    base = shop.git("rev-parse", "HEAD")
+    built = dict(BUILT)
+    built["shop/api.py"] = "from shop import audit, invoices\n" + built["shop/api.py"]
+    head = shop.commit(built)
+    data, _ = pipeline.build_against_plan(Repo.open(shop.path), put(tmp_path, PLAN), base, head)
+    data = json.loads(json.dumps(data))
+    assert data["built"] is True
+    # the numbers are of the code: legacy.py was planned to go and is still there
+    assert data["counts"] == {"new": 2, "gone": 0, "changed": 2}
+    assert fn(data, "shop/invoices.py", "make")["built"] == "yes"
+    assert fn(data, "shop/invoices.py", "make")["now"] == "make(order_id, country)"  # the plan said make(order_id)
+    assert fn(data, "shop/legacy.py", "old_total")["built"] == "no"
+    # code the plan never named is marked on the file and on each of its functions
+    audit = next(m for m in data["mods"].values() if m["file"] == "shop/audit.py")
+    assert audit["unplanned"] is True and [f["unplanned"] for f in audit["fns"]] == [True]
+    # the parts are the plan's, and a planned deletion that did not happen stays in its part
+    first, second = (f for f in data["flows"] if f.get("planned"))
+    assert (first["label"], second["label"]) == ("Make an invoice", "Drop the old total")
+    assert first["by"] == "agent" and first["key"] == "part:Make an invoice"
+    legacy = next(k for k, m in data["mods"].items() if m["file"] == "shop/legacy.py")
+    assert [(s["m"], s["fn"]) for s in second["before"]] == [(legacy, "old_total")]
+    # every step of a part points at a box the page has
+    for flow in data["flows"]:
+        assert all(s["m"] in data["mods"] for s in flow["before"] + flow["now"] if s["m"])
+
+
+def test_a_planned_function_that_was_not_built_stays_in_its_part(shop: Project, tmp_path: Path) -> None:
+    base = shop.git("rev-parse", "HEAD")
+    plan = copy.deepcopy(PLAN)
+    plan["modules"][1]["functions"].append({"sig": "render(invoice)", "does": "The invoice as text."})
+    plan["parts"][0]["steps"].append("shop/invoices.py:render")
+    built = dict(BUILT)
+    built["shop/api.py"] = "from shop import audit, invoices\n" + built["shop/api.py"]
+    head = shop.commit(built)
+    data, _ = pipeline.build_against_plan(Repo.open(shop.path), put(tmp_path, plan), base, head)
+    assert fn(data, "shop/invoices.py", "render")["built"] == "no"
+    first = next(f for f in data["flows"] if f["label"] == "Make an invoice")
+    assert "render" in [s["fn"] for s in first["now"]]
+    assert "render" not in [s["fn"] for s in first["before"]]

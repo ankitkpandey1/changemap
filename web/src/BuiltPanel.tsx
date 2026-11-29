@@ -74,6 +74,9 @@ export function PlanSaid({ data, f, go }: { data: Data; f: Fn; go: Props["go"] }
     const index = data.mods[m]?.fns.findIndex((x) => x.name === fn) ?? -1;
     go(index >= 0 ? { kind: "fn", id: m, index } : { kind: "mod", id: m });
   };
+  // the plan may leave the arguments out; when it writes them and the code has others, both are shown
+  const plain = (sig: string) => sig.replace(/\s+/g, "");
+  const differs = f.built === "yes" && !!f.sig && !!f.now && f.sig.includes("(") && plain(f.sig) !== plain(f.now);
   return (
     <section className="plan-said" aria-label="What the plan said">
       <h3>
@@ -82,6 +85,12 @@ export function PlanSaid({ data, f, go }: { data: Data; f: Fn; go: Props["go"] }
       {f.sig && (
         <p className="small">
           <code>{f.sig}</code>
+          {differs && (
+            <>
+              {" "}
+              <span className="mut">The code has</span> <code>{f.now}</code>
+            </>
+          )}
         </p>
       )}
       {f.does && <p className="plan-does">{f.does}</p>}

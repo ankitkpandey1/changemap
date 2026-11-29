@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { Bot, ChevronRight, Play, Route as RouteIcon, Terminal, Zap } from "lucide-react";
-import { Crumbs, ROOT, Row, n, type Props } from "./common";
+import { Built, Crumbs, ROOT, Row, n, type Props } from "./common";
 import { stopsOf } from "./nav";
 import { ReadButton } from "./ReadAll";
 import { partBox } from "./lens";
-import { isPartFlow, partsOf } from "./parts";
+import { builtWords, isPartFlow, partsOf } from "./parts";
 import { PartLinks } from "./PartsPanel";
 import type { Data, Flow, Step } from "./types";
 
@@ -64,14 +64,22 @@ function StepCard({ data, s, i, side, lone, flow, go }: { data: Data; s: Step; i
   const kind = s.st === "same" ? "other" : s.st === "changed" ? "changed" : side === "now" ? "new" : "gone";
   const word = s.st === "same" ? "not edited" : s.st === "changed" ? (side === "now" ? "code changed" : "as it was, before the edit") : side === "now" ? "new code" : "code deleted";
   const index = s.m ? data.mods[s.m].fns.findIndex((f) => f.name === s.fn) : -1;
+  // against a plan: whether this step was planned and found; a planned function the code does not have is not "new code"
+  const judged = data.plan && data.built && index >= 0 ? data.mods[s.m!].fns[index] : null;
+  const missing = judged?.built === "no";
   const body = (
     <>
       <span className={`step-no s-${side}`}>{i + 1}</span>
       <span className="step-main">
         <span className="mut small">{s.mod}</span>
         <code>{s.fn}</code>
-        <span className="small">{word}</span>
-        {(lone || s.g || s.r || s.claimed) && (
+        <span className="small">{missing ? "planned" : word}</span>
+        {judged && (judged.built || judged.unplanned) && (
+          <span className="step-tags">
+            <Built x={judged} />
+          </span>
+        )}
+        {!missing && (lone || s.g || s.r || s.claimed) && (
           <span className="step-tags">
             {s.claimed && (
               <span className="tag t-claim" title="The agent says the step above calls this one. The script looked and did not find that call in the code.">
@@ -166,6 +174,7 @@ export function FlowView({ data, view, go, mode, lens }: Props & { view: { kind:
   };
   const first = stopsOf(data, view.index, mode)[0];
   const agent = f.by === "agent";
+  const part = partsOf(data, lens.agent)?.list.find((p) => p.flow === view.index);
   return (
     <>
       <Crumbs
@@ -180,13 +189,17 @@ export function FlowView({ data, view, go, mode, lens }: Props & { view: { kind:
       </h2>
       {agent && (
         <p className="agent-note">
-          <Bot size={14} aria-hidden="true" /> <b>Written by the agent. Not checked.</b> {f.why ?? "The agent gave no reason."}
+          <Bot size={14} aria-hidden="true" /> <b>{f.planned ? "A part of the plan." : "Written by the agent. Not checked."}</b> {f.why ?? (f.planned ? "" : "The agent gave no reason.")}
         </p>
       )}
-      {agent && f.skim && <p className="note small">The agent says this is mechanical and safe to skim.</p>}
-      <p className="sum">
-        {kindWord(f.kind)}: {flowWord(f)}. {flowSize(f)}.
-      </p>
+      {agent && f.skim && <p className="note small">{f.planned ? "The plan" : "The agent"} says this is mechanical and safe to skim.</p>}
+      {part?.built ? (
+        <p className="sum">Of this part: {builtWords(part.built)}.</p>
+      ) : (
+        <p className="sum">
+          {kindWord(f.kind)}: {flowWord(f)}. {flowSize(f)}.
+        </p>
+      )}
       {lens.parts && isPartFlow(f) && <PartLinks data={data} lens={lens} id={partBox(view.index)} mode={mode} go={go} />}
       {first && (
         <button className="btn primary" onClick={() => go({ kind: "flow", index: view.index, stop: first.stop })} title="Open the first changed step. Then n and p move along the flow.">

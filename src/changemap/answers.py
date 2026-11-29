@@ -140,6 +140,7 @@ def take(posted: Any, data: Data, saved: Data | None) -> Data:
         "round": data["plan"].get("round", {}).get("n", 1),
         "state": state,
         "plan_dig": plan_dig(now),
+        "on": str(data.get("bsha", "")),  # the commit the plan was drawn on
         "total": len(now),
         "answers": dict(sorted(answers.items())),
         "seen": dict(sorted(seen.items())),
@@ -183,7 +184,8 @@ def say(content: Data | None, plan_path: Path) -> str:
         lines.append("Change the plan file to answer each line, then run the same command again.")
     elif state == "approved":
         how = "Make the changes above while you write the code; no new round is needed. " if asked else ""
-        lines.append(f"{how}Write the code from the plan, commit, then: changemap --plan {plan_path} BASE HEAD")
+        base = str(content.get("on") or "")[:7] or "BASE"
+        lines.append(f"{how}Write the code from the plan, commit, then: changemap --plan {plan_path} {base} HEAD")
     else:
         lines.append("The developer has not pressed Send or Approve yet. Run the --watch command again to wait.")
     return "\n".join(lines)

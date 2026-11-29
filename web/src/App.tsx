@@ -109,6 +109,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
     return { parts: has && (chosen ? chosen === "parts" : worthParts(data)), agent };
   }, [data, asking, chosen, agentOn]);
   const hasAgent = !asking && !!data.flows?.some((f) => f.by === "agent");
+  const planParts = !!data.built && !!data.flows?.some((f) => f.planned);
   const canParts = !!partsOf(data, true)?.list.some((p) => p.by !== "loose");
   const [trail, setTrail] = useState(() => addFresh(new Map(), source));
   const [help, setHelp] = useState(false);
@@ -580,9 +581,13 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
                   setAgentOn(!agentOn);
                   go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
                 }}
-                title="The agent's flows are its own account of the change. They are not checked. Hide them to see only what the script worked out."
+                title={
+                  planParts
+                    ? "The parts are the plan's. Hide them to see the parts the script works out from the code."
+                    : "The agent's flows are its own account of the change. They are not checked. Hide them to see only what the script worked out."
+                }
               >
-                <Bot size={14} aria-hidden="true" /> Agent's flows {agentOn ? "shown" : "hidden"}
+                <Bot size={14} aria-hidden="true" /> {planParts ? "Plan's parts" : "Agent's flows"} {agentOn ? "shown" : "hidden"}
               </button>
             )}
             {!side && (
@@ -601,7 +606,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
               </span>
             )}
           </div>
-          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} refs={hasRefs} round={answers && Object.keys(answers.round.fresh).length ? answers.round.n : 0} />
+          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} refs={hasRefs} round={answers && Object.keys(answers.round.fresh).length ? answers.round.n : 0} asking={asking} />
         </section>
         {side && <Grip width={panelW} set={(w, keep) => (keep ? (drag(null), keepWidth(w)) : drag(w))} />}
         {side && (

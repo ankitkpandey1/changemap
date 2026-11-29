@@ -69,19 +69,39 @@ def read(path: Path) -> Any:
 
 def load(path: Path, today: Snapshot) -> tuple[Data, list[str]]:
     """The checked plan and the warnings. Raises ChangemapError with every problem, one per line."""
-    done = check(read(path), today)
+    raw = read(path)
+    done = check(raw, today)
     if done.problems:
-        raise ChangemapError(said(path, done.problems))
+        raise ChangemapError(said(path, done.problems, _built_hint(path, raw, done.problems)))
     return done.plan, done.warnings
 
 
-def said(path: Path, problems: list[str]) -> str:
+EXISTS = "is marked new, but the file exists today."
+
+
+def _built_hint(path: Path, raw: Any, problems: list[str]) -> str:
+    """A plan whose new files exist is most often a plan that is being built: say how to see it against the code."""
+    if not any(EXISTS in line for line in problems):
+        return ""
+    from changemap import answers  # here, because answers reads plans
+
+    saved = answers.read(answers.file_for(path))
+    base = (saved or {}).get("on") or (raw.get("base_sha") if isinstance(raw, dict) else "")
+    base = base[:7] if isinstance(base, str) and base else "BASE"
+    where = "" if base != "BASE" else " BASE is the commit the plan was written on."
+    command = f"changemap --plan {path} {base} HEAD"
+    return f"If the code for this plan is already being written, see the plan against it: {command}.{where}"
+
+
+def said(path: Path, problems: list[str], hint: str = "") -> str:
     """The problems as the command prints them: a count, then one per line."""
     count = len(problems)
     lines = [f"The plan file {path} has {count} problem{'' if count == 1 else 's'}. Nothing was drawn."]
     lines += problems[:MAX_PROBLEMS]
     if count > MAX_PROBLEMS:
         lines.append(f"... and {count - MAX_PROBLEMS} more.")
+    if hint:
+        lines.append(hint)
     return "\n".join(lines)
 
 
@@ -259,7 +279,7 @@ class _Check:
             if item.get("status") is not None:
                 status = self.word(item["status"], where)
             if status == "new" and exists:
-                self.bad(where, "is marked new, but the file exists today. Use changed.")
+                self.bad(where, f"{EXISTS} Use changed.")
                 status = "changed"  # read the rest as if it said so, so one mistake is one line
             elif status in ("changed", "deleted") and not exists:
                 hint = self.close(path, self.today.files)
