@@ -199,7 +199,8 @@ def _read(
     absent: set[str] = set()
     if missing:
         for done in parallel.read_all(_batches(repo, missing, path_of, absent, need), readers.stamp, len(missing)):
-            cache.put((blob, stamp, entry) for blob, stamp, entry in done)
+            # A file that ran out of time is not kept: how long it takes depends on how busy the machine is.
+            cache.put((blob, stamp, entry) for blob, stamp, entry in done if entry.why != parallel.TOO_SLOW)
             for blob, _stamp, entry in done:
                 if entry.calls is not None and not cache.persistent:
                     kept[blob] = entry.calls
