@@ -295,6 +295,13 @@ def test_two_files_of_one_name_in_two_languages_are_two_modules() -> None:
     assert names["a.py"] == "a" and len({*names.values()}) == 3
 
 
+def test_a_folders_own_file_beside_a_file_of_the_folders_name_keeps_the_stem() -> None:
+    names = readers.module_names(["lib/auth.js", "lib/auth/index.js", "pkg.py", "pkg/__init__.py"])
+    assert names["lib/auth.js"] == "lib.auth" and names["lib/auth/index.js"] == "lib.auth.index"
+    assert names["pkg.py"] == "pkg" and names["pkg/__init__.py"] == "pkg.__init__"
+    assert readers.module_names(["lib/auth/index.js"]) == {"lib/auth/index.js": "lib.auth"}
+
+
 def test_flows_start_at_main_and_command_entries_and_name_the_module_when_they_clash(project: Project) -> None:
     base = project.commit(
         {
