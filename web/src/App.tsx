@@ -253,6 +253,9 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
         e.preventDefault();
         setHelp(true);
       } else if (e.key === "Escape") {
+        // Esc in a box you are typing in only leaves the box: the view stays, so the next key is about the same thing
+        const el = document.activeElement;
+        if (el instanceof HTMLElement && el !== search.current && typing()) return el.blur();
         search.current?.blur();
         // back to the opening picture; once more closes the summary
         if (loc.view.kind !== "overview") go({ mode: loc.mode, view: { kind: "overview" }, panel: true });

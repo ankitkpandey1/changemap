@@ -74,6 +74,8 @@ All notable changes are listed here. The format follows
 - A page that is watching says "No source file has changed yet", not that nothing changed
   between two commits.
 - The page no longer scrolls sideways at phone width.
+- Esc in a box you are typing a note in only leaves the box. It used to close the view, so the
+  next key was no longer about the thing you were answering.
 - An untouched file that sits beside changed files of its folder (`web/src/lens.ts`) is drawn
   inside that folder's box, not loose beside it.
 
