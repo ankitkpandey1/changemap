@@ -10,6 +10,16 @@ How names are given to the linker in `changemap/reader.py`:
 - A constructor is `Class.constructor` and flagged; `new Foo()` is a call to `Foo`.
 - `this` is `self`: `this.repo.save()` is a call with the receiver `self.repo`, and the fields of a
   class are its `members`. A file's own top-level statements are the function `<module>`.
+- An object built by assignment is a class: `app.use = function ...` and `Foo.prototype.use = ...` are the
+  methods of `app` and `Foo`. What makes an object like another is a base: `Object.create(Foo.prototype)`,
+  `Object.setPrototypeOf(a, b)`, `util.inherits(A, B)` and `mixin(a, b)` (`merge-descriptors`, `utils-merge`,
+  or `Object.assign(a, B.prototype)`) give it the methods of `Foo`, `b`, `B`.
+- What a file exports as a whole (`module.exports = x`, `export default x`) is its `default`: the class
+  `default` has the base `x` when `x` is an object or a class, and the import `default` is `x` itself when
+  `x` is a function. `module.exports = require("./y")` passes the default of `y` on.
+- A function that returns one class (`return new Foo()`, `return obj`, with `obj` an object of known class)
+  says so in `ret`. `const x = f()` is the type `=f()`: what `f` returns. A name declared at the top of
+  the file with such a value keeps its type inside the functions that do not declare it again.
 """
 
 from __future__ import annotations
@@ -53,6 +63,10 @@ CONTROL_STATEMENTS = {
 MAIN_GUARD = re.compile(r"require\.main\s*===?\s*module|module\.parent|import\.meta\.main|\bimport\.meta\.url\s*===")
 CLIENTS = {"fetch", "$fetch", "ofetch", "axios", "ky"}  # functions that make a request: `fetch("/x", { method })`
 ROUTE_VERBS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}  # the exports of a Next.js route file
+
+MIXERS = {"merge-descriptors", "utils-merge"}  # packages whose `f(target, source)` copies the source onto the target
+INHERITS = {"inherits", "util"}  # packages with `inherits(Child, Parent)`
+SELF = "<self>"  # the file itself, as the module of an import; `finish` knows its name
 
 Entry = tuple[str, str]
 
@@ -154,15 +168,80 @@ def _named_type(node: Node) -> str | None:
 
 
 def _new_type(value: Node | None) -> str | None:
-    """`Foo` for `new Foo()` and `new ns.Foo()`."""
+    """`Foo` for `new Foo()`, `new ns.Foo()` and `Object.create(Foo.prototype)`."""
     if value is None:
         return None
     value = _bare(value)
+    if value.type == "call_expression":
+        args = _arguments(value)
+        proto = _bare(args[0]) if args else None
+        if proto is None or text(value.child_by_field_name("function")) != "Object.create":
+            return None
+        return _class_operand(proto) if text(proto.child_by_field_name("property")) == "prototype" else None
     ctor = value.child_by_field_name("constructor") if value.type == "new_expression" else None
     if ctor is None:
         return None
     ref = _reference(ctor, 0)
     return ref.name if ref else None
+
+
+def _class_operand(node: Node) -> str | None:
+    """The class that `X`, `ns.X` and `X.prototype` name."""
+    node = _bare(node)
+    if node.type == "member_expression" and text(node.child_by_field_name("property")) == "prototype":
+        node = _bare(node.child_by_field_name("object") or node)
+    chain = _chain(node)
+    return chain[-1] if chain and chain[0] != "this" else None
+
+
+def _bound(pattern: Node) -> list[str]:
+    """The names a parameter or a declaration binds: one name, or those inside a destructuring pattern."""
+    return [text(n) for n in _walk(pattern) if n.type in ("identifier", "shorthand_property_identifier_pattern")]
+
+
+def _assigned(node: Node) -> tuple[list[list[str] | None], Node | None]:
+    """`a = b.c = value`: the chain of each target, and the value."""
+    chains: list[list[str] | None] = []
+    while node.type == "assignment_expression":
+        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+        chains.append(_chain(left) if left is not None else None)
+        if right is None:
+            return chains, None
+        node = _bare(right)
+    return chains, node
+
+
+def _call_chain(value: Node) -> str | None:
+    """`f()` or `a.b.f()` for a call of a function the project may own, as a chain names it."""
+    fn = _bare(value).child_by_field_name("function") if _bare(value).type == "call_expression" else None
+    chain = _chain(fn) if fn is not None else None
+    if not chain or chain[0] in GLOBALS or chain == ["require"]:
+        return None
+    return ".".join(["self" if chain[0] == "this" else chain[0], *chain[1:]]) + "()"
+
+
+def _returned_class(fn: Node, types: dict[str, str]) -> str | None:
+    """The one class that every `return` of the function itself gives (`return new Foo()`, `return obj`); None when
+    the code does not say, or the function is async or a generator, which return a promise or an iterator."""
+    body = fn.child_by_field_name("body")
+    if body is None or fn.type.startswith("generator") or any(c.type in ("async", "*") for c in fn.children):
+        return None
+    values: list[Node | None] = [body]
+    if body.type == "statement_block":
+        values, stack = [], list(reversed(body.named_children))
+        while stack:  # the returns of this function, not of the functions inside it
+            node = stack.pop()
+            if node.type == "return_statement":
+                values.append(next((c for c in node.named_children if c.type != "comment"), None))
+            elif node.type not in FUNCTION_VALUES | FUNCTION_DECLARATIONS | {"class", "class_declaration"}:
+                stack.extend(reversed(node.children))
+    kinds: set[str | None] = set()
+    for value in values:
+        value = _bare(value) if value is not None else None
+        if value is not None and text(value) not in ("null", "undefined"):
+            held = types.get(text(value)) if value.type == "identifier" else _new_type(value)
+            kinds.add(None if held is None or held.startswith("=") else held)
+    return kinds.pop() if len(kinds) == 1 else None
 
 
 def _signature(fn: Node) -> tuple[str, str]:
@@ -365,6 +444,9 @@ class _File:
         self._prefixed_routes: dict[int, str] = {}  # the same for `routes`
         self._top_nodes: list[Node] = []  # the top-level statements that make calls
         self._top_calls: list[Call] = []
+        self._top_types: dict[str, str] = {}  # names bound at the top of the file to a call: `app = express()`
+        self._top_seen: set[str] = set()  # names bound at the top of the file; one bound twice is not typed
+        self._defaults: list[str] = []  # what the file exports as a whole: `module.exports = x`
         # Routes and listeners whose handler is not written inline, settled once the whole file is read.
         self._registered: list[tuple[Entry, Node, Node, str | None, str]] = []
 
@@ -379,6 +461,8 @@ class _File:
                     self.imports.setdefault(local, value)
         self._settle()
         self._mount()
+        self._default()
+        self._objects()
         if self._top_calls:
             first, last = self._top_nodes[0], self._top_nodes[-1]
             self.funcs.append(
@@ -392,7 +476,7 @@ class _File:
                     end=last.end_point[0] + 1,
                     entry=("main", "main") if self.main else None,
                     calls=self._top_calls,
-                    types={},
+                    types=dict(self._top_types),
                 )
             )
 
@@ -438,10 +522,14 @@ class _File:
         elif declaration is not None:
             start = len(self.funcs)
             self._top(declaration, node, decorators)
+            if any(c.type == "default" for c in node.children):  # `export default class Foo`
+                self._defaults.append(text(declaration.child_by_field_name("name")))
             for i in range(start, len(self.funcs)) if self.actions else ():
                 if self.funcs[i].cls is None and self.funcs[i].entry is None:  # a server action
                     self.funcs[i] = self.funcs[i]._replace(entry=("route", f"ACTION {self.funcs[i].qual}"))
         elif value is not None:
+            if _bare(value).type == "identifier":  # `export default Foo`
+                self._defaults.append(text(_bare(value)))
             self._value("default", _bare(value), value, node, decorators)
 
     def _reexport(self, node: Node, module: str) -> None:
@@ -519,18 +607,43 @@ class _File:
             self._object(name, value)
         elif value.type == "call_expression" and _wrapped(value) is not None:
             self._add(name, None, _wrapped(value) or value, head, extent, decorators)
+        elif value.type == "assignment_expression":  # `var app = exports = module.exports = {}`
+            chains, inner = _assigned(value)
+            if ["module", "exports"] in chains:
+                self._defaults.append(name)
+            self._assignment(value, extent)
+            if inner is not None:
+                self._typed(name, inner)
         else:
-            if (kind := _new_type(value)) and name != "default":
-                self.bases[name] = [kind]  # an instance has the methods of its class
+            self._typed(name, value)
             self._top_scan(value)
+
+    def _typed(self, name: str, value: Node) -> None:
+        """What `name = value` at the top of the file says of `name`: an instance has the methods of its class
+        (`new Foo()`), and a call gives what the function it calls returns."""
+        if name == "default":
+            return
+        seen = name in self._top_seen
+        self._top_seen.add(name)
+        if kind := _new_type(value):
+            self.bases[name] = [kind]
+        elif seen:
+            self._top_types.pop(name, None)  # bound twice: which one a function sees is not certain
+        elif made := _call_chain(value):
+            self._top_types[name] = "=" + made
 
     def _assignment(self, node: Node, extent: Node) -> None:
         """CommonJS and prototype style: `exports.f = function`, `module.exports = {...}`, `A.prototype.f = ...`."""
-        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
-        chain = _chain(left) if left is not None else None
-        value = _bare(right) if right is not None else None
+        chains, value = _assigned(node)
+        exported = ["module", "exports"] in chains  # also `exports = module.exports = value`
+        chain = ["module", "exports"] if exported else chains[0]  # `a.f = a.g = fn` is `a.f`, the one written first
         if not chain or value is None or chain[0] == "this":
             return
+        if exported:
+            if value.type == "identifier":
+                self._defaults.append(text(value))
+            elif required := _required(value):
+                self.imports["default"] = f"{required[0]}:{required[1] or 'default'}"
         if chain == ["module", "exports"] and value.type == "object":
             self._object("", value)
             return
@@ -540,6 +653,8 @@ class _File:
             chain = chain[1:]
         elif chain[:2] == ["module", "exports"]:
             chain = chain[2:]
+        if chain[-1:] == ["prototype"] and len(chain) == 2 and (parent := _new_type(value)):
+            self._inherit(chain[0], [parent])  # `A.prototype = Object.create(B.prototype)`
         chain = [part for part in chain if part != "prototype"]
         if chain and value.type in FUNCTION_VALUES:
             self._add(".".join(chain), ".".join(chain[:-1]) or None, value, node, extent, [])
@@ -549,6 +664,38 @@ class _File:
             self._object(".".join(chain), value)
         else:
             self._top_scan(node)
+
+    def _objects(self) -> None:
+        """What the methods that are assigned to an object say about it: a function that has methods on its
+        prototype and calls `this.x()` is the constructor of that class, and `this.x = new X()` in a method says
+        what field `x` holds."""
+        owned = {f.cls for f in self.funcs if f.cls}
+        for i, f in enumerate(self.funcs):
+            if f.cls is None and f.qual in owned and any((c.base or "").split(".")[0] == "self" for c in f.calls):
+                self.funcs[i] = f._replace(cls=f.qual, ctor=True)
+        for f in self.funcs:
+            for key, kind in f.types.items():
+                if f.cls and key.startswith("self.") and key.count(".") == 1:
+                    self.members.setdefault(f.cls, {}).setdefault(key[5:], kind)
+
+    def _inherit(self, child: str, parents: list[str]) -> None:
+        self.bases.setdefault(child, [])
+        self.bases[child] += [p for p in parents if p not in self.bases[child] and p != child]
+
+    def _default(self) -> None:
+        """The export of the whole file, `module.exports = x`: an object or class is the class `default`, a function
+        is the import `default`, and a module that is loaded and exported again passes its own default on."""
+        name = self._defaults[-1] if self._defaults else ""
+        if not name or name == "default":
+            return
+        classes = {f.cls for f in self.funcs} | set(self.bases) | set(self.members)
+        if name in classes:
+            self.bases.setdefault("default", [name])
+        if any(f.qual == name or (f.ctor and f.cls == name) for f in self.funcs):
+            self.imports["default"] = f"{SELF}:{name}"
+        elif name in self.imports and name not in classes:
+            module, _, member = self.imports[name].rpartition(":")
+            self.imports["default"] = f"{module}:{member or 'default'}"
 
     def _object(self, prefix: str, node: Node) -> None:
         for member in node.named_children:
@@ -659,6 +806,7 @@ class _File:
             types=types,
             shown=f"{qual}({params})" + (f": {returns}" if returns else ""),
             ctor=ctor,
+            ret=None if ctor else _returned_class(fn, types),
         )
         self.funcs.append(func)
         return func
@@ -672,7 +820,15 @@ class _File:
         an inline handler is the exception: it becomes a function of its own.
         """
         calls: list[Call] = []
-        types: dict[str, str] = dict(seed or {})
+        types: dict[str, str] = {**self._top_types, **(seed or {})}
+        declared: set[str] = set()  # names the function declares with `var`, `let` or `const`
+
+        def hide(
+            name: str,
+        ) -> None:  # a parameter or variable of the function hides the name of the same spelling above
+            if not seed or name not in seed:
+                types.pop(name, None)
+
         stack = [root]
         while stack:
             node = stack.pop()
@@ -685,6 +841,7 @@ class _File:
                 ref = _reference(target, line)
                 if ref and not (ref.kind == "name" and ref.name == "require"):
                     calls.append(ref)
+                self._related(node, qual, types, declared)
                 self._emit(node, qual, line)
                 self._mounted(node, _arguments(node))
                 if request := self._request(node, target, _arguments(node), line):
@@ -708,13 +865,25 @@ class _File:
                 kind_name = _type_name(node.child_by_field_name("type"))
                 if pattern is not None and pattern.type == "identifier" and kind_name:
                     types[text(pattern)] = kind_name
+                else:
+                    for bound in _bound(pattern) if pattern is not None else ():
+                        hide(bound)
             elif kind == "variable_declarator":
-                name = node.child_by_field_name("name")
-                kind_name = _type_name(node.child_by_field_name("type")) or _new_type(node.child_by_field_name("value"))
+                name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
+                kind_name = _type_name(node.child_by_field_name("type")) or _new_type(value)
                 if kind_name is None and node.parent is not None:
                     kind_name = _doc_kind(_doc(node.parent), "type")
+                if kind_name is None and value is not None and (made := _call_chain(value)):
+                    kind_name = "=" + made  # what the function called gives
                 if name is not None and name.type == "identifier" and kind_name:
                     types[text(name)] = kind_name
+                    declared.add(text(name))
+                elif name is not None:
+                    for bound in _bound(name):
+                        hide(bound)
+                        declared.add(bound)
+            elif kind == "arrow_function" and (param := node.child_by_field_name("parameter")) is not None:
+                hide(text(param))
             elif kind == "assignment_expression":
                 right = node.child_by_field_name("right")
                 kind_name = _new_type(right)
@@ -726,6 +895,42 @@ class _File:
                     types[".".join(["self", *chain[1:]] if chain[0] == "this" else chain)] = kind_name
             stack.extend(reversed(node.children))
         return calls, types
+
+    def _related(self, call: Node, qual: str, types: dict[str, str], declared: set[str]) -> None:
+        """`util.inherits(A, B)`, `Object.setPrototypeOf(a, b)` and `mixin(target, source)` give an object a base."""
+        args, fn = _arguments(call), text(call.child_by_field_name("function"))
+        imported = self.imports.get(fn, "")
+        if len(args) < 2:
+            return
+        if fn in ("util.inherits", "Object.setPrototypeOf") or imported in (
+            "inherits:",
+            "inherits:default",
+            "util:inherits",
+        ):
+            child, parent = _class_operand(args[0]), _class_operand(args[1])
+            if child and parent:
+                self._inherit(child, [parent])
+            return
+        if fn == "Object.assign":  # the usual mixin: `Object.assign(Foo.prototype, Bar.prototype)`
+            sources = [
+                c
+                for a in args[1:]
+                if text(_bare(a).child_by_field_name("property")) == "prototype" and (c := _class_operand(a))
+            ]
+        elif imported.rpartition(":")[0] in MIXERS:
+            sources = [c for a in args[1:] if (c := _class_operand(a))]
+        else:
+            return
+        target = _bare(args[0])
+        if not sources:
+            return
+        if target.type == "member_expression" and (cls := _class_operand(target)):  # `Foo.prototype`
+            self._inherit(cls, sources)
+        elif target.type == "identifier" and not qual:  # a name of the top of the file
+            self._inherit(text(target), sources)
+        elif target.type == "identifier" and text(target) in declared and qual.isidentifier():
+            types[text(target)] = qual  # the object that this function makes is its own kind of class
+            self._inherit(qual, sources)
 
     def _emit(self, call: Node, qual: str, line: int) -> None:
         fn = call.child_by_field_name("function")
@@ -1079,8 +1284,11 @@ class TypeScriptReader:
         imports = {}
         for local, value in record.imports.items():
             module, _, name = value.rpartition(":")
-            if module.startswith("."):
-                module = "/" + _dotted(posixpath.normpath(posixpath.join(folder, module)).split("/"))
+            if module == SELF:
+                module = "/" + self.module_name(path)
+            elif module.startswith("."):
+                parts = posixpath.normpath(posixpath.join(folder, module)).split("/")
+                module = "/" + (_dotted(parts) if parts != ["."] else "index")  # `require("../..")` is the root's index
             imports[local] = f"{module}:{name}"
         funcs = record.funcs
         stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]

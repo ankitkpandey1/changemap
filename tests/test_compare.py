@@ -33,6 +33,23 @@ def test_package_init_is_a_module_of_its_own(project: Project) -> None:
     assert module(data, "pkg/__init__.py")["name"] == "pkg"
 
 
+def test_a_folders_index_file_is_named_for_the_folder_and_stays_apart_from_a_file_of_that_name(
+    project: Project,
+) -> None:
+    files = {
+        "lib/auth/index.js": "exports.a = 1;\n",
+        "lib/auth.js": "exports.b = 1;\n",
+        "lib/response.js": "exports.c = 1;\n",
+    }
+    base = project.commit(files)
+    head = project.commit(
+        {path: text.replace("1", "2") for path, text in files.items()} | {"lib/solo/index.js": "x();\n"}
+    )
+    data = compare(project, base, head)
+    assert [module(data, path)["name"] for path in files] == ["auth.index", "lib.auth", "lib.response"]
+    assert module(data, "lib/solo/index.js")["name"] == "lib.solo"
+
+
 def lines_of(data: dict[str, Any], file: str, name: str) -> str:
     """The function's code before, cut from the module's whole file by its line numbers, as the page does."""
     fn, text = function(data, file, name), module(data, file)["file_before"]

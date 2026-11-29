@@ -35,6 +35,14 @@ Files: `.ts .tsx .mts .cts .js .jsx .mjs .cjs`.
   and `@import`. A call on a value of a class declared in the project is followed to the
   method, to the one subclass or implementation that has it, or not counted when the class
   may inherit it from a library.
+- Old-style JavaScript: an object whose functions are assigned (`app.use = function`,
+  `Foo.prototype.use = function`) is a class, and `this.x()` in them is a call to its own
+  method. `Object.create(Foo.prototype)`, `util.inherits(A, B)`, `Object.setPrototypeOf(a, b)`
+  and mixins (`merge-descriptors`, `utils-merge`, `Object.assign(A.prototype, B.prototype)`)
+  give an object the methods of its base. A function whose every `return` gives one class says
+  so, so `const x = make()` is a `Foo` when `make` returns `new Foo()`; a name given a value
+  like that at the top of the file keeps its type in functions that do not declare it again.
+  A parameter is never typed by its name (`req`, `res`, `app`).
 - Library and language objects (`Object`, `Math`, `JSON`, `Promise`, `console`, `process`,
   string, array and stream methods) are not counted as calls.
 - Entry points: `app.get("/x", handler)` style routes on `app`, `router`, `server`, `fastify`,
@@ -54,8 +62,10 @@ Files: `.ts .tsx .mts .cts .js .jsx .mjs .cjs`.
   folders. Files over 2 MB, or with a line over 2,000 characters, are skipped.
 - Misses: dynamic `require` and `import()`, routers mounted from another file (the prefix is
   not added), `tsconfig` `paths` and `package.json` `imports` (a `@scope/pkg` is matched by
-  folder name only), values typed only by inference (`const x = a.b`, return types), objects
-  built by mixins (`Object.assign(app, proto)`), and functions passed by name to another call.
+  folder name only), values typed only by inference (`const x = a.b`, declared return types),
+  methods added in a loop (`methods.forEach(m => { app[m] = ... })`), a second name given
+  in one statement (`res.contentType = res.type = function`: only the first is a method), and
+  functions passed by name to another call.
 
 ## Java
 
