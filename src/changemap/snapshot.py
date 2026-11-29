@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -114,7 +115,13 @@ def load(
             _includes(records, path_of),
             _nearest(path_of),
         )
-        chosen = scope.Scope(len(path_of), len(records), capped, state["by_name"], repo.grep_engine == "E")
+        chosen = scope.Scope(
+            len(path_of),
+            len(records),
+            capped,
+            state["by_name"],
+            repo.grep_engine == "E" and "P" in os.environ.get("CHANGEMAP_NO_GREP", ""),
+        )
     else:
         read(set(path_of))
     finished: dict[tuple[str, str], Record] = {}  # (path, blob) -> record; one for both sides when both agree

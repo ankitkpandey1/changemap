@@ -99,10 +99,14 @@ def digest(*nodes: Node, layout: frozenset[str] = frozenset()) -> str:
     return hasher.hexdigest()[:10]
 
 
+_tags: dict[str, tuple[bytes, bool]] = {}  # node type -> its bytes and whether it is a comment
+
+
 def _subtree(node: Node, layout: frozenset[str], hashes: dict[int, bytes]) -> bytes:
     """What stands for one subtree: its tokens in order, or their hash once they are more than a hash is long.
     Parts that were already made are found in `hashes`."""
     global _work
+    tags = _tags
     if (found := hashes.get(node.id)) is not None:
         return found
     seen = 0
@@ -122,15 +126,19 @@ def _subtree(node: Node, layout: frozenset[str], hashes: dict[int, bytes]) -> by
                     raise TooComplex
                 if _expired():
                     raise TooSlow
-            if "comment" in current.type or (not current.is_named and current.type in layout):
+            kind = current.type
+            tag = tags.get(kind)
+            if tag is None:
+                tag = tags[kind] = kind.encode() + b"\0", "comment" in kind
+            if tag[1] or (not current.is_named and kind in layout):
                 done = b""
             elif current.child_count == 0:
-                done = current.type.encode() + b"\0" + (current.text or b"") + b"\0"
+                done = tag[0] + (current.text or b"") + b"\0"
             elif cursor.goto_first_child():
-                open_.append((current.id, [current.type.encode() + b"\0"]))
+                open_.append((current.id, [tag[0]]))
                 continue
             else:
-                done = current.type.encode() + b"\0"
+                done = tag[0]
         while True:  # `done` stands for the node the cursor is on: give it to the parent, move on
             if not open_:
                 _work += seen & 0xFFF

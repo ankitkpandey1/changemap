@@ -157,17 +157,19 @@ class _File:
         self.top: list[ast.stmt] = []  # what runs when the file is loaded
         self.main: list[ast.stmt] = []  # what runs under `if __name__ == "__main__"`
         self.containers: dict[str, dict[str, str]] = {}  # class -> attribute -> element class
+        self._nodes = list(ast.walk(tree))  # walked once: every pass below goes over the same nodes
         self._scan_names(tree)
         self._prefixes(tree.body)
         self._globals(tree.body)
         self._visit(tree.body, "", top=True)
         self._load_calls()
         self._subcommands(tree)
+        self._nodes = []
 
     # ---- the file as a whole
 
     def _scan_names(self, tree: ast.Module) -> None:
-        for node in ast.walk(tree):
+        for node in self._nodes:
             if isinstance(node, ast.ImportFrom):
                 module = "." * node.level + (node.module or "")
                 for alias in node.names:
@@ -386,12 +388,14 @@ class _File:
     def _subcommands(self, tree: ast.Module) -> None:
         """argparse: `sub.add_parser("name")` and the function it runs, named by `set_defaults(func=f)` or by the
         `if args.command == "name":` that follows."""
+        commands = {n for node in self._nodes if (n := _parser_name(node))}
+        if not commands:
+            return  # no `add_parser("name")`: nothing below can name a sub-command
         parsers: dict[str, str] = {}  # the variable a parser is kept in -> its sub-command
-        for node in ast.walk(tree):
+        for node in self._nodes:
             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and _parser_name(node.value):
                 parsers[node.targets[0].id] = _parser_name(node.value) or ""
-        commands = {n for node in ast.walk(tree) if (n := _parser_name(node))}
-        for node in ast.walk(tree):
+        for node in self._nodes:
             handler = name = None
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "set_defaults":
                 owner = node.func.value
