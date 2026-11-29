@@ -38,6 +38,8 @@ export interface Placed {
   plain: Set<string>;
   /** by part: the arrows between parts that are drawn at rest, the strongest two of each part; the others come with the box under the pointer */
   rest?: Set<string>;
+  /** by part: words set above the smaller parts and above each folder of them */
+  headings?: { x: number; y: number; w: number; text: string; level: 1 | 2 }[];
 }
 
 /**
@@ -398,6 +400,9 @@ async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode
 }
 
 const PART_W = 290;
+/** The card of a smaller part. */
+const SMALL_W = 236;
+const SMALL_H = 62;
 /** The heaviest calls of each part that are drawn at rest and shape the layers. */
 const BACKBONE = 1;
 const pairKey = (s?: string, t?: string) => (!s || !t ? "" : s < t ? `${s}>${t}` : `${t}>${s}`);
@@ -428,8 +433,10 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
   await Promise.all(top.filter((n) => n.open).map(async (n) => subs.set(n.id, await layCore(data, open, spare, [n]))));
   const dims = (n: VNode) => {
     const b = subs.get(n.id)?.boxes[n.id];
-    return { width: b?.w ?? PART_W, height: b?.h ?? PART_H };
+    return n.small && !n.open ? { width: SMALL_W, height: SMALL_H } : { width: b?.w ?? PART_W, height: b?.h ?? PART_H };
   };
+  const smalls = top.filter((n) => n.small && !n.open);
+  const isSmall = new Set(smalls.map((n) => n.id));
   const every = arrows(data, open, "change").filter((a) => !a.inner);
   const home = new Map<string, string>();
   const walk = (n: VNode, t: string) => {
@@ -442,7 +449,7 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
   const pairs = new Map<string, { a: string; b: string; w: number; fwd: number }>();
   for (const l of every) {
     const [s, t] = [home.get(l.s), home.get(l.t)];
-    if (!s || !t || s === t || s === LOOSE || t === LOOSE) continue;
+    if (!s || !t || s === t || s === LOOSE || t === LOOSE || isSmall.has(s) || isSmall.has(t)) continue;
     const [a, b] = s < t ? [s, t] : [t, s];
     const p = pairs.get(`${a}>${b}`) ?? { a, b, w: 0, fwd: 0 };
     p.w += l.calls.length;
@@ -460,7 +467,7 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
   }
   const linked = new Set([...pairs].filter(([id]) => backbone.has(id)).flatMap(([, p]) => [p.a, p.b]));
   const wired = top.filter((n) => linked.has(n.id));
-  const alone = top.filter((n) => !linked.has(n.id) && n.id !== LOOSE);
+  const alone = top.filter((n) => !linked.has(n.id) && n.id !== LOOSE && !isSmall.has(n.id));
   const rest = top.find((n) => n.id === LOOSE);
 
   const at = new Map<string, Pt>();
@@ -529,8 +536,27 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
     rowH = Math.max(rowH, d.height);
   };
   alone.sort((p, q) => dims(q).width * dims(q).height - dims(p).width * dims(p).height).forEach(row);
+  // the smaller parts: a compact grid under the picture, a heading for the lot and one for each folder, the most changed folder first
+  const headings: NonNullable<Placed["headings"]> = [];
+  if (smalls.length) {
+    const folders = new Map<string, VNode[]>();
+    for (const n of smalls) (folders.get(n.folder ?? "other") ?? folders.set(n.folder ?? "other", []).get(n.folder ?? "other")!).push(n);
+    const order = [...folders].sort((p, q) => q[1].length - p[1].length || p[0].localeCompare(q[0]));
+    y += alone.length || wired.length ? rowH + 90 : 0;
+    headings.push({ x: 0, y, w: wide, text: `${smalls.length} smaller part${smalls.length === 1 ? "" : "s"}`, level: 1 });
+    y += 44;
+    const cols = Math.max(1, Math.floor((wide + 16) / (SMALL_W + 16)));
+    for (const [name, list] of order) {
+      headings.push({ x: 0, y, w: wide, text: `${name} · ${list.length}`, level: 2 });
+      y += 30;
+      list.forEach((n, i) => at.set(n.id, { x: (i % cols) * (SMALL_W + 16), y: y + Math.floor(i / cols) * (SMALL_H + 14) }));
+      y += Math.ceil(list.length / cols) * (SMALL_H + 14) + 22;
+    }
+    rowH = 0;
+    y -= 22;
+  }
   if (rest) {
-    [x, y] = [0, y + (alone.length ? rowH + 70 : 0)];
+    [x, y] = [0, y + (alone.length || smalls.length ? (smalls.length ? 60 : rowH + 70) : 0)];
     row(rest);
   }
 
@@ -541,7 +567,8 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
     const p = at.get(n.id)!;
     const sub = subs.get(n.id);
     if (!sub) {
-      boxes[n.id] = { x: p.x, y: p.y, w: PART_W, h: PART_H };
+      const d = dims(n);
+      boxes[n.id] = { x: p.x, y: p.y, w: d.width, h: d.height };
       continue;
     }
     const [ox, oy] = [p.x - sub.boxes[n.id].x, p.y - sub.boxes[n.id].y];
@@ -634,7 +661,7 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
     routes[plan.a.id] = route;
   }
   const restIds = new Set(every.filter((a) => routes[a.id] && backbone.has(pairKey(home.get(a.s), home.get(a.t))) && home.get(a.s) !== home.get(a.t)).map((a) => a.id));
-  return { boxes, routes, open, plain, rest: restIds };
+  return { boxes, routes, open, plain, rest: restIds, headings };
 }
 
 /** Every box with its place on the whole map, not inside its parent. */

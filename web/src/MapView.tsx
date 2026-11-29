@@ -55,7 +55,7 @@ export interface Badge {
 }
 
 /** What a part says about itself on the picture by part. */
-type PartCard = { agent: boolean; skim: boolean; loose: boolean; funcs: number; lines: [number, number] | null; more: string };
+type PartCard = { agent: boolean; skim: boolean; loose: boolean; small: boolean; funcs: number; lines: [number, number] | null; more: string };
 
 type BoxData = {
   kind: "part" | "pkg" | "mod" | "cls" | "fn";
@@ -155,6 +155,24 @@ function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
         {badge}
       </div>
     );
+  if (d.kind === "part" && d.part!.small) {
+    const c = d.part!;
+    return (
+      <div className={`box ${cls} small`} title={d.label}>
+        {handles}
+        <span className="box-top">
+          <span className="box-name part-name">{d.label}</span>
+        </span>
+        <span className="part-foot">
+          <span className="mut">
+            {c.funcs} function{c.funcs === 1 ? "" : "s"}
+            {c.lines ? ` · +${c.lines[0].toLocaleString()} −${c.lines[1].toLocaleString()}` : ""}
+          </span>
+          <Counts d={d} />
+        </span>
+      </div>
+    );
+  }
   if (d.kind === "part") {
     const c = d.part!;
     return (
@@ -235,7 +253,12 @@ function topOf(l: Placed, id: string) {
   return cur;
 }
 
-const nodeTypes = { box: BoxNode };
+/** Words above the smaller parts and above each folder of them. */
+function HeadingNode({ data }: NodeProps<Node<{ text: string; level: 1 | 2 }>>) {
+  return data.level === 1 ? <h2 className="more-head">{data.text}</h2> : <h3 className="more-folder">{data.text}</h3>;
+}
+
+const nodeTypes = { box: BoxNode, heading: HeadingNode };
 const edgeTypes = { route: RouteEdge };
 
 /** Straight runs joined by rounded corners. */
@@ -381,6 +404,22 @@ export function MapView({
     return { next, from };
   }, [data, open, mode, picked]);
 
+  const headings = useMemo(
+    () =>
+      (layout.headings ?? []).map((h, i): Node<{ text: string; level: 1 | 2 }> => ({
+        id: `more:${i}`,
+        type: "heading",
+        position: { x: h.x, y: h.y },
+        width: h.w,
+        height: h.level === 1 ? 34 : 24,
+        data: { text: h.text, level: h.level },
+        draggable: false,
+        selectable: false,
+        focusable: false,
+        zIndex: 0,
+      })),
+    [layout],
+  );
   const { nodes, lit, hidden, counts } = useMemo(() => {
     const nodes: Node<BoxData>[] = [];
     const lit = new Set<string>();
@@ -408,6 +447,7 @@ export function MapView({
             agent: p.by === "agent",
             skim: p.skim,
             loose: p.by === "loose",
+            small: !!n.small && !n.open,
             funcs: real.length,
             lines: p.lines,
             more: p.fns.length > p.drawn.size ? `Draws ${p.drawn.size} of ${p.fns.length}; the panel lists all.` : "",
@@ -531,6 +571,7 @@ export function MapView({
     tree(data, open).forEach((n) => add(n));
     return { nodes, lit, hidden, counts: new Map(nodes.map((n) => [n.id, n.data.added + n.data.removed + n.data.changed])) };
   }, [data, layout, open, mode, focus, picked, badges, seen, flagged, plan, verdicts, fresh, around, partsLens, hotTop, neighbours]);
+  const shown = useMemo(() => [...nodes, ...headings], [nodes, headings]);
 
   // The arrows leaving the picked box each get a port of their own on its right side, ordered by where the target is,
   // and a vertical run of their own, so no two share a segment and each can be followed by eye to its target.
@@ -711,11 +752,21 @@ export function MapView({
         const rs = ids.filter((id) => boxes[id] && !hidden.has(id)).map((id) => boxes[id]);
         if (!rs.length) return null;
         const [x, y] = [Math.min(...rs.map((r) => r.x)), Math.min(...rs.map((r) => r.y))];
-        return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y };
+        // a little air round the boxes: the tag on a next box and the arrowheads stick out of it
+        const pad = 26;
+        return { x: x - pad, y: y - pad, w: Math.max(...rs.map((r) => r.x + r.w)) - x + 2 * pad, h: Math.max(...rs.map((r) => r.y + r.h)) - y + 2 * pad };
       };
       const zoomFor = (r: Rect, most: number) => Math.min(most, room.w / r.w, room.h / r.h);
       const hit = new Set<string>();
-      let r = around(focus ? [...focus] : Object.keys(boxes).filter((id) => !layout.boxes[id].parent));
+      // by part the first screen is the layered picture; the smaller parts and the separate edits below it are for scrolling and the minimap
+      const grid = new Set(
+        partsLens
+          ? tree(data, open)
+              .filter((n) => n.small || n.id === LOOSE)
+              .map((n) => n.id)
+          : [],
+      );
+      let r = around(focus ? [...focus] : Object.keys(boxes).filter((id) => !layout.boxes[id].parent && !grid.has(id))) ?? around(Object.keys(boxes).filter((id) => !layout.boxes[id].parent));
       if (!r) return;
       const most = focus ? 1.15 : 1.25;
       let zoom = zoomFor(r, most);
@@ -743,8 +794,8 @@ export function MapView({
         zoom = zoomFor(r, most);
         if (zoom < READ || (trail && !near.length)) [zoom, corner] = [READ, true];
       }
-      let x = INSET.left - r.x * zoom + (corner ? 24 : (room.w - r.w * zoom) / 2);
-      let y = INSET.top - r.y * zoom + (corner ? 24 : (room.h - r.h * zoom) / 2);
+      let x = INSET.left - r.x * zoom + (corner && !(partsLens && !focus && r.w * zoom < room.w - 48) ? 24 : (room.w - r.w * zoom) / 2);
+      let y = INSET.top - r.y * zoom + (corner || (partsLens && !focus) ? 24 : (room.h - r.h * zoom) / 2);
       // what the view is about is never off screen: if the picture chosen above leaves it out, it is centred alone
       const pb = primary && !hidden.has(primary) ? boxes[primary] : null;
       if (pb) {
@@ -767,7 +818,7 @@ export function MapView({
   return (
     <ReactFlow
       ariaLabelConfig={ARIA}
-      nodes={nodes}
+      nodes={shown}
       edges={edges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}

@@ -1,6 +1,7 @@
 import { Bot, Layers, PackageOpen } from "lucide-react";
 import { Crumbs, FnRow, Paged, ROOT, Row, n, type Props } from "./common";
-import { fnById, partsOf, type Part } from "./parts";
+import { NO_AGENT } from "./lens";
+import { fnById, partArrows, partsOf, type Part } from "./parts";
 import { FlowRow } from "./FlowPanel";
 import type { Data, View } from "./types";
 
@@ -8,6 +9,48 @@ import type { Data, View } from "./types";
 export const partView = (p: Part): View => (p.flow === null ? { kind: "loose" } : { kind: "flow", index: p.flow });
 
 const plural = (k: number, one: string) => n(k, one);
+
+/** "Calls: …" and "Called by: …" for a part: the parts it is linked to, one click each. The map draws only the strongest links at rest; every link is here. */
+export function PartLinks({ data, lens, id, mode, go }: Pick<Props, "data" | "lens" | "mode" | "go"> & { id: string }) {
+  const parts = partsOf(data, lens.agent);
+  if (!parts) return null;
+  const arrows = partArrows(data, new Set(lens.agent ? [] : [NO_AGENT]), mode);
+  const side = (out: boolean) => {
+    const by = new Map<string, number>();
+    for (const a of arrows) if ((out ? a.s : a.t) === id) by.set(out ? a.t : a.s, (by.get(out ? a.t : a.s) ?? 0) + a.calls.length);
+    return [...by]
+      .flatMap(([pid, calls]) => {
+        const p = parts.list.find((x) => x.id === pid);
+        return p ? [{ p, calls }] : [];
+      })
+      .sort((a, b) => b.calls - a.calls);
+  };
+  const rows = [
+    ["Calls", side(true)],
+    ["Called by", side(false)],
+  ] as const;
+  if (!rows.some(([, l]) => l.length)) return null;
+  return (
+    <div className="part-links">
+      {rows.map(
+        ([word, list]) =>
+          list.length > 0 && (
+            <p key={word} className="small">
+              <b>{word}:</b>{" "}
+              {list.map(({ p, calls }, i) => (
+                <span key={p.id}>
+                  {i > 0 && ", "}
+                  <button type="button" className="call-link" onClick={() => go(partView(p))} title={`${calls} call${calls === 1 ? "" : "s"}`}>
+                    {p.title}
+                  </button>
+                </span>
+              ))}
+            </p>
+          ),
+      )}
+    </div>
+  );
+}
 
 /** +new ~changed −removed, the same three numbers the box on the map shows. */
 export function PartCounts({ p }: { p: Pick<Part, "added" | "changed" | "removed"> }) {
@@ -119,7 +162,7 @@ export function AgentProblems({ data, go }: { data: Data; go: Props["go"] }) {
 }
 
 /** The separate edits: changed functions no other changed function calls, grouped by module. */
-export function LooseView({ data, lens, go }: Props) {
+export function LooseView({ data, lens, mode, go }: Props) {
   const all = partsOf(data, lens.agent);
   const p = all?.list.find((x) => x.flow === null);
   const folded = all?.folded ?? [];
@@ -141,6 +184,7 @@ export function LooseView({ data, lens, go }: Props) {
         {plural(total, "changed function")} in {plural(groups.length, "module")}.
       </p>
       <p className="mut small">{p?.starts || "Changed functions that no other changed function calls."}</p>
+      <PartLinks data={data} lens={lens} id="part:loose" mode={mode} go={go} />
       {groups.length === 0 && <p className="mut">Every changed function is in one of the parts.</p>}
       {!!folded.length && (
         <>

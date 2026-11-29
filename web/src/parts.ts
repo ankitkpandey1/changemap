@@ -39,6 +39,10 @@ export interface Part {
   by: "agent" | "computed" | "loose";
   /** the functions are in one file or class and call no other changed function */
   together?: "module" | "class";
+  /** drawn as a compact card among the smaller parts, not in the layered picture */
+  small?: boolean;
+  /** the folder it is grouped under among the smaller parts */
+  folder?: string;
   skim: boolean;
   why?: string;
   /** how it is started, in words */
@@ -79,6 +83,12 @@ export interface Parts {
 export const PART_MAX = 120;
 /** The map shows at most this many computed parts besides the separate edits (about two screens at the fit zoom, with the minimap); the smallest groups join the separate edits, which open grouped by module. */
 export const MAX_PARTS = 24;
+/** The top folder of a part: where its biggest module lives, two levels down. */
+const folderOf = (data: Data, mods: string[]) => {
+  const file = data.mods[mods[0]]?.file ?? data.mods[mods[0]]?.name ?? "";
+  const at = file.split("/").slice(0, -1);
+  return at.slice(0, 2).join("/") || "other";
+};
 
 const entryName = (f: Flow) => (f.kind === "main" ? f.label : f.label.split(" · ")[0]);
 const NOUN: Record<string, string> = { command: "command ", event: "", route: "", main: "", task: "task " };
@@ -135,15 +145,16 @@ function build(data: Data, withAgent: boolean): Parts | null {
   // an agent's flows come first, the ones it says to skim come last
   const rank = (i: number) => (isAgent(flows[i]) ? (flows[i].skim ? 2 : 0) : 1);
   shown.sort((a, b) => rank(a) - rank(b) || a - b);
-  // too many groups to read at once: the smallest computed ones are drawn with the separate edits
+  // too many groups to read at once: the smallest computed ones go in a grid of their own
   const size = (i: number) => flows[i].changed ?? flows[i].now.length;
   const room = Math.max(MAX_PARTS - shown.filter((i) => isAgent(flows[i])).length, 3);
   const small = shown
     .filter((i) => !isAgent(flows[i]))
     .sort((a, b) => size(b) - size(a) || a - b)
     .slice(room);
-  const folded = [...small].sort((a, b) => a - b);
-  for (const i of folded) shown.splice(shown.indexOf(i), 1);
+  // the smallest computed groups are drawn as compact cards below the layered picture, not folded into the separate edits
+  const smallSet = new Set(small);
+  const folded: number[] = [];
 
   const home = new Map<string, Part>();
   const list: Part[] = [];
@@ -186,6 +197,7 @@ function build(data: Data, withAgent: boolean): Parts | null {
         flow: i,
         title: isAgent(f) ? f.label : (f.title ?? `${plainName(f.label.split(" · ")[0])}${rest ? ` and ${rest} more` : ""}${f.label.includes(" · ") ? "" : where}`),
         together: f.together,
+        small: smallSet.has(i),
         by: isAgent(f) ? "agent" : "computed",
         skim: !!f.skim,
         why: f.why,
@@ -244,8 +256,7 @@ function build(data: Data, withAgent: boolean): Parts | null {
     const onEntry = new Set(flows.filter((f) => !isPartFlow(f)).flatMap((f) => [...f.now, ...f.before].flatMap((s) => (s.m && s.st !== "same" ? [key(s.m, s.fn)] : []))));
     const run = loose.filter((f) => onEntry.has(key(f.mod, f.name))).length;
     const sepLines = make({ id: LOOSE, flow: null, title: "Separate edits", by: "loose", skim: false, starts: "", entries: [], fns: loose, reached: 0, unknown: [], claimed: 0 }, null);
-    const tail = folded.length ? ` Also ${n(folded.length, "small group")} of changed functions that call each other.` : "";
-    sepLines.starts = (run ? `Changed functions that no other changed function calls. ${run} of them are run from an entry point.` : "Changed functions that no other changed function calls.") + tail;
+    sepLines.starts = run ? `Changed functions that no other changed function calls. ${run} of them are run from an entry point.` : "Changed functions that no other changed function calls.";
     for (const x of loose) home.set(key(x.mod, x.name), sepLines);
     // the separate edits come before the parts the agent says to skim, which are last
     const skimmed = list.findIndex((x) => x.skim);
@@ -264,7 +275,7 @@ export function worthParts(data: Data): boolean {
   const p = partsOf(data, true);
   if (!p) return false;
   const real = p.list.filter((x) => x.by !== "loose");
-  return real.length >= 2 && p.inParts >= p.total * 0.25 && p.list.length <= 60;
+  return real.length >= 2 && p.inParts >= p.total * 0.25 && p.list.filter((x) => !x.small).length <= 60;
 }
 
 /** The part that draws a function. */
@@ -305,6 +316,8 @@ export function partsTree(data: Data, open: Set<string>): VNode[] {
       label: p.title,
       open: isOpen,
       children: isOpen ? partChildren(data, p) : [],
+      small: p.small,
+      folder: p.small ? folderOf(data, p.mods) : undefined,
     };
   });
 }

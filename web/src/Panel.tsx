@@ -273,8 +273,8 @@ function Overview({ data, go, lens }: Props) {
         <>
           <h3>The change in {parts!.list.filter((p) => p.by !== "loose").length === 1 ? "one part" : `${parts!.list.filter((p) => p.by !== "loose").length} parts`}</h3>
           <p className="mut small">
-            {parts!.inParts.toLocaleString()} of {parts!.total.toLocaleString()} changed functions are in a part, which is changed functions that call each other. The map draws the same boxes. Click
-            one to open it.
+            {parts!.total.toLocaleString()} functions · {parts!.list.filter((p) => p.by !== "loose").length} parts · {(parts!.total - parts!.inParts).toLocaleString()} on their own.{" "}
+            {parts!.inParts.toLocaleString()} of them are in a part: changed functions that call each other. The map draws the first parts, and the smaller ones in a grid below. Click one to open it.
           </p>
           <PartsList data={data} agent={lens.agent} go={go} />
           <AgentProblems data={data} go={go} />

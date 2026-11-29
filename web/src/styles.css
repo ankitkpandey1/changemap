@@ -2299,3 +2299,37 @@ select:focus-visible,
     min-height: 32px;
   }
 }
+
+/* the smaller parts: compact cards under the layered picture */
+.box.small {
+  padding: 6px 10px;
+  gap: 2px;
+}
+.box.small .part-name {
+  font-size: 12px;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow: hidden;
+}
+.box.small .part-foot {
+  font-size: 11px;
+}
+.more-head {
+  margin: 0;
+  font-size: 20px;
+  line-height: 34px;
+  color: var(--ink);
+  pointer-events: none;
+}
+.more-folder {
+  margin: 0;
+  font-size: 12px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--mut);
+  pointer-events: none;
+}
