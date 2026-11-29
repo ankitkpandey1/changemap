@@ -57,15 +57,19 @@ unchanged function calls `top`. `alone` also changed and nothing changed calls i
 JSON:
 
     {"flows": [
-      {"title": "Top reaches the leaf",
-       "why": "top feeds mid, which feeds leaf",
+      {"title": "Everything about retries",
+       "why": "the retry rules and the code that uses them",
        "skim": false,
-       "steps": ["pkg.a:top", "pkg.b:mid", "pkg.c:leaf"]},
-      {"title": "Runs through mid", "steps": ["pkg.a:top", "pkg.c:leaf", "pkg.b:midd"]}
+       "functions": ["pkg.c:leaf", "pkg.a:top", "pkg.b:mid"]},
+      {"title": "Top reaches the leaf", "steps": ["pkg.a:top", "pkg.b:mid", "pkg.c:leaf"]},
+      {"title": "A chain with a typo", "steps": ["pkg.a:top", "pkg.c:leaf", "pkg.b:midd"]}
     ]}
 
-- `title`: plain words, what the part does now. `steps`: ids, in the order they run. Each
-  step should call the next. Required.
+- `title`: plain words, what the part does now. Required.
+- `functions`: ids that belong together, in any order. Use this to group by theme. The tool orders
+  them by the real calls and draws only calls that exist. Nothing is ever marked claimed.
+- `steps`: ids in the order they run, a chain you know. Each step should call the next. Give
+  `functions` or `steps` in a flow, not both.
 - `why`: one line, optional. `skim`: true for a mechanical part (generated code, a rename) the
   reader may skip; optional.
 - Name every changed function you can, so that `unclaimed` (in the data) and the last outline
@@ -73,10 +77,10 @@ JSON:
 
 ## What the tool checks
 
-- A step that names nothing in the map is dropped from the path, listed in the flow's `unknown`,
+- An id (in `functions` or `steps`) that names nothing in the map is dropped, listed in the flow's `unknown`,
   and said on standard error with the closest real id: `Flow 2 (Runs through mid) names
   pkg.b:midd, which is not in the map. Left it out. The closest id is pkg.b:mid.`
-- A step the previous step does not call (no arrow in the code now; for deleted code, before)
+- In `steps` only: a step the previous step does not call (no arrow in the code now; for deleted code, before)
   gets `claimed: true`. The page says "claimed by the agent, not found in the code". It stays in
   the flow. Above, `pkg.a:top` does not call `pkg.c:leaf` directly, so `leaf` is marked
   `(not found)` in the outline.

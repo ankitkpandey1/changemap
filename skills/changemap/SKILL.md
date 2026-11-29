@@ -2,7 +2,7 @@
 name: changemap
 description: Make a clickable before/now map of a pull request (by number or web address), a branch, two commits, the working tree or a plan, then answer questions about the change from its data file instead of reading the diff. Reads Python, TypeScript and JavaScript, Java, Rust, C and C++, and HTML templates. Use when the user says "what does this PR do", "explain this PR", "map this change", "show me what changed", "how does this route run now", "draw the plan before you code", "watch my changes", or hands you a changemap review-notes file, or wants to report a problem with changemap itself. Also use before reviewing any change over about 500 lines.
 license: Apache-2.0
-compatibility: Needs the changemap command (uv tool install changemap) and git. The GitHub command-line tool gh is optional; it is used for pull request numbers when present (without it, origin is read) and for filing feedback.
+compatibility: Needs the changemap command (uv tool install changemap or uvx changemap) and git. The GitHub command-line tool gh is optional; it is used for pull request numbers when present (without it, origin is read) and for filing feedback.
 metadata:
   author: changemap authors
   version: "1.0.0"
@@ -21,7 +21,8 @@ Never give a verdict on the change. This skill is for understanding, not for rev
 ## 1. Check the tool is there
 
 Run `changemap --version`. If the command is missing, tell the user and offer
-`uv tool install changemap` (or `pipx install changemap`). Do not install without a yes.
+`uv tool install changemap` (or `uvx changemap` to run it once, or `pipx install changemap`). Never a bare
+`pip install`: it may land in another project's environment. Do not install without a yes.
 Run `changemap doctor` if anything fails: it prints the versions of changemap, Python, git and
 gh, checks the language packages and the cache folder, and says how to fix each problem.
 
@@ -56,9 +57,14 @@ with guessed options.
 
 ## 3. Pass on what the script could not follow
 
-The data file has `reader: {scope, followed, guessed, missed, refs}` (and `languages`). When it has a
-`skipped` number above zero, say that many source files could not be read. These count calls the script followed
-for certain, matched by method name only, and could not follow.
+The data file has `reader: {scope, followed, guessed, missed, refs}` (and `languages`):
+
+- `followed`: calls the script traced to one definition, for certain.
+- `guessed`: calls matched by method name only. Arrows drawn from them are marked on the page.
+- `missed`: calls it could not follow (values it cannot type, reflection).
+
+Source files it could not read are in `skipped`, each with a reason; the command also prints
+them on stderr and the page lists them. When there are any, say how many.
 
 - Tell the user all three numbers in one short sentence.
 - Say that arrows drawn from a guess are marked on the page.
@@ -77,10 +83,25 @@ Read `references/data-file.md` for the shape of the file. Then:
 ## 4b. Name the parts of a big change, only if asked
 
 When the change is large and the user wants it told as a few parts, do not read the data file
-(it can be many megabytes). Run `changemap BASE HEAD --outline -`, read the outline, write a flows
-file and run again with `--flows FILE`. The format and what the tool checks are in
-`references/flows-file.md`. Mark flows `skim` only for mechanical code, and name every changed
-function you can. The page draws the parts and your flows, marked as written by the agent.
+(it can be many megabytes). Run inside the repository (BASE and HEAD may be full SHAs):
+
+    changemap BASE HEAD --outline - --json /tmp/changemap.json --out /tmp/changemap.html
+
+`--outline`, `--flows`, `--json` and `--out` combine. The outline goes to stdout, the page path to
+stderr. The `change:` line is one commit subject, not a summary of the range. List the changed ids with
+`changemap BASE HEAD --outline - | grep -E '^ *[-~+=][^ ]+:[^ ]+  :'`.
+
+Then write a flows file and run again with `--flows FILE`:
+
+- Group by theme with `"functions": [ids]`. Order does not matter: the tool orders them by the
+  real calls and never marks one as claimed.
+- Use `"steps": [ids]` only for a chain you know runs in that order. A hop the map has no call
+  for shows as `(not found)` in the outline and as claimed on the page. That is a note, not an
+  error.
+- Name every changed function you can. Mark `skim` only for mechanical code.
+
+Details and what the tool checks are in `references/flows-file.md`. The page opens on your
+flows, marked as written by the agent.
 
 ## 5. Summary, only if asked
 
