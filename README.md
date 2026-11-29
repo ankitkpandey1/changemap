@@ -15,7 +15,7 @@ model is used, no tokens are spent, and it gives no verdict. It works on a repos
 not cloned: give it a pull request address. It also ships as an agent skill for Claude Code,
 Cursor, GitHub Copilot, Codex and any agent that reads [Agent Skills](https://agentskills.io).
 
-![Opening a package, a module and a function diff, switching to side by side, following a flow and flagging it in changemap](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/demo.gif)
+![The page opens on the parts of a change, opens one part, steps through it along the heavy next arrows, follows a call in the code to its step, and reads the whole part top to bottom](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/demo.gif)
 
 ## Install
 
@@ -76,7 +76,7 @@ exact lines only where you choose.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot-dark.png">
-  <img alt="changemap on a real pull request: a package opened to a function, with its signatures and a side-by-side diff" src="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot.png">
+  <img alt="changemap on a real pull request: one part opened at step 1, with heavy arrows to the five functions it calls next and the code beside it, each call linked to its step" src="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot.png">
 </picture>
 
 - **Parts first.** When the change has parts, the page opens on them and the flows through
