@@ -6,16 +6,22 @@
 [![Licence](https://img.shields.io/pypi/l/changemap)](https://github.com/ankitkpandey1/changemap/blob/main/LICENSE)
 
 **Code review for AI-written code.** `changemap` turns a pull request of 1,000 to 15,000
-lines into one offline HTML page. It opens on the parts of the change (when it has them), each a group of changed
-functions that belong together, and on the flows: the order things run in, before and now. Click
-down from a part to its modules, functions and per-function diffs, with Before, Now and What
-changed. For agents, `--outline` prints the change as flows in plain text and `--flows` draws the
-flows an agent wrote. It is a call-graph diff and PR visualisation made by a script. Your code is sent nowhere, no
-model is used, no tokens are spent, and it gives no verdict. It works on a repository you have
-not cloned: give it a pull request address. It also ships as an agent skill for Claude Code,
-Cursor, GitHub Copilot, Codex and any agent that reads [Agent Skills](https://agentskills.io).
+lines into one offline HTML page: a call-graph diff you can click through.
 
-![Opening a package, a module and a function diff, switching to side by side, following a flow and flagging it in changemap](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/demo.gif)
+- **See the whole change first.** The page opens on the parts of the change: groups of changed
+  functions that belong together, how big each is, and which part calls which.
+- **Walk one part.** Step through it in the order it runs. The map shows where each step calls
+  next, and the calls in the code are links to the next step.
+- **Read the code.** Per-function diffs with Before, Now and What changed, or the whole part top
+  to bottom.
+- **Works with your agent.** `--outline` gives an agent the change as plain text. `--flows` draws
+  the parts the agent named. It ships as an agent skill for Claude Code, Cursor, GitHub Copilot,
+  Codex and any agent that reads [Agent Skills](https://agentskills.io).
+- **Private and free to run.** A script makes the page. Your code is sent nowhere, no model is
+  used, no tokens are spent, and it gives no verdict.
+- **No clone needed.** Give it a pull request address.
+
+![The page opens on the parts of a change, opens one part, steps through it along the heavy next arrows, follows a call in the code to its step, and reads the whole part top to bottom](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/demo.gif)
 
 ## Install
 
@@ -76,7 +82,7 @@ exact lines only where you choose.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot-dark.png">
-  <img alt="changemap on a real pull request: a package opened to a function, with its signatures and a side-by-side diff" src="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot.png">
+  <img alt="changemap on a real pull request: one part opened at step 1, with heavy arrows to the five functions it calls next and the code beside it, each call linked to its step" src="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot.png">
 </picture>
 
 - **Parts first.** When the change has parts, the page opens on them and the flows through

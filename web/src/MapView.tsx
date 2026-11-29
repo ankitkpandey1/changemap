@@ -481,6 +481,59 @@ export function MapView({
     return { nodes, lit, hidden, counts: new Map(nodes.map((n) => [n.id, n.data.added + n.data.removed + n.data.changed])) };
   }, [data, layout, open, mode, focus, picked, badges, seen, flagged, plan, verdicts, fresh, around]);
 
+  // The arrows leaving the picked box each get a port of their own on its right side, ordered by where the target is,
+  // and a vertical run of their own, so no two share a segment and each can be followed by eye to its target.
+  const wayRoutes = useMemo(() => {
+    const out = new Map<string, { pts: Pt[]; label?: string; at?: Pt; stub?: boolean }>();
+    const from = picked ? boxes[picked] : null;
+    if (!from || !around.next.size) return out;
+    const mine = arrows(data, open, mode)
+      .filter((a) => a.s === picked && around.next.has(a.t) && boxes[a.t])
+      .sort((a, b) => boxes[a.t].y + boxes[a.t].h / 2 - (boxes[b.t].y + boxes[b.t].h / 2));
+    const gap = 14;
+    // calls that leave this part end in a short stub that says where they go, stacked under the box
+    const stays = mine.filter((a) => layout.boxes[a.t].parent === layout.boxes[picked!].parent);
+    const leaves = mine.filter((a) => !stays.includes(a));
+    leaves.slice(0, 6).forEach((a, k) => {
+      const name = boxName(data, a.t).split(" and ")[0].slice(0, 26);
+      const x = from.x + 8 + k * 10;
+      const y = from.y + from.h + 14 + k * 20;
+      out.set(a.id, {
+        pts: [
+          { x, y: from.y + from.h },
+          { x, y },
+          { x: x - 14, y },
+        ],
+        label: `→ ${name}`,
+        at: { x: x - 20 - ((name.length + 2) * 6.2) / 2, y },
+        stub: true,
+      });
+    });
+    const ports = stays.map((_, i) => from.y + (from.h * (i + 1)) / (stays.length + 1));
+    const sx = from.x + from.w;
+    stays.forEach((a, i) => {
+      const t = boxes[a.t];
+      const ty = t.y + t.h / 2;
+      const down = ty >= ports[i];
+      // targets below the port: the lowest uses the column nearest the box; above: the highest
+      const group = stays.filter((b, j) => (down ? boxes[b.t].y + boxes[b.t].h / 2 >= ports[j] : boxes[b.t].y + boxes[b.t].h / 2 < ports[j]));
+      const rank = group.indexOf(a);
+      const col = down ? group.length - 1 - rank : rank;
+      const left = Math.min(...stays.map((b) => boxes[b.t].x));
+      const mx = Math.min(sx + 18 + col * gap, left - 14);
+      if (t.x >= sx + 24)
+        out.set(a.id, {
+          pts: [
+            { x: sx, y: ports[i] },
+            { x: mx, y: ports[i] },
+            { x: mx, y: ty },
+            { x: t.x, y: ty },
+          ],
+        });
+    });
+    return out;
+  }, [data, open, mode, picked, boxes, around, layout]);
+
   const edges = useMemo<Edge[]>(() => {
     const drawn = (a: ReturnType<typeof arrows>[number]) =>
       (!calm && !layout.plain.has(a.id)) ||
@@ -549,11 +602,16 @@ export function MapView({
             target: a.t,
             zIndex: way ? 20 : 5,
             interactionWidth: 22,
-            data: { path: a.inner ? bend(boxes[a.s], boxes[a.t]) : rounded(route.points), color, text: words || undefined, at: route?.label },
+            data: {
+              path: wayRoutes.has(a.id) ? rounded(wayRoutes.get(a.id)!.pts, 8) : a.inner ? bend(boxes[a.s], boxes[a.t]) : rounded(route.points),
+              color,
+              text: wayRoutes.has(a.id) ? wayRoutes.get(a.id)!.label : words || undefined,
+              at: wayRoutes.has(a.id) ? wayRoutes.get(a.id)!.at : route?.label,
+            },
             className: `arrow a-${kind}${way ? " way" : ""}${on ? "" : " dim"}${picked === a.id ? " picked" : ""}${verdict === "reject" ? " rej" : ""}`,
             style: {
               stroke: color,
-              strokeWidth: way ? 4.5 : picked === a.id ? 4 : kind === "both" ? 1.3 : 2.2,
+              strokeWidth: way ? (wayRoutes.get(a.id)?.stub ? 1.8 : 3.2) : picked === a.id ? 4 : kind === "both" ? 1.3 : 2.2,
               strokeDasharray: a.refs > 0 && a.refs === a.calls.length ? "10 3 2 3" : dashed ? "6 5" : a.guessed === a.calls.length ? "1.5 5" : undefined,
               strokeLinecap: a.guessed === a.calls.length ? "round" : undefined,
             },
@@ -562,7 +620,7 @@ export function MapView({
         }),
       ...claimed,
     ];
-  }, [data, layout, boxes, open, mode, focus, picked, lit, inside, plan, arrowVerdicts, calm, hover, trail, claims, hidden, around]);
+  }, [data, layout, boxes, open, mode, focus, picked, lit, inside, plan, arrowVerdicts, calm, hover, trail, claims, hidden, around, wayRoutes]);
 
   // Bring what is lit into view, but only when asked: a click on the map must not move it.
   // The picture is as large as the area allows. Lit boxes that cannot fit at a readable size

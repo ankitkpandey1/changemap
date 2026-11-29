@@ -33,7 +33,9 @@ A step is indented one space per level of calls. A changed function has its line
 (the `files` lines say which), its changed lines, and `?name ...`: calls inside it the reader could not follow;
 a hop to or from such a call may be missing. `(not found)` on a step: the flow says the step before calls it,
 and the map has no such call.
-To name your own flows, write {"flows": [{"title": "...", "why": "...", "skim": false, "steps": ["MODULE:NAME"]}]}
+To name your own flows, write {"flows": [{"title": "...", "why": "...", "skim": false, "functions": ["MODULE:NAME"]}]}:
+`functions` groups changed functions (any order; the tool orders them by the real calls). Use `steps` instead only
+for a chain you know runs in that order; a hop the map has no call for is shown as claimed.
 and run again with --flows FILE."""
 
 

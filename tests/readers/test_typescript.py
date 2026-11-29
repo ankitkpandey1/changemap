@@ -299,6 +299,22 @@ def test_linker_follows_objects_made_by_assignment_and_what_a_function_returns()
     assert index.calls["lib.make:Part"] == {"lib.make:Part.start"}  # `this` in a constructor function
 
 
+def test_every_name_given_in_one_statement_is_a_method() -> None:
+    files = {
+        "lib/res.js": (
+            "var res = module.exports = {};\n"
+            "res.send = function () { this.type('html'); this.header('a', 'b'); };\n"
+            "res.contentType =\nres.type = function contentType(t) { return this.set('Content-Type', t); };\n"
+            "res.set =\nres.header = function header(f, v) { return this; };\n"
+        ),
+    }
+    index = Index({path: READER.finish(path, read(text)) for path, text in files.items()})
+    assert index.calls["lib.res:res.send"] == {"lib.res:res.type", "lib.res:res.header"}
+    assert index.calls["lib.res:res.type"] == {"lib.res:res.contentType"}  # the second name runs the first
+    assert index.calls["lib.res:res.contentType"] == {"lib.res:res.set"}
+    assert index.calls["lib.res:res.header"] == {"lib.res:res.set"}
+
+
 def test_linker_follows_what_a_module_exports_as_a_whole() -> None:
     files = {
         "index.js": "module.exports = require('./lib/express');",

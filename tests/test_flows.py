@@ -114,6 +114,30 @@ def test_agent_flows_come_first_and_are_checked(project: Project, chain: tuple[s
     assert data["unclaimed"] == data["loose"] == ["pkg.alone:alone"]
 
 
+def test_an_agent_group_is_ordered_by_the_real_calls_and_claims_nothing(
+    project: Project, chain: tuple[str, str], tmp_path: Path
+) -> None:
+    flows = tmp_path / "flows.json"
+    flows.write_text(
+        json.dumps(
+            {
+                "flows": [
+                    {"title": "The chain", "functions": ["pkg.c:leaf", "pkg.alone:alone", "pkg.a:top", "pkg.b:mid"]}
+                ]
+            }
+        )
+    )
+    data = build(project, chain, flows)
+    group = data["flows"][0]
+    assert (group["label"], group["by"]) == ("The chain", "agent")
+    assert [s["id"] for s in group["now"]] == ["pkg.a:top", "pkg.b:mid", "pkg.c:leaf", "pkg.alone:alone"]
+    assert not any(s.get("claimed") for s in group["now"] + group["before"])
+    assert data["unclaimed"] == [] and not any(x.endswith("(not found)") for x in outline.render(data).splitlines())
+    flows.write_text(json.dumps({"flows": [{"title": "Both", "functions": [], "steps": []}]}))
+    with pytest.raises(Exception, match="not both"):
+        build(project, chain, flows)
+
+
 def test_a_function_on_an_agent_flow_is_unclaimed_no_more_but_loose_means_no_flow_at_all(
     project: Project, chain: tuple[str, str], tmp_path: Path
 ) -> None:
@@ -126,7 +150,7 @@ def test_a_function_on_an_agent_flow_is_unclaimed_no_more_but_loose_means_no_flo
 
 @pytest.mark.parametrize(
     ("text", "said"),
-    [("{", "not valid JSON"), ('{"flows": [{"title": "x"}]}', "needs `steps`"), (None, "Could not find")],
+    [("{", "not valid JSON"), ('{"flows": [{"title": "x"}]}', "needs `functions`"), (None, "Could not find")],
 )
 def test_a_bad_flows_file_is_one_plain_error(
     project: Project, chain: tuple[str, str], tmp_path: Path, run_cli: RunCli, text: str | None, said: str
@@ -183,9 +207,9 @@ def test_outline_keeps_what_has_most_changed_lines_when_over_the_cap(
     )
     assert code == 0 and out.startswith("changemap outline") and "~pkg.alone:alone" in out
     assert err.strip().endswith("p.html")  # standard output holds the outline, so the page's path goes to the other
-    monkeypatch.setattr(outline, "CAP", 1900)
+    monkeypatch.setattr(outline, "CAP", 2100)
     cut = outline.render(json.loads(data.read_text(encoding="utf-8")))
-    assert len(cut.encode()) <= 1900
+    assert len(cut.encode()) <= 2100
     assert "pkg.b:mid" in cut and "pkg.alone:alone" not in cut  # one changed line against six: it goes first
     assert cut.splitlines()[-1].startswith("Left out to stay under") and "1 function(s) in no flow" in cut
 

@@ -199,6 +199,16 @@ def _bound(pattern: Node) -> list[str]:
     return [text(n) for n in _walk(pattern) if n.type in ("identifier", "shorthand_property_identifier_pattern")]
 
 
+def _member(chain: list[str]) -> list[str]:
+    """The name an assignment gives within its file: `exports.f` and `module.exports.f` are `f`, `module.exports` is
+    the file's `default`."""
+    if chain == ["module", "exports"]:
+        return ["default"]
+    if chain[0] == "exports":
+        return chain[1:]
+    return chain[2:] if chain[:2] == ["module", "exports"] else chain
+
+
 def _assigned(node: Node) -> tuple[list[list[str] | None], Node | None]:
     """`a = b.c = value`: the chain of each target, and the value."""
     chains: list[list[str] | None] = []
@@ -647,23 +657,34 @@ class _File:
         if chain == ["module", "exports"] and value.type == "object":
             self._object("", value)
             return
-        if chain == ["module", "exports"]:
-            chain = ["default"]
-        elif chain[0] == "exports":
-            chain = chain[1:]
-        elif chain[:2] == ["module", "exports"]:
-            chain = chain[2:]
+        chain = _member(chain)
         if chain[-1:] == ["prototype"] and len(chain) == 2 and (parent := _new_type(value)):
             self._inherit(chain[0], [parent])  # `A.prototype = Object.create(B.prototype)`
         chain = [part for part in chain if part != "prototype"]
         if chain and value.type in FUNCTION_VALUES:
-            self._add(".".join(chain), ".".join(chain[:-1]) or None, value, node, extent, [])
+            func = self._add(".".join(chain), ".".join(chain[:-1]) or None, value, node, extent, [])
+            for other in chains[1:]:  # `res.contentType = res.type = function`: each name is a method
+                if other and (alias := [p for p in _member(other) if p != "prototype"]):
+                    self._alias(func, alias, chain)
         elif chain and value.type == "class":
             self._class(value, text(value.child_by_field_name("name")) or ".".join(chain), extent, [])
         elif chain and value.type == "object":
             self._object(".".join(chain), value)
         else:
             self._top_scan(node)
+
+    def _alias(self, func: Func, alias: list[str], chain: list[str]) -> None:
+        """A second name for `func`: a method of its own that does nothing but call the first."""
+        owner = ".".join(alias[:-1]) or None
+        if owner != func.cls:
+            return  # `a.f = b.g = fn`: the first name is not a method of the same object
+        call = Call("attr", chain[-1], "self", func.line) if owner else Call("name", func.qual, None, func.line)
+        qual = ".".join(alias)
+        self.funcs.append(
+            func._replace(
+                qual=qual, cls=owner, calls=[call], types={}, ret=None, shown=func.shown.replace(func.qual, qual, 1)
+            )
+        )
 
     def _objects(self) -> None:
         """What the methods that are assigned to an object say about it: a function that has methods on its

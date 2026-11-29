@@ -28,7 +28,7 @@ Data = dict[str, Any]
 MARKS = {"new": "+", "gone": "-", "sig": "~", "body": "~"}  # how a function changed, as the outline writes it
 BIG_PART = 60  # a part with more functions than this is cut again below its root
 BIG_DIFF = 250_000  # lines before x lines after; past this a function's lines are counted without matching them
-SHAPE = 'Expected {"flows": [{"title": "...", "steps": ["module:Function", ...]}]}.'
+SHAPE = 'Expected {"flows": [{"title": "...", "functions": ["module:Function", ...]}]} (or "steps" for a chain).'
 
 
 class Agent(NamedTuple):
@@ -107,11 +107,14 @@ def _shape(raw: Any) -> str | None:
     for n, flow in enumerate(raw["flows"], 1):
         if not isinstance(flow, dict):
             return f"Flow {n} in the flows file is not an object. {SHAPE}"
-        title, steps = flow.get("title"), flow.get("steps")
+        title = flow.get("title")
         if not isinstance(title, str) or not title.strip():
             return f"Flow {n} in the flows file has no `title` text. {SHAPE}"
-        if not isinstance(steps, list) or not all(isinstance(s, str) for s in steps):
-            return f"Flow {n} ({title}) in the flows file needs `steps`: a list of function ids. {SHAPE}"
+        kinds = [k for k in ("steps", "functions") if k in flow]
+        if len(kinds) != 1:
+            return f"Flow {n} ({title}) needs `functions` (a group) or `steps` (a chain), not both. {SHAPE}"
+        if not isinstance(flow[kinds[0]], list) or not all(isinstance(s, str) for s in flow[kinds[0]]):
+            return f"Flow {n} ({title}) in the flows file needs `{kinds[0]}`: a list of function ids. {SHAPE}"
         if not isinstance(flow.get("why", ""), str) or not isinstance(flow.get("skim", False), bool):
             return f"Flow {n} ({title}) in the flows file: `why` is text and `skim` is true or false. {SHAPE}"
     return None
@@ -320,7 +323,7 @@ def _agent_flow(
     b, h = delta.b, delta.h
     ids: list[str] = []
     unknown: list[str] = []
-    for name in raw["steps"]:
+    for name in raw["functions" if "functions" in raw else "steps"]:
         name = name.strip()
         if name in h.defs or name in b.defs:
             if name in ids:
@@ -335,6 +338,12 @@ def _agent_flow(
     if not ids:
         notes.append(f"Flow {n} ({raw['title']}) has no step the map knows. Left the whole flow out.")
         return None
+    if "functions" in raw:  # a group: the tool orders it by the real calls, as it does its own parts
+        group, _ = _group(delta, sorted(ids), changed)
+        group.update({"label": raw["title"].strip(), "by": "agent"})
+        _describe(group, raw, unknown)
+        _stamp(group, ids, changed)
+        return group
     claimed = {b_ for a, b_ in itertools.pairwise(ids) if not _hop(delta, a, b_)}
     sides = ((h, b, "now"), (b, h, "before"))
     steps = {
@@ -347,14 +356,18 @@ def _agent_flow(
     }
     state = "added" if not steps["before"] else "removed" if not steps["now"] else "touched"
     flow: Data = {"label": raw["title"].strip(), "kind": "group", "by": "agent", "state": state, **steps}
+    _describe(flow, raw, unknown)
+    _stamp(flow, ids, changed)
+    return flow
+
+
+def _describe(flow: Data, raw: Data, unknown: list[str]) -> None:
     if raw.get("why", "").strip():
         flow["why"] = raw["why"].strip()
     if raw.get("skim"):
         flow["skim"] = True
     if unknown:
         flow["unknown"] = unknown
-    _stamp(flow, ids, changed)
-    return flow
 
 
 def _claim(claimed: bool) -> Data:
