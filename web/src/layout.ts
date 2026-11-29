@@ -118,7 +118,7 @@ const SPARE = 40;
 
 function size(n: VNode, data: Data, line = ""): { width: number; height: number } {
   if (n.kind === "part") return { width: 280, height: 124 };
-  if (n.kind === "fn" && n.sub) return { width: Math.min(420, Math.max(130, textWidth(n.label, 500, 12.5) + 30, textWidth(n.sub, 400, 12.5) + 34)), height: 46 };
+  if (n.kind === "fn" && n.sub) return { width: Math.min(560, Math.max(130, textWidth(n.label, 600, 14) + 60, textWidth(n.sub, 400, 12.5) + 40)), height: 46 };
   if (n.kind === "pkg") {
     const mods = packages(data).get(n.label) ?? [];
     return { width: Math.min(520, Math.max(210, textWidth(n.label, 600, 15.5) + 20 + countsWidth(data, mods) + SPARE, textWidth(line, 400, 12.5) + 30)), height: 84 };
@@ -128,7 +128,7 @@ function size(n: VNode, data: Data, line = ""): { width: number; height: number 
     return { width: Math.min(460, Math.max(190, textWidth(n.label, 600, 14) + 20 + countsWidth(data, [mod], (f) => classOf(f) === name) + SPARE)), height: 62 };
   }
   if (n.kind === "mod") return { width: Math.min(460, Math.max(120, textWidth(n.label, 600, 14) + 20 + countsWidth(data, [n.id]) + SPARE)), height: 54 };
-  return { width: Math.min(420, Math.max(120, textWidth(n.label, 500, 12.5) + 30)), height: 34 };
+  return { width: Math.min(560, Math.max(120, textWidth(n.label, 600, 14) + 60)), height: 34 };
 }
 
 function elkNode(n: VNode, data: Data): ElkNode {
@@ -281,6 +281,15 @@ async function lay(data: Data, open: Set<string>, spare: boolean): Promise<Place
   };
   top.forEach(spread);
 
+  // arrows go to ELK in the order of the boxes they leave and reach, so siblings keep their step order (the layered layout stacks a layer bottom-up, hence the last first)
+  const order = new Map<string, number>();
+  const note = (n: VNode) => {
+    order.set(n.id, order.size);
+    n.children.forEach(note);
+  };
+  top.forEach(note);
+  links.sort((a, b) => (order.get(a.s) ?? 0) - (order.get(b.s) ?? 0) || (order.get(b.t) ?? 0) - (order.get(a.t) ?? 0));
+
   const parts = await Promise.all(
     [...new Set(top.map((n) => find(n.id)))].map(
       (r) =>
@@ -300,6 +309,7 @@ async function lay(data: Data, open: Set<string>, spare: boolean): Promise<Place
             "elk.spacing.edgeEdge": "30",
             "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
             "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
+            "elk.layered.crossingMinimization.forceNodeModelOrder": "true",
             "elk.layered.wrapping.strategy": "MULTI_EDGE",
             "elk.aspectRatio": "1.7",
           },
@@ -340,7 +350,29 @@ async function lay(data: Data, open: Set<string>, spare: boolean): Promise<Place
     x += p.width + GAP;
     rowH = Math.max(rowH, p.height);
   }
+  // Inside a part the boxes of one column go top to bottom in step order, so 3 never sits below 9.
+  // The arrows that touch a moved box are drawn again from where the boxes now are.
+  const moved = new Set<string>();
+  for (const n of top) {
+    if (n.kind !== "part" || !n.open || n.children.length > BIG_PART) continue;
+    // a column is the boxes whose left edges lie within a box's width of each other (ELK centres a column)
+    const layers: string[][] = [];
+    let first = -1e9;
+    for (const c of n.children.filter((k) => boxes[k.id]).sort((p, q) => boxes[p.id].x - boxes[q.id].x)) {
+      if (boxes[c.id].x - first > 60) {
+        layers.push([]);
+        first = boxes[c.id].x;
+      }
+      layers[layers.length - 1].push(c.id);
+    }
+    for (const ids of layers) {
+      if (ids.length < 2) continue;
+      const ys = ids.map((id) => boxes[id].y).sort((a, b) => a - b);
+      [...ids].sort((a, b) => order.get(a)! - order.get(b)!).forEach((id, i) => ((boxes[id].y = ys[i]), moved.add(id)));
+    }
+  }
   const where = absolute(boxes);
+  for (const l of links) if (moved.has(l.s) || moved.has(l.t)) routes[l.id] = { points: elbow(where[l.s], where[l.t]) };
   for (const l of plain) routes[l.id] = { points: elbow(where[l.s], where[l.t]) };
   const words = Object.fromEntries(links.map((l) => [l.id, arrowWords(l)]).filter(([, w]) => w));
   placeLabels(routes, words, Object.fromEntries(Object.entries(where).map(([id, b]) => [id, { ...b, leaf: !open.has(id) }])));
