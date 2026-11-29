@@ -202,6 +202,8 @@ function build(data: Data, withAgent: boolean): Parts | null {
     // an earlier part has some of its functions: it is named and counted by the ones it still draws
     const taken = !isAgent(f) && fns.length < all.length;
     const own = fns.filter((x) => x.index >= 0 && !x.docs);
+    // every function of it is drawn in an earlier part: there is nothing left to show as a part of its own
+    if (taken && !own.length) continue;
     const rest = Math.max((taken ? own.length : (f.changed ?? fns.length)) - 1, 0);
     const lead = taken && own.length ? own[0].name : f.label.split(" · ")[0];
     const p = make(

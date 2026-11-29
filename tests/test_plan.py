@@ -194,3 +194,46 @@ def test_a_plan_does_not_take_commits(project: Project, tmp_path: Path, run_cli:
     plan_file.write_text(json.dumps(PLAN), encoding="utf-8")
     code, _, err = run_cli("--plan", str(plan_file), "a", "--repo", str(project.path))
     assert code == 2 and "takes no commits" in err
+
+
+def test_the_repos_own_plan_is_drawn(project: Project, tmp_path: Path, run_cli: RunCli) -> None:
+    own = Path(__file__).resolve().parent.parent / "plan" / "plan.json"
+    if not own.exists():
+        return
+    # the code the plan was written on: the files it says it changes or deletes were there
+    plan = json.loads(own.read_text(encoding="utf-8"))
+    project.commit({m["path"]: "x\n" for m in plan["modules"] if m["status"] in ("changed", "deleted")})
+    out = tmp_path / "d.json"
+    code, _, err = run_cli(
+        "--plan", str(own), "--repo", str(project.path), "--out", str(tmp_path / "p.html"), "--json", str(out)
+    )
+    assert code == 0, err
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["plan"]["title"] == "Build the changemap tool"
+    assert len(data["mods"]) == 26 and data["plan"]["steps"] == [1, 2, 3, 4]
+    assert [f["label"].split(":")[0] for f in data["flows"]] == ["Step 1", "Step 2", "Step 3"]
+
+
+def test_the_repos_plan_for_the_plan_loop_is_drawn(project: Project, tmp_path: Path, run_cli: RunCli) -> None:
+    own = Path(__file__).resolve().parent.parent / "plan" / "plan-loop.json"
+    if not own.exists():
+        return
+    # the code the plan was written on: every function it says it changes was there
+    plan = json.loads(own.read_text(encoding="utf-8"))
+    files = {}
+    for m in plan["modules"]:
+        names = [f["sig"].split("(")[0] for f in m["functions"] if isinstance(f, dict) and f.get("status") == "changed"]
+        if m["status"] == "changed":
+            python = m["path"].endswith(".py")
+            stub = "def {}():\n    pass\n" if python else "export function {}() {{}}\n"
+            files[m["path"]] = "\n".join(stub.format(n) for n in names) or "x = 1\n"
+    project.commit(files)
+    out = tmp_path / "d.json"
+    code, _, err = run_cli(
+        "--plan", str(own), "--repo", str(project.path), "--out", str(tmp_path / "p.html"), "--json", str(out)
+    )
+    assert code == 0, err
+    assert "in no part" not in err
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert [f["label"] for f in data["flows"]] == [p["title"] for p in plan["parts"]]
+    assert all(f["by"] == "agent" for f in data["flows"]) and data["loose"] == []

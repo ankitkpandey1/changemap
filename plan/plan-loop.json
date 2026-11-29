@@ -1,0 +1,194 @@
+{
+ "version": 2,
+ "title": "Answer a plan by clicking",
+ "base_sha": "a9293d1",
+ "note": "An agent writes a plan, the developer reads it like a finished change and answers by clicking, and the answers go back to the agent. Written by a model. Every item is a claim.",
+ "parts": [
+  {
+   "title": "Check a plan file before it is drawn",
+   "why": "A plan that does not fit today's code is refused with one line for each problem, so the agent can fix the file without a person reading it.",
+   "steps": [
+    "src/changemap/cli.py:_plan",
+    "src/changemap/pipeline.py:draw_plan",
+    "src/changemap/plancheck.py:load",
+    "src/changemap/plancheck.py:read",
+    "src/changemap/plancheck.py:check",
+    "src/changemap/plancheck.py:said",
+    "src/changemap/plan.py:build"
+   ]
+  },
+  {
+   "title": "Take the answers and hand them to the agent",
+   "why": "The command that serves the plan takes the answers from its own page, saves them beside the plan, prints them when they are sent and ends.",
+   "steps": [
+    "src/changemap/planwatch.py:run",
+    "src/changemap/planwatch.py:PlanWatcher.start",
+    "src/changemap/watch.py:_make_server",
+    "src/changemap/planwatch.py:PlanWatcher.post",
+    "src/changemap/answers.py:take",
+    "src/changemap/answers.py:write",
+    "src/changemap/answers.py:say"
+   ]
+  },
+  {
+   "title": "Draw the next round",
+   "why": "When the plan file changes it is drawn again. Answers that still hold are kept, and what is new, changed or gone since the last answers is marked.",
+   "steps": [
+    "src/changemap/planwatch.py:PlanWatcher._rebuild",
+    "src/changemap/answers.py:read",
+    "src/changemap/answers.py:attach",
+    "src/changemap/answers.py:items"
+   ]
+  },
+  {
+   "title": "Answer on the page",
+   "why": "Every part, function, step and call takes one of four answers. The page saves them as they are made and sends them with one button.",
+   "steps": [
+    "web/src/App.tsx:App",
+    "web/src/answers.ts:useAnswers",
+    "web/src/answers.ts:planItems",
+    "web/src/PlanSummary.tsx:PlanOverview",
+    "web/src/PlanSummary.tsx:SendBar",
+    "web/src/PlanPanel.tsx:PlanBody",
+    "web/src/PlanPanel.tsx:AnswerBox"
+   ]
+  },
+  {
+   "title": "Read a built plan by its parts",
+   "why": "After the code is written the same parts show what was built, what was not found and what was never planned.",
+   "steps": [
+    "src/changemap/pipeline.py:build_against_plan",
+    "src/changemap/plan.py:against_built",
+    "src/changemap/plan.py:_parts_as_flows",
+    "web/src/BuiltPanel.tsx:BuiltSummary",
+    "web/src/BuiltPanel.tsx:PlanSaid"
+   ]
+  }
+ ],
+ "entries": [
+  {"label": "changemap --plan FILE --watch", "kind": "command", "status": "added", "module": "src/changemap/cli.py", "why": "Serves the plan and waits for the developer's answers."},
+  {"label": "changemap --plan FILE --answers", "kind": "command", "status": "added", "module": "src/changemap/cli.py", "why": "Prints the last answers again."}
+ ],
+ "modules": [
+  {
+   "path": "src/changemap/cli.py", "status": "changed", "step": 3, "why": "Two new ways to run --plan: served with --watch, and --answers.",
+   "functions": [
+    {"sig": "_plan(args, cache, started)", "status": "changed", "does": "Runs the plan commands: draw, serve and wait, print the answers, or judge against built code.",
+     "steps": [
+      "With --answers: print the saved answers and end",
+      {"call": "src/changemap/planwatch.py:run", "text": "With --watch: serve the plan until the developer answers"},
+      {"call": "src/changemap/pipeline.py:build_against_plan", "text": "With two commits: judge the plan against the code"},
+      {"call": "src/changemap/pipeline.py:draw_plan", "text": "Otherwise: draw the plan on HEAD"}
+     ]}
+   ]
+  },
+  {
+   "path": "src/changemap/pipeline.py", "status": "changed", "step": 1, "why": "One place that reads, checks and draws a plan.",
+   "functions": [
+    {"sig": "draw_plan(repo, plan_path, cache)", "does": "The page's data for a plan drawn on HEAD, and the warnings of the check.",
+     "steps": [{"call": "src/changemap/plancheck.py:load"}, {"call": "src/changemap/plan.py:build"}]},
+    {"sig": "build_against_plan(repo, plan_path, base, head)", "status": "changed", "does": "Checks the plan against the base commit, then judges it against what changed up to head.",
+     "calls": ["src/changemap/plancheck.py:load", "src/changemap/plan.py:against_built"]}
+   ]
+  },
+  {
+   "path": "src/changemap/plancheck.py", "status": "new", "step": 1, "why": "Everything a plan file may hold, checked against today's code.",
+   "functions": [
+    {"sig": "load(path, today)", "does": "The checked plan and its warnings. Raises with every problem, one per line.",
+     "steps": [{"call": "src/changemap/plancheck.py:read"}, {"call": "src/changemap/plancheck.py:check"}, {"call": "src/changemap/plancheck.py:said", "text": "When there are problems: write them as the command prints them"}]},
+    {"sig": "read(path)", "does": "The plan file as JSON, or a plain message when it cannot be read."},
+    {"sig": "check(raw, today)", "does": "Compares the plan with the code: paths, statuses, functions, calls, links, entries and parts.",
+     "steps": [
+      "A file marked new must not exist; one marked changed or deleted must",
+      "A function marked changed or deleted must be in the file today",
+      "Every call and every step of a part must name a function in the plan or in today's code",
+      "A misspelt name gets the closest real name in its line"
+     ]},
+    {"sig": "said(path, problems)", "does": "The count of problems, then one line for each."}
+   ]
+  },
+  {
+   "path": "src/changemap/plan.py", "status": "changed", "step": 1, "why": "Draws parts, pseudocode and planned calls; gives every item a key the answers hang on.",
+   "functions": [
+    {"sig": "build(plan, today, title, repo_url)", "status": "changed", "does": "The page's data for a checked plan: parts as flows, functions with what they do, calls between functions."},
+    {"sig": "against_built(plan, base, head, title, repo_url, agent)", "status": "changed", "does": "The plan judged against the real change, read by the plan's own parts.",
+     "calls": ["src/changemap/plan.py:build", "src/changemap/plan.py:_parts_as_flows"]},
+    {"sig": "_parts_as_flows(plan, base, head)", "does": "The plan's parts written as flows of the finished change."}
+   ]
+  },
+  {
+   "path": "src/changemap/answers.py", "status": "new", "step": 2, "why": "The developer's answers: what can be answered, the file they are kept in, and how the agent reads them.",
+   "functions": [
+    {"sig": "items(data)", "does": "Everything in a drawn plan that can be answered, by key: parts, files, functions, steps, calls, links, entries."},
+    {"sig": "read(path)", "does": "The answers file, or nothing when there is none or it is not one this command wrote."},
+    {"sig": "attach(data, saved)", "does": "Puts the round on a drawn plan: the answers that still hold, what is new or changed since they were sent, what is gone.",
+     "calls": ["src/changemap/answers.py:items"]},
+    {"sig": "take(posted, data, saved)", "does": "What the page sent, checked: unknown keys and wrong values are dropped.",
+     "calls": ["src/changemap/answers.py:items"]},
+    {"sig": "write(path, content)", "does": "Writes the answers file whole or not at all."},
+    {"sig": "say(content, plan_path)", "does": "The answers as the agent reads them: the verdict first, then one line for each thing to change."}
+   ]
+  },
+  {
+   "path": "src/changemap/planwatch.py", "status": "new", "step": 2, "why": "The small local server for a plan: serves it, draws it again when it changes, takes the answers.",
+   "functions": [
+    {"sig": "run(repo, plan_path, port, open_browser, stay)", "does": "Serves the plan until the developer sends an answer, then ends.",
+     "steps": [{"call": "src/changemap/planwatch.py:PlanWatcher.start"}, "Print the address", "Wait until the answers are sent, or Ctrl-C"]},
+    {"sig": "PlanWatcher.start()", "does": "Draws the plan once, then serves and watches in the background.",
+     "calls": ["src/changemap/watch.py:_make_server", "src/changemap/planwatch.py:PlanWatcher._rebuild"]},
+    {"sig": "PlanWatcher.post(path, body, token)", "does": "Takes answers from the page: checks the token, saves them, and prints them when they are sent.",
+     "steps": [
+      "Refuse a wrong path or token",
+      {"call": "src/changemap/answers.py:take"},
+      {"call": "src/changemap/answers.py:write"},
+      {"call": "src/changemap/answers.py:say", "text": "When sent or approved: print them for the agent and end the command"}
+     ]},
+    {"sig": "PlanWatcher._rebuild(cache)", "does": "Draws the plan again and tells the open pages. A broken plan file keeps the last good drawing.",
+     "calls": ["src/changemap/pipeline.py:draw_plan", "src/changemap/answers.py:read", "src/changemap/answers.py:attach"]}
+   ]
+  },
+  {
+   "path": "src/changemap/watch.py", "status": "changed", "step": 2, "why": "The server learns to take one POST from its own page.",
+   "functions": [
+    {"sig": "_make_server(watcher, port)", "status": "changed", "does": "The server on 127.0.0.1. A POST is taken only from its own page: Host, content type and size are checked first."}
+   ]
+  },
+  {
+   "path": "web/src/answers.ts", "status": "new", "step": 3, "why": "The answers on the page: what can be answered and where the answers are kept.",
+   "functions": [
+    {"sig": "planItems(d)", "does": "Everything in the plan that can be answered, by the same keys the command uses."},
+    {"sig": "useAnswers(data)", "does": "The developer's answers. Saved to the command that serves the page, or kept in the browser when the page is a file.",
+     "calls": ["web/src/answers.ts:planItems"]}
+   ]
+  },
+  {
+   "path": "web/src/PlanPanel.tsx", "status": "changed", "step": 3, "why": "A planned function reads like a finished one: what it does, its steps, its calls, each with its answer.",
+   "functions": [
+    {"sig": "PlanBody(p)", "status": "changed", "does": "The panel for whatever is open on a plan: a part, a file, a function, a call or the answers."},
+    {"sig": "AnswerBox({p, k})", "does": "The four answers for one item, a note, and on a call \"call this instead\"."}
+   ]
+  },
+  {
+   "path": "web/src/PlanSummary.tsx", "status": "changed", "step": 3, "why": "The first screen of a plan, and the button that sends the answers.",
+   "functions": [
+    {"sig": "PlanOverview(p)", "status": "changed", "does": "The plan in its parts, in the order to read them, with what changed since the last answers.",
+     "calls": ["web/src/PlanSummary.tsx:SendBar"]},
+    {"sig": "SendBar({plan})", "does": "Send the changes asked, or approve the plan. On a page that is a file: copy the answers."}
+   ]
+  },
+  {
+   "path": "web/src/BuiltPanel.tsx", "status": "new", "step": 4, "why": "The plan next to the code that was built.",
+   "functions": [
+    {"sig": "BuiltSummary({data, go})", "does": "Three cards: planned and not found, built and never planned, planned and built."},
+    {"sig": "PlanSaid({data, f, go})", "does": "What the plan said about one function, beside its real code, with each planned call marked built or not found."}
+   ]
+  },
+  {
+   "path": "web/src/App.tsx", "status": "changed", "step": 3, "why": "The page keeps the answers, shows them on the map and in the header.",
+   "functions": [
+    {"sig": "App({data})", "status": "changed", "does": "Holds the answers for a plan and passes them to the map and the panel.",
+     "calls": ["web/src/answers.ts:useAnswers"]}
+   ]
+  }
+ ]
+}

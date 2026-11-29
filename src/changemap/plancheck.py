@@ -228,14 +228,14 @@ class _Check:
             "parts": [],
         }
         if not isinstance(raw, dict):
-            self.bad("plan", 'the file must hold one object: {"title": "...", "modules": [...]}. See plan/plan.json.')
+            self.bad("plan", 'the file must hold one object: {"title": "...", "modules": [...]}.')
             return plan
         if raw.get("version", 1) not in (1, 2):
             self.bad("plan", f"`version` is {raw.get('version')!r}. This changemap reads versions 1 and 2.")
         for key in ("title", "note", "base_sha"):
             plan[key] = self.text(raw, key, "plan")
         if not isinstance(raw.get("modules"), list):
-            self.bad("plan", "needs a list called modules, each with a path. See plan/plan.json.")
+            self.bad("plan", "needs a list called modules, each with a path.")
             return plan
         planned = self.modules(raw["modules"])
         plan["modules"] = list(planned.values())

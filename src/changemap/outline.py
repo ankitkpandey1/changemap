@@ -78,6 +78,8 @@ def write(data: Data, out: Path) -> None:
 
 def render(data: Data) -> str:
     """The outline of `data`: about CAP bytes at most; the flows and functions with most changed lines come first."""
+    if data.get("plan") and not data.get("built"):
+        return _plan(data)
     info = _functions(data)
     flows: list[Data] = data.get("flows", [])
     sections: list[tuple[str, list[Block]]] = [
@@ -115,6 +117,77 @@ def render(data: Data) -> str:
             f"{left[0]} flow(s) and {left[1]} function(s) in no flow. The page and --json have everything."
         )
     return "\n".join(out) + "\n"
+
+
+PLAN_LEGEND = """\
+changemap outline of a plan
+This is the plan as changemap read it, on today's code. Nothing here is built yet.
+An id is PATH:NAME, as the plan file writes it.
+Marks: + to add  - to delete  ~ to change  = in today's code, not changed by the plan.
+A part lists its functions in the order they run, indented one space per level of planned calls.
+A planned function has what the plan says it does after its id, the first time it appears."""
+PLAN_WORDS = {"+": "to add", "~": "to change", "-": "to delete"}
+
+
+def _plan(data: Data) -> str:
+    """The outline of a plan drawn on today's code: its parts and functions, by the ids the plan file uses."""
+    marks = {"new": "+", "gone": "-"}
+    files: dict[str, str] = {}
+    fns: dict[str, tuple[str, str, str]] = {}  # the page's id: the plan's id, mark, what it does
+    for mod in data.get("mods", {}).values():
+        if "module" not in mod:
+            continue
+        path = mod["file"] or mod["module"]
+        if mod.get("planned"):
+            files[path] = {"new": "+", "gone": "-", "deleted": "-"}.get(mod.get("status", ""), "~")
+        for fn in mod["fns"]:
+            does = " ".join(str(fn.get("does") or "").split())
+            fns[f"{mod['module']}:{fn['name']}"] = (f"{path}:{fn['name']}", marks.get(fn["kind"], "~"), does)
+    plan = data["plan"]
+    flows: list[Data] = data.get("flows", [])
+    count = {mark: sum(1 for f in fns.values() if f[1] == mark) for mark in "+~-"}
+    kinds = {mark: sum(1 for m in files.values() if m == mark) for mark in "+~-"}
+    title = " ".join(str(data.get("title", "")).split())
+    out = [
+        PLAN_LEGEND,
+        f"plan: {title}  (drawn on {str(data.get('bsha', ''))[:7]}, round {(plan.get('round') or {}).get('n', 1)})",
+        "files: " + ", ".join(f"{kinds[m]} {PLAN_WORDS[m]}" for m in "+~-"),
+        "functions: "
+        + ", ".join(f"{count[m]} {PLAN_WORDS[m]}" for m in "+~-")
+        + f", {len(data.get('loose', ()))} in no part",
+        f"parts: {len(flows)}, numbered as the page shows them",
+    ]
+    seen: set[str] = set()
+
+    def line(ident: str, depth: int) -> str:
+        if ident not in fns:
+            mod, _, name = ident.partition(":")
+            path = next((m["file"] for m in data["mods"].values() if m.get("module") == mod and m.get("file")), mod)
+            return " " * (depth + 1) + f"={path}:{name}"
+        written, mark, does = fns[ident]
+        first = ident not in seen
+        seen.add(ident)
+        return " " * (depth + 1) + f"{mark}{written}" + (f"  {does}" if first and does else "")
+
+    for n, flow in enumerate(flows, 1):
+        tags = "  [skim]" if flow.get("skim") else ""
+        derived = "  (made by changemap from the build steps; the plan names no parts)" if flow.get("derived") else ""
+        out.append(f"{n}  {flow['label']}{tags}{derived}")
+        steps: list[Data] = list(flow["now"])
+        now = {s["id"] for s in steps}
+        steps += [s for s in flow["before"] if s["id"] not in now]
+        out += [line(s["id"], s["d"]) for s in steps]
+    loose = [i for i in data.get("loose", ()) if i in fns]
+    if loose:
+        out.append("in no part (planned functions that no part names)")
+        out += [line(i, 0) for i in loose]
+    empty = sorted(path for path, mark in files.items() if not any(f[0].startswith(f"{path}:") for f in fns.values()))
+    if empty:
+        out.append("files with no planned function")
+        out += [f" {files[path]}{path}" for path in empty]
+    for entry in plan.get("entries", ()):
+        out.append(f"entry  {entry.get('status', '')}  {entry.get('kind', '')}  {entry.get('label', '')}")
+    return "\n".join(_fit(out, CAP)) + "\n"
 
 
 def _size(text: str) -> int:

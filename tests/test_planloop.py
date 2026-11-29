@@ -258,6 +258,40 @@ def test_a_plan_is_warned_about_but_drawn(shop: Project, tmp_path: Path, run_cli
     assert "Drew the plan 'Add invoices' on HEAD" in err
 
 
+def test_the_outline_of_a_plan_names_functions_as_the_plan_file_does(
+    shop: Project, tmp_path: Path, run_cli: RunCli
+) -> None:
+    code, out, err = run_cli(
+        "--plan",
+        str(put(tmp_path, PLAN)),
+        "--repo",
+        str(shop.path),
+        "--out",
+        str(tmp_path / "p.html"),
+        "--outline",
+        "-",
+    )
+    assert code == 0, err
+    lines = out.splitlines()
+    assert lines[0] == "changemap outline of a plan"
+    at = lines.index("1  Make an invoice")
+    assert lines[at - 4 : at] == [
+        f"plan: Add invoices  (drawn on {shop.git('rev-parse', 'HEAD')[:7]}, round 1)",
+        "files: 1 to add, 2 to change, 1 to delete",
+        "functions: 2 to add, 1 to change, 1 to delete, 0 in no part",
+        "parts: 2, numbered as the page shows them",
+    ]
+    assert lines[at:] == [
+        "1  Make an invoice",
+        " +shop/api.py:create_invoice  Makes an invoice for one order.",
+        "  +shop/invoices.py:make  Builds the invoice and saves it.",
+        "   ~shop/orders.py:total  Adds up the lines.",
+        "   =shop/store.py:save",
+        "2  Drop the old total  [skim]",
+        " -shop/legacy.py:old_total",
+    ]
+
+
 def test_a_version_1_plan_is_still_drawn(shop: Project, tmp_path: Path) -> None:
     plan = {
         "title": "Old style",
