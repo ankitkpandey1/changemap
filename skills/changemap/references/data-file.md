@@ -80,9 +80,14 @@ method). Three kinds sit in one list, in this order:
    function below several starting functions is shared: it belongs to none of those parts, and the same
    rule is applied among the shared functions, so shared code is cut into parts too. A part over 60
    functions is cut again the same way below its starting function. Steps list every member once, in the
-   order the calls are written. Changed functions with no changed neighbour are in no part: see `loose`.
+   order the calls are written. A part is named by where it lives, then what starts it: `report, budget: run`
+   (the modules with most changed lines, then the starting function); no two parts have one name.
+   Changed functions that are on no part and call no changed function are grouped by module (by class in a
+   module with over 60 of them) into a part `report: 14 separate edits`, which has `together`: `"module"` or
+   `"class"`: the same file, and they do not call each other. A function alone in its module is in no
+   part: see `loose`.
 
-Each flow has `label`, `kind`, `state` (`added`, `removed`, `moved`, `touched`) and ordered
+Each flow has `label`, `kind`, (on a part, `title`: the label and `and N more`), `state` (`added`, `removed`, `moved`, `touched`) and ordered
 `before` and `now` step lists. Fields:
 
 - `changed`: how many changed functions are on the flow. `lines`: `[added, removed]` over them.

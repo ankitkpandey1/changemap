@@ -51,7 +51,7 @@ def build(project: Project, refs: tuple[str, str], flows: Path | None = None, **
 def test_changed_functions_that_call_each_other_are_a_group_flow(project: Project, chain: tuple[str, str]) -> None:
     data = compare(project, *chain)
     (flow,) = data["flows"]
-    assert (flow["label"], flow["kind"], flow["state"], flow["changed"]) == ("top", "group", "touched", 3)
+    assert (flow["label"], flow["kind"], flow["state"], flow["changed"]) == ("b, c: top", "group", "touched", 3)
     assert [(s["id"], s["d"]) for s in flow["now"]] == [("pkg.a:top", 0), ("pkg.b:mid", 1), ("pkg.c:leaf", 2)]
     assert [s["id"] for s in flow["before"]] == ["pkg.a:top", "pkg.b:mid", "pkg.c:leaf"]
     assert flow["lines"] == [5, 1]
@@ -75,9 +75,9 @@ def test_flows_are_ordered_entry_first_then_groups_by_size_then_label(project: P
     assert [(f["label"], f["kind"], f["changed"]) for f in data["flows"]] == [
         ("POST /y", "route", 2),  # entry flows first, the one with more changed functions first
         ("GET /x", "route", 1),
-        ("g1", "group", 3),  # then groups: larger first, equal sizes by label
-        ("h1", "group", 2),
-        ("k1", "group", 2),
+        ("m: g1", "group", 3),  # then groups: larger first, equal sizes by label
+        ("m: h1", "group", 2),
+        ("m: k1", "group", 2),
     ]
     assert data["loose"] == ["pkg.m:alone"]
 
@@ -110,7 +110,7 @@ def test_agent_flows_come_first_and_are_checked(project: Project, chain: tuple[s
     assert [s["id"] for s in skim["now"]] == ["pkg.b:mid"]  # the unknown step is dropped from the path
     (note,) = data["flow_notes"]
     assert "pkg.b:midd" in note and "closest id is pkg.b:mid" in note
-    assert computed["label"] == "top" and computed["covered"] is True  # all three are on agent flows
+    assert computed["label"] == "b, c: top" and computed["covered"] is True  # all three are on agent flows
     assert data["unclaimed"] == data["loose"] == ["pkg.alone:alone"]
 
 
@@ -187,7 +187,7 @@ def test_outline_is_the_same_every_time_and_says_what_the_agent_needs(
     data, text = run("0")
     assert run("1") == (data, text)
     lines = text.decode().splitlines()
-    assert "1  top  [group]  3 changed +5 -1  in pkg.b, pkg.c, pkg.a  reached from 1 other places" in lines
+    assert "1  b, c: top  [group]  3 changed +5 -1  in pkg.b, pkg.c, pkg.a  reached from 1 other places" in lines
     assert (
         " ~pkg.a:top  :3  +1 -0" in lines
         and "  ~pkg.b:mid  :3  +3 -0" in lines
@@ -207,9 +207,9 @@ def test_outline_keeps_what_has_most_changed_lines_when_over_the_cap(
     )
     assert code == 0 and out.startswith("changemap outline") and "~pkg.alone:alone" in out
     assert err.strip().endswith("p.html")  # standard output holds the outline, so the page's path goes to the other
-    monkeypatch.setattr(outline, "CAP", 2100)
+    monkeypatch.setattr(outline, "CAP", 2300)
     cut = outline.render(json.loads(data.read_text(encoding="utf-8")))
-    assert len(cut.encode()) <= 2100
+    assert len(cut.encode()) <= 2300
     assert "pkg.b:mid" in cut and "pkg.alone:alone" not in cut  # one changed line against six: it goes first
     assert cut.splitlines()[-1].startswith("Left out to stay under") and "1 function(s) in no flow" in cut
 
@@ -224,11 +224,11 @@ def test_two_roots_sharing_a_helper_are_two_parts_and_one_shared_part(project: P
     base, head = project.commit({"pkg/m.py": share(1)}), project.commit({"pkg/m.py": share(2)})
     data = compare(project, base, head)
     rows = {f["label"]: f for f in data["flows"]}
-    assert set(rows) == {"one", "two", "helper"}
-    assert [s["id"] for s in rows["one"]["now"]] == ["pkg.m:one", "pkg.m:own"]  # the shared helper is not a step
-    assert [s["id"] for s in rows["two"]["now"]] == ["pkg.m:two"]
-    assert rows["one"]["uses"] == rows["two"]["uses"] == ["helper"]
-    assert rows["helper"]["shared"] == 2 and "uses" not in rows["helper"]
+    assert set(rows) == {"m: one", "m: two", "m: helper"}
+    assert [s["id"] for s in rows["m: one"]["now"]] == ["pkg.m:one", "pkg.m:own"]  # the shared helper is not a step
+    assert [s["id"] for s in rows["m: two"]["now"]] == ["pkg.m:two"]
+    assert rows["m: one"]["uses"] == rows["m: two"]["uses"] == ["m: helper"]
+    assert rows["m: helper"]["shared"] == 2 and "uses" not in rows["m: helper"]
     assert data["loose"] == []
 
 
@@ -238,8 +238,60 @@ def test_a_part_over_the_size_limit_is_cut_again_below_its_root(
     monkeypatch.setattr(flows, "BIG_PART", 1)
     base, head = project.commit({"pkg/m.py": share(1)}), project.commit({"pkg/m.py": share(2)})
     rows = {f["label"]: f for f in compare(project, base, head)["flows"]}
-    assert rows["one"]["parts"] == ["own"] and rows["own"]["of"] == "one"
-    assert [s["id"] for s in rows["one"]["now"]] == [
+    assert rows["m: one"]["parts"] == ["m: own"] and rows["m: own"]["of"] == "m: one"
+    assert [s["id"] for s in rows["m: one"]["now"]] == [
         "pkg.m:one",
         "pkg.m:own",
     ]  # the whole part
+
+
+def scripts(n: int) -> dict[str, str]:
+    """Three scripts that each define `run` (calling a helper of their own), and one that defines `main`."""
+    files = {
+        f"tools/{name}.py": f"def helper():\n    return {n}\n\ndef run():\n    helper()\n    return {n}\n"
+        for name in "abc"
+    }
+    files["more/a.py"] = files["tools/a.py"]  # a second module called `a`, with a `run` of its own
+    files["tools/d.py"] = f"def main():\n    return {n}\n\ndef extra():\n    return {n}\n"
+    return files
+
+
+def test_parts_are_named_by_where_they_live_first_and_no_two_are_named_alike(project: Project) -> None:
+    base = project.commit(scripts(1))
+    head = project.commit(scripts(2))
+    data = compare(project, base, head)
+    parts = [f for f in data["flows"] if f["kind"] == "group"]
+    labels = [f["label"] for f in parts]
+    assert len(set(labels)) == len(labels)
+    assert {"b: run", "c: run", "more.a: run", "tools.a: run"} <= set(
+        labels
+    )  # the place leads, spelled longer on a clash
+    assert next(f["title"] for f in parts if f["label"] == "b: run") == "b: run and 1 more"
+
+
+def test_changed_functions_with_no_call_between_them_are_grouped_by_module(project: Project) -> None:
+    files = {
+        "tools/d.py": "".join(f"def f{k}():\n    return {{n}}\n\n" for k in range(3)),
+        "tools/e.py": "def only():\n    return {n}\n",
+    }
+    base = project.commit({k: v.replace("{n}", "1") for k, v in files.items()})
+    head = project.commit({k: v.replace("{n}", "2") for k, v in files.items()})
+    data = compare(project, base, head)
+    (group,) = data["flows"]
+    assert (group["label"], group["kind"], group["together"], group["changed"]) == (
+        "d: 3 separate edits",
+        "group",
+        "module",
+        3,
+    )
+    assert group["title"] == "d: 3 separate edits"
+    assert data["loose"] == ["tools.e:only"]  # alone in its module: still on no flow
+
+
+def test_a_call_reversed_by_the_change_is_nested_the_right_way_on_each_side(project: Project) -> None:
+    base = project.commit({"pkg/m.py": "def a():\n    b()\n\ndef b():\n    return 1\n"})
+    head = project.commit({"pkg/m.py": "def a():\n    return 2\n\ndef b():\n    a()\n"})
+    data = compare(project, base, head)
+    (flow,) = [f for f in data["flows"] if f["kind"] == "group"]
+    assert [(s["id"], s["d"]) for s in flow["before"]] == [("pkg.m:a", 0), ("pkg.m:b", 1)]
+    assert [(s["id"], s["d"]) for s in flow["now"]] == [("pkg.m:b", 0), ("pkg.m:a", 1)]
