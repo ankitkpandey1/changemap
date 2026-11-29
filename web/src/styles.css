@@ -2284,3 +2284,221 @@ select:focus-visible,
   color: var(--mut);
   pointer-events: none;
 }
+
+/* answering a plan */
+.ans-btn kbd {
+  margin-left: 2px;
+  opacity: 0.6;
+}
+.ans-btn.a-more[aria-pressed="true"] {
+  background: var(--blue-bg);
+  border-color: var(--blue);
+  color: var(--blue);
+  font-weight: 600;
+}
+.ans-more {
+  color: var(--blue);
+}
+.ans-w-more {
+  color: var(--blue);
+  font-weight: 600;
+}
+.small-answer .ans-btn {
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+.prow .answer {
+  flex-basis: 100%;
+}
+.prow .when {
+  margin-left: 0;
+}
+.struck > span:first-child,
+.struck > .linkish code,
+li.struck > .prow > span:first-child {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  color: var(--mut);
+}
+.struck-off {
+  color: var(--mut);
+}
+.struck-off > span:nth-child(2) {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.plan-lead {
+  margin: 6px 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+.plan-why,
+.plan-does {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--claim);
+  background: color-mix(in srgb, var(--claim) 7%, var(--card));
+  border-radius: 0 8px 8px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.plan-steps {
+  margin: 6px 0 10px;
+  padding-left: 26px;
+}
+.plan-steps li {
+  padding-left: 2px;
+}
+.plan-steps li::marker {
+  color: var(--mut);
+  font-weight: 600;
+}
+.plan-steps .prow {
+  padding: 7px 0;
+}
+.plan-said {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--claim);
+  border-radius: 10px;
+}
+.plan-said h3 {
+  margin-top: 0;
+}
+.t-round {
+  background: var(--blue-bg);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.fresh-dot.new,
+.fresh-dot.changed {
+  background: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 30%, transparent);
+}
+.send-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+header .send-bar {
+  margin: 0;
+  flex-wrap: nowrap;
+}
+header .send-bar .btn {
+  min-height: 32px;
+  white-space: nowrap;
+}
+.sent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--green-bg);
+  border: 1px solid var(--green);
+  color: var(--green);
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.since {
+  margin: 12px 0;
+  padding: 2px 12px 8px;
+  border: 1px solid var(--blue);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--blue-bg) 45%, var(--card));
+}
+.part-cards {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.part-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.part-card:hover {
+  border-color: var(--blue);
+}
+.part-no {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--card);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.part-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.part-why {
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.instead {
+  margin: 8px 0;
+  padding: 10px;
+  border: 1px solid var(--blue);
+  border-radius: 10px;
+  background: var(--card);
+  flex-basis: 100%;
+}
+.instead input {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+.instead-list {
+  display: grid;
+  max-height: 220px;
+  overflow: auto;
+  margin: 6px 0;
+}
+.instead-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  padding: 7px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.instead-row:hover,
+.instead-row:focus-visible {
+  background: var(--blue-bg);
+}
+.instead-said {
+  margin: 6px 0 0;
+}

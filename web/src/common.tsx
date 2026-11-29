@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { ArrowRight, ChevronRight } from "lucide-react";
 import type { Flags } from "./flags";
-import type { PlanCtl } from "./plan";
+import type { Answers } from "./answers";
 import type { Mark } from "./watch";
 import type { Lens } from "./lens";
 import { partFor } from "./parts";
@@ -16,8 +16,8 @@ export interface Props {
   /** the arrow that was clicked, when the view is a link */
   arrow: Arrow | null;
   flags: Flags;
-  /** answering and editing a plan; null on any other page */
-  plan: PlanCtl | null;
+  /** answering a plan; null on any other page, and on a plan compared with what was built */
+  plan: Answers | null;
   /** boxes just changed in a live session, by box id */
   marks: Map<string, Mark>;
   /** how the map is drawn: by part or by folder, with or without the agent's flows */

@@ -35,7 +35,7 @@ export interface Call {
   ref: boolean;
   /** by part: the functions that are not edited, which the call runs through */
   via?: string[];
-  /** a link the plan makes a claim about; `fa` and `fb` are "" because a plan names no calling function */
+  /** the plan claims this call or link; a link between two files that names no functions has `fa` and `fb` "" */
   planned?: boolean;
   built?: Built;
   unplanned?: boolean;
@@ -51,6 +51,8 @@ export function allCalls(data: Data): Call[] {
   const hit = callCache.get(data);
   if (hit) return hit;
   const out: Call[] = [];
+  // on a plan that is not yet built, every call is the plan's claim
+  const claim = !!data.plan && !data.built;
   const add = (a: string, b: string, before: string[][], now: string[][], guessed: string[][] = [], refs: string[][] = [], from?: Link) => {
     const key = (p: string[]) => p.join("\u0000");
     const named = new Set(guessed.map(key));
@@ -59,7 +61,18 @@ export function allCalls(data: Data): Call[] {
     const is = new Set(now.map(key));
     for (const k of new Set([...was, ...is])) {
       const [fa, fb] = k.split("\u0000");
-      out.push({ a, fa, b, fb, when: was.has(k) && is.has(k) ? "both" : is.has(k) ? "now" : "before", guess: named.has(k), ref: refd.has(k), built: from?.built, unplanned: from?.unplanned });
+      out.push({
+        a,
+        fa,
+        b,
+        fb,
+        when: was.has(k) && is.has(k) ? "both" : is.has(k) ? "now" : "before",
+        guess: named.has(k),
+        ref: refd.has(k),
+        planned: claim || from?.planned,
+        built: from?.built,
+        unplanned: from?.unplanned,
+      });
     }
   };
   for (const e of Object.values(data.edges)) {

@@ -1,183 +1,324 @@
 import { useState } from "react";
-import { ArrowRight, CircleCheck, ClipboardCopy, Download } from "lucide-react";
-import { Built, Crumbs, Row, n } from "./common";
-import { FlowRow, Label } from "./FlowPanel";
+import { Check, ClipboardCopy, Send } from "lucide-react";
+import { SAID, type Answers } from "./answers";
+import { Crumbs, Row, Tag, n } from "./common";
+import { Label, kindWord } from "./FlowPanel";
 import { Skipped } from "./Panel";
-import type { P } from "./PlanPanel";
-import { BUILT_WORD, answerCounts, builtSets, flagOf, planMarkdown, VERDICT, type Thing } from "./plan";
-import { entryMod } from "./nav";
+import { PLAN_WORD, RoundTag, type P } from "./PlanPanel";
+import { isPartFlow } from "./parts";
+import type { Data, Flow } from "./types";
 
-function save(name: string, text: string, type: string) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type }));
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(a.href);
+function CopyAnswers({ plan, primary }: { plan: Answers; primary?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      className={`btn${primary ? " primary" : ""}`}
+      onClick={() =>
+        navigator.clipboard.writeText(plan.text).then(
+          () => setCopied(true),
+          () => setCopied(false),
+        )
+      }
+    >
+      <ClipboardCopy size={14} aria-hidden="true" /> {copied ? "Copied" : "Copy the answers"}
+    </button>
+  );
 }
 
-/** Every answer in one place, with the buttons that hand them back. */
+/**
+ * The two ways to finish a round: send what should change, or approve. With nothing to change there is
+ * one button. On a page that no command serves, the answers are copied.
+ */
+export function SendBar({ plan, short }: { plan: Answers; short?: boolean }) {
+  if (!plan.server)
+    return (
+      <div className="send-bar">
+        <CopyAnswers plan={plan} primary={plan.asked + plan.accepted > 0} />
+        {!short && <span className="mut small">This page is a file, so it cannot send. Paste the answers to the agent. A page opened by the agent with --watch sends them with one click.</span>}
+      </div>
+    );
+  if (plan.state !== "draft")
+    return (
+      <div className="send-bar" role="status">
+        <span className={`sent s-${plan.state}`}>
+          <Check size={14} aria-hidden="true" /> {plan.state === "approved" ? "Approved" : "Sent to the agent"}
+        </span>
+        {!short && (
+          <span className="mut small">
+            {plan.state === "approved"
+              ? "The agent writes the code from this plan. Keep the page: it will show the plan next to what was built."
+              : "Keep this page open. It shows the next plan when the agent has drawn it. Change an answer to send again."}
+          </span>
+        )}
+      </div>
+    );
+  return (
+    <div className="send-bar">
+      {plan.asked > 0 && (
+        <button className="btn primary" disabled={plan.busy} onClick={() => plan.send("sent")} title="The agent reads your answers and shows a new plan on this page">
+          <Send size={14} aria-hidden="true" /> Send {n(plan.asked, "change")}
+          {short ? "" : " to the agent"}
+        </button>
+      )}
+      <button
+        className={`btn${plan.asked ? "" : " primary"}`}
+        disabled={plan.busy}
+        onClick={() => plan.send("approved")}
+        title={plan.asked ? "The agent makes your changes and then writes the code, without showing the plan again" : "The agent writes the code from this plan"}
+      >
+        <Check size={14} aria-hidden="true" /> {plan.asked ? (short ? "Approve with them" : "Approve with these changes") : "Approve the plan"}
+      </button>
+      {plan.lost && (
+        <span className="note small" role="alert">
+          Not saved: the command that serves this page has stopped. Your answers are kept on this page. Ask the agent to open the plan again, or <CopyAnswers plan={plan} />
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Every answer in one place. */
 export function AnswersView({ p }: { p: P }) {
-  const { data, plan, flags, go } = p;
-  const md = planMarkdown(data, plan.items, flags);
-  const [copied, setCopied] = useState(false);
-  const { answered, total } = answerCounts(plan.items, flags);
-  const open = plan.items.filter((i) => !flags.get(i.key)?.verdict);
+  const { plan, go } = p;
+  const given = plan.items.filter((i) => plan.get(i.key));
+  const earlier = Object.entries(plan.round.earlier);
   return (
     <>
       <Crumbs
         go={go}
         items={[
-          ["Summary", { kind: "overview" }],
+          ["The plan", { kind: "overview" }],
           ["Your answers", null],
         ]}
       />
       <h2>Your answers</h2>
       <p className="sum">
-        {answered} of {total} answered.
+        {n(plan.asked, "change")} asked, {plan.accepted} marked OK. {plan.items.length - given.length} with no answer, which the agent reads as no objection.
       </p>
-      <p className="mut small">Kept in this browser. Copy them back to the AI that wrote the plan: it plans again from your answers.</p>
-      <div className="flag-acts">
-        <button
-          className="btn primary"
-          onClick={() =>
-            navigator.clipboard.writeText(md).then(
-              () => setCopied(true),
-              () => setCopied(false),
-            )
-          }
-        >
-          <ClipboardCopy size={14} aria-hidden="true" /> {copied ? "Copied" : "Copy for the AI"}
-        </button>
-        <button className="btn" onClick={() => save("changemap-plan-review.md", md, "text/markdown")}>
-          <Download size={14} aria-hidden="true" /> Download .md
-        </button>
-      </div>
-      {open.length > 0 && (
-        <button className="btn" onClick={() => flags.set(...open.map((i) => flagOf(i, flags, { verdict: "accept" })))}>
-          <CircleCheck size={14} aria-hidden="true" /> Accept everything not yet answered ({open.length})
-        </button>
-      )}
-      <h3>Every item</h3>
-      {plan.items.map((i) => {
-        const f = flags.get(i.key);
+      <SendBar plan={plan} />
+      {given.length === 0 && <p className="mut">No answers yet. Open a box on the map and say what should change. You do not need to answer what is fine.</p>}
+      {given.map((i) => {
+        const a = plan.get(i.key)!;
         return (
-          <Row key={i.key} onClick={() => go(i.view)} right={<span className={`when ans-w-${f?.verdict ?? "none"}`}>{f?.verdict ? VERDICT[f.verdict] : "Not answered"}</span>}>
-            <span className="mut small">{i.kind}</span>
-            <span>{i.title}</span>
-            {f?.note.trim() && <span className="mut small">{f.note.trim()}</span>}
+          <Row
+            key={i.key}
+            onClick={() => go(i.view)}
+            right={
+              <button
+                className="linkish small"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  plan.set(i.key, null);
+                }}
+              >
+                take back
+              </button>
+            }
+          >
+            <span className={`when ans-w-${a.verdict}`}>{a.instead ? "call something else" : SAID[a.verdict].replace(/^you (said|asked) (for )?/, "")}</span>
+            <span className="mut small">{i.what}</span>
+            <span>{i.name}</span>
+            {a.instead && (
+              <span className="small">
+                use <code>{a.instead}</code>
+              </span>
+            )}
+            {a.note?.trim() && <span className="mut small">{a.note.trim()}</span>}
           </Row>
         );
       })}
-      <h3>What will be copied</h3>
-      <pre className="md">{md}</pre>
-    </>
-  );
-}
-
-export const tallyThings = (things: Thing[]) =>
-  (["module", "function", "link", "entry"] as const)
-    .flatMap((k) => (things.some((t) => t.kind === k) ? [k === "entry" ? n(things.filter((t) => t.kind === k).length, "entry point") : n(things.filter((t) => t.kind === k).length, k)] : []))
-    .join(", ") || "nothing";
-
-export function PlanOverview({ p }: { p: P }) {
-  const { data, plan, go } = p;
-  const plan_ = data.plan!;
-  const mods = Object.entries(data.mods).filter(([, m]) => m.planned);
-  const count = (s: string) => mods.filter(([, m]) => m.status === s).length;
-  const links = Object.values(data.edges).filter((l) => l.planned);
-  const sets = data.built ? builtSets(data) : null;
-  const { answered, total } = answerCounts(plan.items, p.flags);
-  return (
-    <>
-      <h2>{plan_.title}</h2>
-      <p className="note small">{plan_.note}</p>
-      <ul className="story">
-        <li>
-          <b>{count("new")}</b> modules to add, <b>{count("changed")}</b> to change, <b>{count("gone")}</b> to delete.
-        </li>
-        <li>
-          <b>{links.filter((l) => l.when === "now").length}</b> links to add, <b>{links.filter((l) => l.when === "before").length}</b> to remove.
-        </li>
-        <li>
-          You have answered {answered} of {total} items.
-        </li>
-      </ul>
-      {sets && (
+      {earlier.length > 0 && (
         <>
-          <h3>Plan against what was built</h3>
-          {(["built", "missing", "unplanned"] as const).map((g) => (
-            <div key={g} className={`group-card g-${g}`}>
-              <button className="linkish" onClick={() => go({ kind: "group", of: g })}>
-                <b>{BUILT_WORD[g]}</b> · {tallyThings(sets[g])}
-              </button>
-              {sets[g].slice(0, 5).map((t, i) => (
-                <button key={i} className="linkish block" onClick={() => go(t.view)}>
-                  <span className="mut small">{t.kind}</span> <code>{t.title}</code>
-                </button>
-              ))}
-              {sets[g].length > 5 && <span className="mut small">and {sets[g].length - 5} more</span>}
+          <h3>Earlier answers the plan has since changed</h3>
+          <p className="mut small">The agent changed or dropped these things after you answered, so the answers no longer count. Answer again if the new plan still has the problem.</p>
+          {earlier.map(([k, a]) => (
+            <div key={k} className="prow struck-off">
+              <span className="mut small">{SAID[a.verdict]}</span> <span>{a.name}</span> {a.note && <span className="mut small">{a.note}</span>}
             </div>
           ))}
         </>
       )}
-      <h3>Build order · click a step to light it up</h3>
-      <div className="cards">
-        {plan_.steps.map((no) => {
-          const ids = mods.filter(([, m]) => m.step === no).map(([id]) => id);
-          const cmds = plan_.entries.filter((e) => e.step === no).length;
-          return (
-            <button key={no} className="card" onClick={() => go({ kind: "step", n: no })}>
-              <span className="card-main">
-                <b>Step {no}</b>
-                <span className="mut">{[ids.map((id) => data.mods[id].leaf).join(", "), cmds && `${n(cmds, "command or route")}`].filter(Boolean).join(" and ") || "nothing planned"}</span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      {plan_.entries.length > 0 && (
+      <h3>What the agent reads</h3>
+      <pre className="md">{plan.text}</pre>
+    </>
+  );
+}
+
+const partState = (f: Flow) => ({ added: "all new", removed: "all deleted", moved: "moved", touched: "changes existing code" })[f.state];
+
+/** What changed in the plan since the answers were last sent. */
+function SinceLast({ p }: { p: P }) {
+  const { plan, go } = p;
+  const r = plan.round;
+  const every = plan.items.filter((i) => r.fresh[i.key]);
+  // a part or a file reads as changed whenever something in it did: the list names the thing itself
+  const fine = every.filter((i) => r.fresh[i.key] === "new" || (i.what !== "part" && i.what !== "file"));
+  const fresh = fine.length ? fine : every;
+  if (r.n < 2 && !fresh.length && !r.gone.length) return null;
+  const count = (how: string) => fresh.filter((i) => r.fresh[i.key] === how).length;
+  return (
+    <section className="since" aria-label="Since your last answers">
+      <h3>Round {r.n} · since you last sent your answers</h3>
+      {fresh.length + r.gone.length === 0 ? (
+        <p className="mut small">The plan is the same as when you answered.</p>
+      ) : (
+        <p className="small">
+          {[count("new") && `${count("new")} new`, count("changed") && `${count("changed")} changed`, r.gone.length && `${r.gone.length} dropped`].filter(Boolean).join(", ")}. Marked on the map.
+        </p>
+      )}
+      {fresh.slice(0, 12).map((i) => (
+        <Row key={i.key} onClick={() => go(i.view)} right={<Tag kind="round">{r.fresh[i.key]}</Tag>}>
+          <span className="mut small">{i.what}</span>
+          <span>{i.name}</span>
+        </Row>
+      ))}
+      {fresh.length > 12 && <p className="mut small">and {fresh.length - 12} more, marked on the map.</p>}
+      {r.gone.slice(0, 12).map((g) => (
+        <div key={g.key} className="prow struck-off">
+          <span className="mut small">{g.what}</span> <span>{g.name}</span> <Tag kind="gone">dropped</Tag>
+        </div>
+      ))}
+      {r.gone.length > 12 && <p className="mut small">and {r.gone.length - 12} more dropped.</p>}
+    </section>
+  );
+}
+
+const fnsOf = (f: Flow) => new Set([...f.now, ...f.before].filter((s) => s.st !== "same").map((s) => s.id)).size;
+
+/** The first screen of a plan: what it is, its parts in the order to read them, and how to answer. */
+export function PlanOverview({ p }: { p: P }) {
+  const { data, plan, go } = p;
+  const plan_ = data.plan!;
+  const mods = Object.entries(data.mods).filter(([, m]) => m.planned);
+  const fns = mods.flatMap(([, m]) => m.fns);
+  const count = (s: string) => mods.filter(([, m]) => m.status === s).length;
+  const kinds = (k: string[]) => fns.filter((f) => k.includes(f.kind)).length;
+  const parts = (data.flows ?? []).map((f, index) => ({ f, index })).filter(({ f }) => isPartFlow(f));
+  const bare = mods.filter(([, m]) => m.fns.length === 0);
+  const loose = looseFns(data);
+  return (
+    <>
+      <h2>{plan_.title}</h2>
+      <p className="plan-lead">
+        A plan, drawn before any code is written. <b>{n(count("new"), "file")}</b> to add, <b>{count("changed")}</b> to change, <b>{count("gone")}</b> to delete · <b>{kinds(["new"])}</b>{" "}
+        {kinds(["new"]) === 1 ? "function" : "functions"} to add, <b>{kinds(["sig", "body"])}</b> to change, <b>{kinds(["gone"])}</b> to delete.
+      </p>
+      {plan_.note && <p className="plan-why">{plan_.note}</p>}
+      <SendBar plan={plan} />
+      <p className="mut small">
+        Say only what should change: open a box and press <b>Not needed</b>, <b>Ask</b> or <b>More detail</b>. What you leave alone, the agent reads as fine.{" "}
+        {plan.asked + plan.accepted > 0 && (
+          <button className="linkish" onClick={() => go({ kind: "answers" })}>
+            Your answers ({plan.asked + plan.accepted})
+          </button>
+        )}
+      </p>
+      <SinceLast p={p} />
+      {parts.length > 0 && (
         <>
-          <h3>{data.built ? "Commands, routes and other entry points" : "Commands and routes the plan adds"}</h3>
-          {plan_.entries.map((e) => (
-            <Row
-              key={e.label}
-              onClick={() => go({ kind: "entry", label: e.label })}
-              right={
-                <span className="when">
-                  <Built x={e} /> {entryMod(data, e.label).map((id) => data.mods[id].leaf)}
-                </span>
-              }
-            >
-              <Label text={e.label} />
-            </Row>
-          ))}
+          <h3>
+            The plan in {n(parts.length, "part")}
+            {parts.length > 1 ? " · in the order to read them" : ""}
+          </h3>
+          <ol className="part-cards">
+            {parts.map(({ f, index }, i) => {
+              const a = plan.get(f.key);
+              return (
+                <li key={index}>
+                  <button className="part-card" onClick={() => go({ kind: "flow", index })}>
+                    <span className="part-no">{i + 1}</span>
+                    <span className="part-main">
+                      <b>{f.label}</b>
+                      {f.why && <span className="part-why">{f.why}</span>}
+                      <span className="mut small">
+                        {n(fnsOf(f), "function")} · {partState(f)}
+                        {f.skim ? " · the agent says: mechanical, safe to skim" : ""}
+                        {f.derived ? " · made from the build order: the plan names no parts" : ""}
+                      </span>
+                    </span>
+                    <RoundTag plan={plan} k={f.key} />
+                    {a && <span className={`when ans-w-${a.verdict}`}>{SAID[a.verdict]}</span>}
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
         </>
       )}
-      {data.built && !!data.flows?.length && (
+      {loose.length > 0 && (
         <>
-          <h3>How it runs · in the code as built</h3>
-          {data.flows.slice(0, 8).map((_, i) => (
-            <FlowRow key={i} data={data} index={i} go={go} />
+          <h3>In no part of the plan</h3>
+          <p className="mut small">The plan changes these functions but no part names them.</p>
+          {loose.slice(0, 20).map(({ id, index }) => (
+            <Row
+              key={id + index}
+              onClick={() => go({ kind: "fn", id, index })}
+              right={<Tag kind={data.mods[id].fns[index].kind}>{{ new: "to add", gone: "to delete", sig: "to change", body: "to change" }[data.mods[id].fns[index].kind]}</Tag>}
+            >
+              <span className="mut small">{data.mods[id].file}</span>
+              <code>{data.mods[id].fns[index].name}</code>
+            </Row>
           ))}
-          {data.flows.length > 8 && (
-            <button className="more" onClick={() => go({ kind: "flows" })}>
-              All {data.flows.length} entry points <ArrowRight size={14} aria-hidden="true" />
+          {loose.length > 20 && (
+            <button className="more" onClick={() => go({ kind: "loose" })}>
+              All {loose.length}
             </button>
           )}
         </>
       )}
+      {bare.length > 0 && (
+        <>
+          <h3>Files the plan names with no functions</h3>
+          {bare.map(([id, m]) => (
+            <Row key={id} onClick={() => go({ kind: "mod", id })} right={<Tag kind={m.status}>{PLAN_WORD[m.status]}</Tag>}>
+              <code>{m.file ?? m.name}</code>
+              {m.why && <span className="mut small">{m.why}</span>}
+              <RoundTag plan={plan} k={m.key} />
+            </Row>
+          ))}
+        </>
+      )}
+      {plan_.entries.length > 0 && (
+        <>
+          <h3>Commands and routes</h3>
+          {plan_.entries.map((e) => (
+            <Row
+              key={e.label}
+              onClick={() => go({ kind: "entry", label: e.label })}
+              right={<Tag kind={e.status === "removed" ? "gone" : e.status === "changed" ? "changed" : "new"}>{{ added: "to add", removed: "to remove", changed: "to change" }[e.status]}</Tag>}
+            >
+              <span className="mut small">{kindWord(e.kind)}</span>
+              <Label text={e.label} />
+              <RoundTag plan={plan} k={e.key} />
+            </Row>
+          ))}
+        </>
+      )}
+      {plan_.steps.length > 1 && (
+        <>
+          <h3>Build order · click a step to light it up</h3>
+          <div className="cards">
+            {plan_.steps.map((no) => {
+              const ids = mods.filter(([, m]) => m.step === no).map(([id]) => id);
+              return (
+                <button key={no} className="card" onClick={() => go({ kind: "step", n: no })}>
+                  <span className="card-main">
+                    <b>Step {no}</b>
+                    <span className="mut">{ids.map((id) => data.mods[id].leaf).join(", ") || "nothing planned"}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
       <Skipped data={data} />
-      <h3>What happens next</h3>
-      <ol className="story">
-        <li>Open any box. Accept it, reject it, or ask a question.</li>
-        <li>
-          <button className="linkish" onClick={() => go({ kind: "answers" })}>
-            Open your answers
-          </button>{" "}
-          and press “Copy for the AI”.
-        </li>
-        <li>Paste it to the AI. It plans again from your answers. No code is written until you accept the plan.</li>
-      </ol>
     </>
   );
+}
+
+/** Planned functions that no part of the plan names. */
+export function looseFns(data: Data): { id: string; index: number }[] {
+  const inPart = new Set((data.flows ?? []).flatMap((f) => [...f.now, ...f.before].map((s) => `${s.m}\u0000${s.fn}`)));
+  return Object.entries(data.mods).flatMap(([id, m]) => (m.planned ? m.fns.flatMap((f, index) => (inPart.has(`${id}\u0000${f.name}`) ? [] : [{ id, index }])) : []));
 }

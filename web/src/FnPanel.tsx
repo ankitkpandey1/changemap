@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Bot, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink } from "lucide-react";
 import { Code, Diff } from "./Diff";
 import { CallList, Crumbs, ROOT, Tabs, Tag, trail, type Props } from "./common";
+import { PlanSaid } from "./BuiltPanel";
 import { TestFiles } from "./Extras";
 import { CallLinks, rememberPlace, restorePlace, written, type CallLink } from "./links";
 import { allCalls, changedFns } from "./model";
@@ -66,7 +67,7 @@ export function FnCode({ m, f }: { m: Mod; f: Fn }) {
 }
 
 /** Previous and Next walk through the changed functions in map order; j and k do the same. */
-function Walk({ data, view, go }: { data: Data; view: { id: string; index: number }; go: Props["go"] }) {
+export function Walk({ data, view, go }: { data: Data; view: { id: string; index: number }; go: Props["go"] }) {
   const all = changedFns(data);
   const at = all.findIndex((x) => x.id === view.id && x.index === view.index);
   const step = (d: number) => {
@@ -126,7 +127,7 @@ export function Signature({ f }: { f: Fn }) {
 }
 
 /** Where in a flow the reader is: Previous and Next move along it, and the map moves with them. */
-function StopBar({ data, flow, stop, mode, go }: { data: Data; flow: number; stop: Stop; mode: Props["mode"]; go: Props["go"] }) {
+export function StopBar({ data, flow, stop, mode, go }: { data: Data; flow: number; stop: Stop; mode: Props["mode"]; go: Props["go"] }) {
   const list = stopsOf(data, flow, mode);
   const at = list.findIndex((w) => w.stop.side === stop.side && w.stop.n === stop.n);
   const view: View = { kind: "flow", index: flow, stop };
@@ -139,7 +140,7 @@ function StopBar({ data, flow, stop, mode, go }: { data: Data; flow: number; sto
       </button>
       <span className="mut small">
         Step {stop.n} of {f[stop.side].length}
-        {at >= 0 && list.length !== f[stop.side].length ? ` · changed function ${at + 1} of ${list.length}` : ""}
+        {at >= 0 && list.length !== f[stop.side].length ? ` · ${data.plan && !data.built ? "planned change" : "changed function"} ${at + 1} of ${list.length}` : ""}
       </span>
       <button className="btn" disabled={!next} onClick={() => next && go(next)} title="Next step (n)">
         Next <ChevronRight size={14} aria-hidden="true" />
@@ -368,6 +369,7 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
         <Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments changed" : WORD[f.kind]}</Tag> {f.route && <span className="route">{f.route}</span>}{" "}
         <span className="mut small">in {m.name}</span>
       </p>
+      <PlanSaid data={data} f={f} go={go} />
       <NextCalls data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />
       <OnFlows data={data} id={view.id} name={f.name} now={flow?.index ?? null} go={go} />
       <TestFiles data={data} mod={view.id} name={f.name} />

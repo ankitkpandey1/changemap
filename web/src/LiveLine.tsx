@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CircleAlert, Radio, WifiOff } from "lucide-react";
+import type { Answers } from "./answers";
 import type { Link } from "./watch";
 import type { Data } from "./types";
 
@@ -10,7 +11,7 @@ function ago(s: number) {
 }
 
 /** "Live · updated 12 s ago · 3 files": the state of the connection to `changemap --watch`. */
-export function LiveLine({ data, link }: { data: Data; link: Link }) {
+export function LiveLine({ data, link, answers }: { data: Data; link: Link; answers?: Answers | null }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -19,6 +20,29 @@ export function LiveLine({ data, link }: { data: Data; link: Link }) {
   const f = data.watch?.fresh;
   const files = f?.files.length ?? 0;
   const at = f ? Date.parse(f.at) : NaN;
+  // a plan page: the command stops once the answers are sent, and comes back with the next plan
+  if (data.watch?.plan && link.kind !== "problem") {
+    const waiting = answers && answers.state !== "draft";
+    if (link.kind !== "lost")
+      return (
+        <span className="live" role="status" title="This page is served by changemap. Your answers are saved as you make them.">
+          <Radio size={14} aria-hidden="true" /> Answers are saved
+        </span>
+      );
+    return (
+      <span className={`live${waiting ? "" : " lost"}`} role="status">
+        {waiting ? (
+          <>
+            <Radio size={14} aria-hidden="true" /> {answers.state === "approved" ? "The agent has the plan" : "Waiting for the agent's next plan"}
+          </>
+        ) : (
+          <>
+            <WifiOff size={14} aria-hidden="true" /> Not connected · answers kept here
+          </>
+        )}
+      </span>
+    );
+  }
   if (link.kind === "lost")
     return (
       <span className="live lost" role="status">

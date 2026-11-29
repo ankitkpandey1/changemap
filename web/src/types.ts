@@ -43,6 +43,39 @@ export interface Fn {
   built?: Built;
   /** plan against built: in the real change but not in the plan */
   unplanned?: boolean;
+  /** plan only: what the function does, in one line, as the plan says */
+  does?: string;
+  /** plan only: what it does, step by step, in plain words; a step can be a call to another function */
+  steps?: PlanStep[];
+  /** plan only: the functions the plan says it calls */
+  calls?: PlanCall[];
+  /** plan against built: new calls in the built function that the plan did not name, as "module · function" */
+  extra?: string[];
+  /** plan only: the name answers are kept under, and a digest of what the plan says here */
+  key?: string;
+  dig?: string;
+}
+
+/** One line of a planned function: plain words, a call, or both. */
+export interface PlanStep {
+  key: string;
+  dig: string;
+  text?: string;
+  /** "path:function" as the plan wrote it, with the box it is drawn in */
+  call?: string;
+  m?: string;
+  fn?: string;
+}
+
+/** A call the plan says a function makes. `when` is "both" when today's code already makes it. */
+export interface PlanCall {
+  to: string;
+  m: string;
+  fn: string;
+  when: "now" | "both";
+  key: string;
+  dig: string;
+  built?: Built;
 }
 
 export interface Mod {
@@ -65,6 +98,8 @@ export interface Mod {
   step?: number;
   built?: Built;
   unplanned?: boolean;
+  key?: string;
+  dig?: string;
 }
 
 export interface Link {
@@ -82,6 +117,12 @@ export interface Link {
   planned?: boolean;
   built?: Built;
   unplanned?: boolean;
+  /** plan against built: the calls the plan named for this link, and the ones of them not found in the code */
+  said?: [string, string][];
+  missing?: [string, string][];
+  /** only when the plan names the link itself, so it can be answered */
+  key?: string;
+  dig?: string;
 }
 
 export interface Reach {
@@ -104,6 +145,31 @@ export interface PlanEntry {
   built?: Built;
   /** plan against built: a real entry point the plan never listed; `status` is "added" and `step` null */
   unplanned?: boolean;
+  key?: string;
+  dig?: string;
+}
+
+/** The developer's answer to one thing of a plan. */
+export type Verdict = "accept" | "reject" | "ask" | "more";
+export interface Answer {
+  verdict: Verdict;
+  note?: string;
+  /** with "reject" on a call: the function to call instead, as "path:function" */
+  instead?: string;
+}
+
+/** Where the plan and its answers stand: which round, and what changed since the answers were last sent. */
+export interface Round {
+  n: number;
+  state: "draft" | "sent" | "approved";
+  /** the answers that still hold, by key */
+  answers: Record<string, Answer>;
+  /** answers to things the plan has changed or dropped since; they no longer count */
+  earlier: Record<string, Answer & { name: string }>;
+  /** new or changed since the answers were last sent, by key */
+  fresh: Record<string, "new" | "changed">;
+  /** what the plan dropped since then */
+  gone: { key: string; what: string; name: string }[];
 }
 
 export interface Plan {
@@ -112,6 +178,11 @@ export interface Plan {
   base_sha: string;
   steps: number[];
   entries: PlanEntry[];
+  round?: Round;
+  /** a digest of everything the plan says */
+  dig?: string;
+  /** every function of the drawn files, planned or there today, as "path:function": what "call this instead" offers */
+  names?: string[];
 }
 
 /** `changemap --watch`: what the server says about the build this data came from */
@@ -119,6 +190,9 @@ export interface Watch {
   version: number;
   live: boolean;
   fresh?: { mods: string[]; fns: [string, string][]; at: string; files: string[] };
+  /** `changemap --plan FILE --watch`: the page can send the developer's answers, with this token */
+  plan?: boolean;
+  token?: string;
 }
 
 export interface Data {
@@ -222,7 +296,15 @@ export interface Step {
   claimed?: true;
 }
 
-export interface Flow {
+/** What a flow that is a part of a plan also carries. */
+export interface PlanPart {
+  key?: string;
+  dig?: string;
+  /** made from the plan's build order because the plan names no parts */
+  derived?: boolean;
+}
+
+export interface Flow extends PlanPart {
   label: string;
   /** a computed part's full name, "place: start and N more"; `label` is the short form */
   title?: string;

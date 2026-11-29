@@ -15,19 +15,18 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { Bot, ChevronDown, ChevronRight, Check, CircleCheck, CircleHelp, CircleX, Flag } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Check, CircleCheck, CircleHelp, CirclePlus, CircleX, Flag } from "lucide-react";
 import { absolute, arrowWords, type Placed, type Pt } from "./layout";
 import { BY_PART, LOOSE, NO_AGENT } from "./lens";
 import { partsOf } from "./parts";
 import { arrows, boxName, classesOf, clsStatus, drawnIn, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, tree, type VNode } from "./model";
-import type { Verdict } from "./flags";
 import type { Mark } from "./watch";
-import { WORD, type Data, type Mod, type Mode, type Status } from "./types";
+import { WORD, type Data, type Mod, type Mode, type Status, type Verdict } from "./types";
 
 /** What a box or arrow says about the plan against what was built. */
 type Drawn = "yes" | "no" | "extra" | "mixed";
 
-const GLYPH: Record<Verdict, string> = { accept: "\u2713", reject: "\u2715", ask: "?" };
+const GLYPH: Record<Verdict, string> = { accept: "\u2713", reject: "\u2715", ask: "?", more: "+" };
 
 /** How a module, or a function, reads against the built code. */
 const drawn = (x: { built?: "yes" | "no"; unplanned?: boolean }): Drawn | undefined => (x.unplanned ? "extra" : x.built);
@@ -55,7 +54,7 @@ export interface Badge {
 }
 
 /** What a part says about itself on the picture by part. */
-type PartCard = { agent: boolean; skim: boolean; loose: boolean; small: boolean; funcs: number; lines: [number, number] | null; more: string };
+type PartCard = { agent: boolean; planned: boolean; skim: boolean; loose: boolean; small: boolean; funcs: number; lines: [number, number] | null; more: string };
 
 type BoxData = {
   kind: "part" | "pkg" | "mod" | "cls" | "fn";
@@ -86,7 +85,18 @@ type BoxData = {
   built?: Drawn;
 };
 
-const SAY: Record<Verdict, [typeof CircleCheck, string]> = { accept: [CircleCheck, "accepted"], reject: [CircleX, "rejected"], ask: [CircleHelp, "you asked a question"] };
+const SAY: Record<Verdict, [typeof CircleCheck, string]> = {
+  accept: [CircleCheck, "you said OK"],
+  reject: [CircleX, "you said it is not needed"],
+  ask: [CircleHelp, "you asked a question"],
+  more: [CirclePlus, "you asked for more detail"],
+};
+const MARK_SAY: Record<Mark, string> = {
+  fresh: "Just changed",
+  earlier: "Changed earlier this session",
+  new: "New since you last sent your answers",
+  changed: "Changed since you last sent your answers",
+};
 const BUILT_SAY: Record<Drawn, string> = { yes: "built", no: "not found in the code", extra: "built, not in the plan", mixed: "" };
 
 /** The small marks on a box: your answer to the plan, "looked at", flagged, and just changed. */
@@ -97,14 +107,7 @@ function Marks({ d }: { d: BoxData }) {
       {Icon && <Icon size={14} className={`ans ans-${d.verdict}`} aria-label={word} />}
       {d.seen && !d.verdict && <Check size={12} aria-label="looked at" className="seen" />}
       {d.flagged && <Flag size={13} className="flagged" aria-label="flagged" />}
-      {d.mark && (
-        <i
-          className={`fresh-dot ${d.mark}`}
-          role="img"
-          aria-label={d.mark === "fresh" ? "just changed" : "changed earlier this session"}
-          title={d.mark === "fresh" ? "Just changed" : "Changed earlier this session"}
-        />
-      )}
+      {d.mark && <i className={`fresh-dot ${d.mark}`} role="img" aria-label={MARK_SAY[d.mark]} title={MARK_SAY[d.mark]} />}
     </>
   );
 }
@@ -184,7 +187,7 @@ function BoxNode({ data: d }: NodeProps<Node<BoxData>>) {
           <Marks d={d} />
         </span>
         <span className="box-line">
-          {c.agent && (
+          {c.agent && !c.planned && (
             <span className="by-agent">
               <Bot size={11} aria-hidden="true" /> agent, not checked
             </span>
@@ -439,12 +442,13 @@ export function MapView({
           mini: status,
           canOpen: true,
           line: p.starts,
-          dashed: false,
+          dashed: plan && !data.built && mode !== "before",
           added: p.added,
           removed: p.removed,
           changed: p.changed,
           part: {
             agent: p.by === "agent",
+            planned: plan && !data.built,
             skim: p.skim,
             loose: p.by === "loose",
             small: !!n.small && !n.open,

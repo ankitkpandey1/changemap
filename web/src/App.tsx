@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { ArrowLeft, ArrowRight, Bot, Flag, FolderTree, GitCompareArrows, Keyboard, LayoutGrid, ListChecks, Maximize2, Moon, PanelRightOpen, Search, Sun, X } from "lucide-react";
-import { useFlags, useStored, storeKey, type Verdict } from "./flags";
+import { callKey, useAnswers } from "./answers";
+import { useFlags, useStored, storeKey } from "./flags";
 import { layout, peek, type Placed } from "./layout";
 import { LOOSE, NONE, isPartBox, lensIds, type Lens } from "./lens";
 import { partsOf, worthParts } from "./parts";
@@ -12,9 +13,9 @@ import { MapView, type Badge } from "./MapView";
 import { arrows, clsId, fnId, fnsOf, isCls, isFn, isPkg, parseCls, parseFn, pkgId, rep, reveal } from "./model";
 import { defaultPins, flowSteps, fnOfView, focusOf, fromHash, likelyOpens, needs, stepFrom, stopsOf, toHash, type Loc } from "./nav";
 import { Panel } from "./Panel";
-import { answerCounts, planItems, type PlanCtl } from "./plan";
-import { addFresh, carry, carryView, clearMark, decodeKey, encodeKey, marks, type Link } from "./watch";
-import type { Data, Mode } from "./types";
+import { SendBar } from "./PlanSummary";
+import { addFresh, carry, carryView, clearMark, decodeKey, encodeKey, marks, type Link, type Mark } from "./watch";
+import type { Data, Mode, Verdict } from "./types";
 
 const MODES: [Mode, string][] = [
   ["before", "Before"],
@@ -84,12 +85,16 @@ function Grip({ width, set }: { width: number | null; set: (w: number, keep: boo
   );
 }
 
-const GLYPH_ORDER: Verdict[] = ["ask", "reject", "accept"];
+const GLYPH_ORDER: Verdict[] = ["reject", "ask", "more", "accept"];
+const KEYS: Record<string, Verdict> = { a: "accept", x: "reject", q: "ask", m: "more" };
 
 export function App({ source, link }: { source: Data; link: Link | null }) {
   const flags = useFlags(source);
   const data = source;
   const plan = !!data.plan;
+  // a plan that is not built yet is answered; null on every other page
+  const answers = useAnswers(data);
+  const asking = !!answers;
   const [loc, setLoc] = useState<Loc>(() => fromHash(location.hash, data));
   // Boxes the reader opened by hand stay open. Boxes a view needs close again when the view is left,
   // so the map does not fill up while moving between flows and functions.
@@ -98,11 +103,13 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   const [chosen, choose] = useStored<"parts" | "folders" | null>("changemap:lens", null);
   const [agentOn, setAgentOn] = useStored<boolean>("changemap:agent", true);
   const lens: Lens = useMemo(() => {
-    const has = !plan && !!partsOf(data, agentOn)?.list.some((p) => p.by !== "loose");
-    return { parts: has && (chosen ? chosen === "parts" : worthParts(data)), agent: agentOn };
-  }, [data, plan, chosen, agentOn]);
-  const hasAgent = !plan && !!data.flows?.some((f) => f.by === "agent");
-  const canParts = !plan && !!partsOf(data, true)?.list.some((p) => p.by !== "loose");
+    // the parts of a plan are the plan itself, so they cannot be hidden
+    const agent = asking || agentOn;
+    const has = !!partsOf(data, agent)?.list.some((p) => p.by !== "loose");
+    return { parts: has && (chosen ? chosen === "parts" : worthParts(data)), agent };
+  }, [data, asking, chosen, agentOn]);
+  const hasAgent = !asking && !!data.flows?.some((f) => f.by === "agent");
+  const canParts = !!partsOf(data, true)?.list.some((p) => p.by !== "loose");
   const [trail, setTrail] = useState(() => addFresh(new Map(), source));
   const [help, setHelp] = useState(false);
   const [kept, keepWidth] = useStored<number | null>("changemap:panel", null);
@@ -221,16 +228,14 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   // the opening picture: everything as it was drawn first, with the summary beside it
   const whole = useCallback(() => {
     setPinned(defaultPins(data));
-    go({ mode: loc.mode, view: { kind: "overview" }, panel: !plan });
-  }, [go, loc.mode, data, plan]);
+    go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
+  }, [go, loc.mode, data]);
   const pickLens = (next: "parts" | "folders") => {
     choose(next);
     setPinned(defaultPins(data));
     go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
   };
 
-  const items = useMemo(() => (plan ? planItems(data) : []), [data, plan]);
-  const ctl: PlanCtl | null = plan ? { items } : null;
   const typing = () => {
     const el = document.activeElement;
     return el instanceof HTMLElement && (el === search.current || el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
@@ -249,11 +254,18 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
       } else if (e.key === "Escape") {
         search.current?.blur();
         // back to the opening picture; once more closes the summary
-        if (loc.view.kind !== "overview" || plan) go({ mode: loc.mode, view: { kind: "overview" }, panel: !plan });
+        if (loc.view.kind !== "overview") go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
         else go({ mode: loc.mode, view: { kind: "overview" } });
       } else if ((e.key === "n" || e.key === "p") && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const to = stepFrom(data, loc.view, loc.mode, e.key === "n" ? 1 : -1);
         if (to) go({ mode: loc.mode, view: to, panel: true });
+      } else if (asking && KEYS[e.key] && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // the answer keys press the buttons of the open panel, so a key and a click do the same
+        const button = document.querySelector<HTMLButtonElement>(`[data-answer="main"] .a-${KEYS[e.key]}`);
+        if (button) {
+          e.preventDefault();
+          button.click();
+        }
       }
     };
     window.addEventListener("keydown", on);
@@ -341,26 +353,45 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   // your answers, drawn on the boxes and arrows they are about
   const verdicts = useMemo(() => {
     const out = new Map<string, Verdict>();
-    for (const i of items) {
-      const v = flags.get(i.key)?.verdict;
-      if (v && (i.kind === "package" || i.kind === "module" || i.kind === "function")) out.set(i.key, v);
+    for (const i of answers?.items ?? []) {
+      const v = answers!.get(i.key)?.verdict;
+      if (v && i.box) out.set(i.box, v);
+    }
+    // an answer to a call or a step shows on the function it is in, unless the function has its own
+    for (const i of answers?.items ?? []) {
+      const v = answers!.get(i.key)?.verdict;
+      if (!v || v === "accept" || (i.what !== "call" && i.what !== "step") || i.view.kind !== "fn") continue;
+      const box = fnId(i.view.id, data.mods[i.view.id].fns[i.view.index].name);
+      if (!out.has(box)) out.set(box, v);
     }
     return out;
-  }, [items, flags]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answers?.items, answers?.all, data]);
   const arrowVerdicts = useMemo(() => {
     const out = new Map<string, Verdict>();
-    if (!plan) return out;
+    if (!answers) return out;
+    const file = (id: string) => data.mods[id]?.file;
     for (const a of arrows(data, drawn, loc.mode)) {
-      const each = a.calls.filter((c) => c.planned).map((c) => flags.get(`l:${c.a}>${c.b}`)?.verdict);
-      if (each.length && each.every(Boolean))
-        out.set(
-          a.id,
-          GLYPH_ORDER.find((v) => each.includes(v))!,
-        );
+      const each = a.calls.filter((c) => c.planned).map((c) => answers.get(c.fa ? callKey(data, c.a, c.fa, c.b, c.fb) : `l:${file(c.a)}>${file(c.b)}`)?.verdict);
+      const worst = GLYPH_ORDER.find((v) => each.includes(v));
+      if (worst) out.set(a.id, worst);
     }
     return out;
-  }, [data, drawn, loc.mode, plan, flags]);
-  const fresh = useMemo(() => marks(data, trail), [data, trail]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, drawn, loc.mode, answers?.all]);
+  // on a plan the dots say what the agent added or changed since the answers were last sent
+  const fresh = useMemo(() => {
+    if (!answers) return marks(data, trail);
+    const out = new Map<string, Mark>();
+    for (const i of answers.items) {
+      const how = answers.round.fresh[i.key];
+      if (!how) continue;
+      const box = i.box ?? (i.view.kind === "fn" ? fnId(i.view.id, data.mods[i.view.id].fns[i.view.index].name) : undefined);
+      if (box && out.get(box) !== "new") out.set(box, i.box ? how : "changed");
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, trail, answers?.items, answers?.round]);
 
   const v = loc.view;
   const here = fnOfView(data, v);
@@ -406,7 +437,6 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   // The map has the whole width until something is clicked; details then open beside it.
   const side = v.kind !== "overview" || !!loc.panel;
   const modes = data.plan && data.built ? [...PLAN_MODES, ["built", "Plan against built"] as [Mode, string]] : plan ? PLAN_MODES : MODES;
-  const { answered, total } = answerCounts(items, flags);
   const hasRefs = useMemo(() => !!data.reader?.refs || Object.values(data.edges).some((e) => e.refs?.length), [data]);
   const empty = !!data.notice && !Object.keys(data.mods).length;
 
@@ -427,8 +457,8 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
         <div className="what">
           {plan ? (
             <>
-              <span className="kind">Plan</span> {data.plan!.title}
-              <span className="mut">on {short(data.plan!.base_sha)}</span>
+              <span className="kind">{data.built ? "Plan against built" : `Plan · round ${data.plan!.round?.n ?? 1}`}</span> {data.plan!.title}
+              <span className="mut">{data.built ? `${short(data.bsha)} → ${short(data.hsha)}` : `drawn on ${short(data.bsha)}`}</span>
             </>
           ) : (
             <>
@@ -443,7 +473,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
             </>
           )}
         </div>
-        {link && <LiveLine data={data} link={link} />}
+        {link && <LiveLine data={data} link={link} answers={answers} />}
         <div className="tools">
           <div className="seg" role="group" aria-label="Which side to show">
             {modes.map(([m, label]) => (
@@ -464,10 +494,17 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
             />
             <kbd>/</kbd>
           </label>
-          {plan ? (
-            <button className={`pill${answered ? " has" : ""}`} onClick={() => go({ mode: loc.mode, view: { kind: "answers" }, panel: true })}>
-              <ListChecks size={14} aria-hidden="true" /> {answered} of {total} answered
-            </button>
+          {answers ? (
+            <>
+              <button
+                className={`pill${answers.asked + answers.accepted ? " has" : ""}`}
+                onClick={() => go({ mode: loc.mode, view: { kind: "answers" }, panel: true })}
+                title="Everything you have answered, in one list"
+              >
+                <ListChecks size={14} aria-hidden="true" /> Your answers{answers.asked + answers.accepted ? ` · ${answers.asked + answers.accepted}` : ""}
+              </button>
+              <SendBar plan={answers} short />
+            </>
           ) : (
             <button className={`pill${flags.list.length ? " has" : ""}`} onClick={() => go({ mode: loc.mode, view: { kind: "flags" } })}>
               <Flag size={14} aria-hidden="true" /> Flags{flags.list.length ? ` · ${flags.list.length}` : ""}
@@ -481,11 +518,6 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
           </button>
         </div>
       </header>
-      {plan && (
-        <p className="claim" role="note">
-          Dashed means planned by a model. It is a claim, not computed from code.
-        </p>
-      )}
       {data.notice && !empty && !plan && (
         <p className="claim" role="note">
           {data.notice}
@@ -569,7 +601,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
               </span>
             )}
           </div>
-          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} refs={hasRefs} />
+          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} refs={hasRefs} round={answers && Object.keys(answers.round.fresh).length ? answers.round.n : 0} />
         </section>
         {side && <Grip width={panelW} set={(w, keep) => (keep ? (drag(null), keepWidth(w)) : drag(w))} />}
         {side && (
@@ -579,7 +611,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
                 <X size={17} aria-hidden="true" />
               </button>
             </div>
-            <Panel data={data} view={v} mode={loc.mode} seen={seen} arrow={arrow} flags={flags} plan={ctl} marks={fresh} lens={lens} go={(view) => go({ mode: loc.mode, view, panel: true })} />
+            <Panel data={data} view={v} mode={loc.mode} seen={seen} arrow={arrow} flags={flags} plan={answers} marks={fresh} lens={lens} go={(view) => go({ mode: loc.mode, view, panel: true })} />
           </aside>
         )}
       </main>

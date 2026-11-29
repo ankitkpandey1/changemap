@@ -2,16 +2,12 @@ import { useCallback, useMemo, useState } from "react";
 import { decodeKey, encodeKey } from "./watch";
 import type { Data } from "./types";
 
-export type Verdict = "accept" | "reject" | "ask";
-
 /** A note the reader left on a box, an arrow or a flow. Kept in this browser only. */
 export interface Flag {
   key: string;
   title: string;
   where: string;
   note: string;
-  /** on a plan: the reader's answer to the item */
-  verdict?: Verdict;
   /** the flow the reader was walking when the flag was added, and the step they were on */
   flow?: { title: string; step: number };
 }
@@ -21,10 +17,6 @@ export interface Flags {
   get: (key: string) => Flag | undefined;
   set: (...flags: Flag[]) => void;
   remove: (key: string) => void;
-  /** put each key back to the given flag, or to no flag when there is none; all at once */
-  restore: (changes: [string, Flag | null][]) => void;
-  /** a renamed item keeps its answer */
-  rekey: (from: string, to: string) => void;
 }
 
 /** Where what the reader keeps for this change lives. A plan is told apart by its title; a live page has no fixed head commit. */
@@ -81,11 +73,6 @@ export function useFlags(data: Data): Flags {
       save([...raw.filter((f) => !keys.has(f.key)), ...flags.map((f) => ({ ...f, key: enc(f.key) }))]);
     },
     remove: (key) => save(raw.filter((f) => f.key !== enc(key))),
-    restore: (changes) => {
-      const keys = new Set(changes.map(([k]) => enc(k)));
-      save([...raw.filter((f) => !keys.has(f.key)), ...changes.flatMap(([, f]) => (f ? [{ ...f, key: enc(f.key) }] : []))]);
-    },
-    rekey: (from, to) => save(raw.map((f) => (f.key === enc(from) ? { ...f, key: enc(to) } : f))),
   };
 }
 

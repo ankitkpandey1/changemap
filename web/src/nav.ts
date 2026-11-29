@@ -74,7 +74,7 @@ export function fromHash(hash: string, data: Data): Loc {
     return [safe(rest[0] ?? ""), rest.join("/"), safe(rest.join("/"))].find((g) => g && packages(data).has(g)) ?? null;
   })();
   // a page with no address opens with the summary beside the map
-  const opening = !hash.replace(/^#/, "") && !data.plan;
+  const opening = !hash.replace(/^#/, "");
   // a page that carries the plan against what was built opens on that comparison; a link that names a view keeps it
   const bare = !hash.replace(/^#/, "") && !!data.plan && !!data.built;
   const mode: Mode = bare ? "built" : m === "before" || m === "now" || (m === "built" && data.plan && data.built) ? m : "change";
@@ -110,7 +110,7 @@ export function fromHash(hash: string, data: Data): Loc {
 
 /** Boxes that must be open for a view to be seen on the map. */
 export function needs(data: Data, view: View, lens: Lens): string[] {
-  if (lens.parts && !data.plan) return partNeeds(data, view, lens);
+  if (lens.parts) return partNeeds(data, view, lens);
   switch (view.kind) {
     case "pkg":
       return [pkgId(view.group)];
@@ -228,13 +228,23 @@ export function focusOf(data: Data, open: Set<string>, { view, mode }: Loc): Set
       for (const [st] of flowSteps(data, view, mode)) if (st.m) s.add(rep(data, open, st.m, st.fn));
       s.delete("~");
       return s;
-    case "step":
-      for (const id of stepMods(data, view.n)) s.add(modBox(id));
+    case "step": {
+      const ids = stepMods(data, view.n);
+      if (by) return inParts((m) => ids.includes(m));
+      for (const id of ids) s.add(modBox(id));
       return s;
-    case "entry":
-      for (const id of entryMod(data, view.label)) s.add(modBox(id));
+    }
+    case "entry": {
+      const ids = entryMod(data, view.label);
+      if (by) return inParts((m) => ids.includes(m));
+      for (const id of ids) s.add(modBox(id));
       return s;
+    }
     case "group":
+      if (by) {
+        const things = builtSets(data)[view.of];
+        return inParts((m, f) => things.some((t) => (t.mod === m || t.to === m) && (!t.fn || t.fn === f)));
+      }
       for (const t of builtSets(data)[view.of]) {
         if (t.mod) s.add(t.fn ? rep(data, open, t.mod, t.fn) : modBox(t.mod));
         if (t.to) s.add(modBox(t.to));
@@ -299,7 +309,6 @@ export function stepFrom(data: Data, view: View, mode: Mode, dir: 1 | -1): View 
 
 /** The folder picture opens to the level where its boxes can be read: a lone package is opened, and so are small ones while there is room. */
 export function defaultPins(data: Data): Set<string> {
-  if (data.plan) return new Set();
   const groups = [...packages(data)].sort((a, b) => a[1].length - b[1].length);
   let boxes = groups.length + Object.values(data.mods).filter((m) => !m.group).length;
   const out = new Set<string>();
@@ -346,7 +355,6 @@ export function flowsAt(data: Data, mod: string, fn: string): OnFlow[] {
  * as a flow), each package, and the other way of drawing the change. They are laid out when the page is quiet.
  */
 export function likelyOpens(data: Data, lens: Lens, pins: Set<string>): Set<string>[] {
-  if (data.plan) return [];
   const out: Set<string>[] = [];
   const add = (...ids: string[]) => out.push(new Set(ids));
   const parts = partsOf(data, lens.agent)?.list ?? [];

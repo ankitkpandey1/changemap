@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { ArrowRight, ClipboardCopy, Download, Flag as FlagIcon, Trash2 } from "lucide-react";
 import { toMarkdown } from "./flags";
-import { PlanBody } from "./PlanPanel";
+import { EntryView, PlanBody, StepView } from "./PlanPanel";
+import { BuiltSummary, GroupView } from "./BuiltPanel";
 import { FlowRow, FlowsView, FlowView } from "./FlowPanel";
 import { FnView } from "./FnPanel";
 import { ClsView, ModView } from "./ModPanel";
@@ -248,6 +249,7 @@ function Overview({ data, go, lens }: Props) {
   const groups = [...packages(data)];
   return (
     <>
+      {data.plan && data.built && <BuiltSummary data={data} go={go} />}
       <h2>The change at a glance</h2>
       <p className="mut small">The numbers, the parts and the biggest changes are worked out from the code of the two commits. No AI wrote them.</p>
       {data.notice && mods.length > 0 && (
@@ -535,6 +537,12 @@ export function Body(p: Props) {
     }
     case "loose":
       return <LooseView {...p} />;
+    case "entry":
+      return p.data.plan ? <EntryView p={p} label={v.label} /> : <Overview {...p} />;
+    case "step":
+      return p.data.plan ? <StepView p={p} n={v.n} /> : <Overview {...p} />;
+    case "group":
+      return p.data.built ? <GroupView {...p} of={v.of} /> : <Overview {...p} />;
     case "search":
       return <SearchView {...p} view={v} />;
     default:

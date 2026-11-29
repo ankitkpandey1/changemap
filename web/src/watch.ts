@@ -12,7 +12,7 @@ export const idOf = (data: Data, token: string) => Object.keys(data.mods).find((
 
 /** The parts of a key that are box ids: "p:group" and "flow:label" name no module. */
 function mapKey(key: string, one: (id: string) => string | null): string | null {
-  if (/^(flow|e):/.test(key)) return key;
+  if (/^(flow|e|part):/.test(key)) return key;
   const lead = key.startsWith("l:") ? "l:" : "";
   const parts = key.slice(lead.length).split(">");
   const out = parts.map((p) => {
@@ -75,7 +75,7 @@ export type Link = { kind: "live" } | { kind: "problem"; message: string } | { k
 
 /** The data of a page made by `changemap --watch`: swapped in place whenever the server rebuilds. */
 export function useLive(first: Data): { data: Data; link: Link | null } {
-  const on = !!first.watch?.live;
+  const on = !!first.watch?.live || !!first.watch?.plan;
   const [data, setData] = useState(first);
   const [link, setLink] = useState<Link>({ kind: "live" });
   const version = useRef(first.watch?.version ?? 0);
@@ -117,7 +117,8 @@ export function useLive(first: Data): { data: Data; link: Link | null } {
   return { data, link: on ? link : null };
 }
 
-export type Mark = "fresh" | "earlier";
+/** "new" and "changed" are for a plan: what the agent added or changed since the answers were last sent. */
+export type Mark = "fresh" | "earlier" | "new" | "changed";
 
 /** What changed during this visit, by build: a function or module changed in build 3 is "just changed" while build 3 is the latest. */
 export type Trail = Map<string, number>;

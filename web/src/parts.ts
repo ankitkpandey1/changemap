@@ -255,8 +255,16 @@ function build(data: Data, withAgent: boolean): Parts | null {
   if (loose.length) {
     const onEntry = new Set(flows.filter((f) => !isPartFlow(f)).flatMap((f) => [...f.now, ...f.before].flatMap((s) => (s.m && s.st !== "same" ? [key(s.m, s.fn)] : []))));
     const run = loose.filter((f) => onEntry.has(key(f.mod, f.name))).length;
-    const sepLines = make({ id: LOOSE, flow: null, title: "Separate edits", by: "loose", skim: false, starts: "", entries: [], fns: loose, reached: 0, unknown: [], claimed: 0 }, null);
-    sepLines.starts = run ? `Changed functions that no other changed function calls. ${run} of them are run from an entry point.` : "Changed functions that no other changed function calls.";
+    const asking = !!data.plan && !data.built;
+    const sepLines = make(
+      { id: LOOSE, flow: null, title: asking ? "In no part of the plan" : "Separate edits", by: "loose", skim: false, starts: "", entries: [], fns: loose, reached: 0, unknown: [], claimed: 0 },
+      null,
+    );
+    sepLines.starts = asking
+      ? "Planned functions that no part of the plan names."
+      : run
+        ? `Changed functions that no other changed function calls. ${run} of them are run from an entry point.`
+        : "Changed functions that no other changed function calls.";
     for (const x of loose) home.set(key(x.mod, x.name), sepLines);
     // the separate edits come before the parts the agent says to skim, which are last
     const skimmed = list.findIndex((x) => x.skim);
@@ -275,6 +283,8 @@ export function worthParts(data: Data): boolean {
   const p = partsOf(data, true);
   if (!p) return false;
   const real = p.list.filter((x) => x.by !== "loose");
+  // a plan is read by the parts its writer gave it
+  if (data.plan && !data.built) return real.length >= 1;
   return real.length >= 2 && p.inParts >= p.total * 0.25 && p.list.filter((x) => !x.small).length <= 60;
 }
 
@@ -338,6 +348,9 @@ interface Hop {
   ref: boolean;
   guess: boolean;
   via: string[];
+  planned?: boolean;
+  built?: Call["built"];
+  unplanned?: boolean;
 }
 
 const hopCache = new WeakMap<Parts, Hop[]>();
@@ -350,7 +363,7 @@ function hopsOf(data: Data, parts: Parts): Hop[] {
   const hit = hopCache.get(parts);
   if (hit) return hit;
   const next = new Map<string, Call[]>();
-  for (const c of allCalls(data)) if (!c.planned && c.fa && c.fb) next.set(key(c.a, c.fa), [...(next.get(key(c.a, c.fa)) ?? []), c]);
+  for (const c of allCalls(data)) if (c.fa && c.fb) next.set(key(c.a, c.fa), [...(next.get(key(c.a, c.fa)) ?? []), c]);
   const out = new Map<string, Hop>();
   const verdict = (news: boolean, olds: boolean): Call["when"] => (news && !olds ? "now" : olds && !news ? "before" : "both");
   for (const [start, p] of parts.home) {
@@ -369,7 +382,19 @@ function hopsOf(data: Data, parts: Parts): Hop[] {
             // a path through other functions that stays inside one part says nothing new
             if (t === start || (w.via.length && at === p)) continue;
             const id = `${start}>${t}`;
-            if (!out.has(id)) out.set(id, { a, fa, b: c.b, fb: c.fb, when: verdict(news, olds), ref: c.ref && !w.via.length, guess: c.guess, via: w.via });
+            if (!out.has(id))
+              out.set(id, {
+                a,
+                fa,
+                b: c.b,
+                fb: c.fb,
+                when: verdict(news, olds),
+                ref: c.ref && !w.via.length,
+                guess: c.guess,
+                via: w.via,
+                planned: c.planned,
+                ...(w.via.length ? {} : { built: c.built, unplanned: c.unplanned }),
+              });
           } else if (depth < GLUE && !c.ref && !seen.has(t)) {
             seen.add(t);
             after.push({ at: t, via: [...w.via, c.fb], news, olds });
@@ -401,7 +426,11 @@ export function partArrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
     else a.kept++;
     if (h.guess) a.guessed++;
     if (h.ref) a.refs++;
-    a.calls.push({ a: h.a, fa: h.fa, b: h.b, fb: h.fb, when: h.when, guess: h.guess, ref: h.ref, via: h.via.length ? h.via : undefined });
+    if (h.planned) a.planned++;
+    if (h.unplanned) a.extra++;
+    else if (h.built === "yes") a.yes++;
+    else if (h.built === "no") a.no++;
+    a.calls.push({ a: h.a, fa: h.fa, b: h.b, fb: h.fb, when: h.when, guess: h.guess, ref: h.ref, via: h.via.length ? h.via : undefined, planned: h.planned, built: h.built, unplanned: h.unplanned });
     out.set(id, a);
   }
   return [...out.values()].sort((x, y) => x.id.localeCompare(y.id));
