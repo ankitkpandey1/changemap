@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
+import { Bot, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink } from "lucide-react";
 import { Code, Diff } from "./Diff";
-import { CallList, Crumbs, Tabs, Tag, type Props } from "./common";
+import { CallList, Crumbs, ROOT, Tabs, Tag, trail, type Props } from "./common";
+import { TestFiles } from "./Extras";
 import { allCalls, changedFns } from "./model";
+import { flowsAt, stepFrom, stopsOf } from "./nav";
+import { agentPrompt } from "./prompt";
 import { fnSource, startLine, type Side } from "./source";
-import { WORD, type Data, type Fn, type Mod, type View } from "./types";
+import { WORD, type Data, type Fn, type Mod, type Stop, type View } from "./types";
 
 function Source({ data, side, file, line }: { data: Data; side: "before" | "now"; file: string | null; line: number | null }) {
   if (!data.repo || !file) return null;
@@ -118,7 +121,81 @@ export function Signature({ f }: { f: Fn }) {
   );
 }
 
-export function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: string; index: number } }) {
+/** Where in a flow the reader is: Previous and Next move along it, and the map moves with them. */
+function StopBar({ data, flow, stop, mode, go }: { data: Data; flow: number; stop: Stop; mode: Props["mode"]; go: Props["go"] }) {
+  const list = stopsOf(data, flow, mode);
+  const at = list.findIndex((w) => w.stop.side === stop.side && w.stop.n === stop.n);
+  const view: View = { kind: "flow", index: flow, stop };
+  const [prev, next] = [stepFrom(data, view, mode, -1), stepFrom(data, view, mode, 1)];
+  const f = data.flows![flow];
+  return (
+    <div className="walk" role="group" aria-label="Walk this flow">
+      <button className="btn" disabled={!prev} onClick={() => prev && go(prev)} title="Previous step (p)">
+        <ChevronLeft size={14} aria-hidden="true" /> Previous
+      </button>
+      <span className="mut small">
+        Step {stop.n} of {f[stop.side].length}
+        {at >= 0 && list.length !== f[stop.side].length ? ` · changed function ${at + 1} of ${list.length}` : ""}
+      </span>
+      <button className="btn" disabled={!next} onClick={() => next && go(next)} title="Next step (n)">
+        Next <ChevronRight size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+/** The flows a function is on, each one a click back to the flow at this function. */
+function OnFlows({ data, id, name, now, go }: { data: Data; id: string; name: string; now: number | null; go: Props["go"] }) {
+  const list = flowsAt(data, id, name);
+  if (!list.length) return <p className="mut small on-flows">Not on any flow: nothing that runs from an entry point or from another changed function reaches it.</p>;
+  return (
+    <p className="on-flows">
+      <span className="mut small">{list.length === 1 ? "On this flow:" : `On ${list.length} flows:`}</span>
+      {list.slice(0, 8).map((x) => {
+        const f = data.flows![x.index];
+        return (
+          <button
+            key={x.index}
+            className={`chip${x.index === now ? " here" : ""}`}
+            aria-current={x.index === now ? "true" : undefined}
+            onClick={() => go({ kind: "flow", index: x.index, stop: x.stop })}
+          >
+            {f.by === "agent" && <Bot size={12} aria-hidden="true" />}
+            <span className="chip-text">{f.label}</span>
+            <span className="mut"> · step {x.stop.n}</span>
+          </button>
+        );
+      })}
+      {list.length > 8 && <span className="mut small">and {list.length - 8} more</span>}
+    </p>
+  );
+}
+
+/** Copies plain text for an AI agent: what to explain, where it is, and what is around it. No model is called here. */
+function CopyPrompt({ data, id, index, reached }: { data: Data; id: string; index: number; reached?: { title: string; step: number; of: number } }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const text = agentPrompt(data, id, index, reached);
+  return (
+    <>
+      <button
+        className="btn"
+        onClick={() =>
+          navigator.clipboard.writeText(text).then(
+            () => setState("copied"),
+            () => setState("failed"),
+          )
+        }
+        title="Copies a text that tells an AI agent which function to explain, where it is, and what calls it. Nothing is sent."
+      >
+        <ClipboardCopy size={14} aria-hidden="true" /> {state === "copied" ? "Copied" : "Copy prompt for an agent"}
+      </button>
+      {state === "failed" && <span className="mut small"> The browser did not allow copying. Select the text in the box below.</span>}
+      {state === "failed" && <textarea className="prompt-text" readOnly rows={8} value={text} onFocus={(e) => e.currentTarget.select()} />}
+    </>
+  );
+}
+
+export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { kind: "fn"; id: string; index: number }; flow?: { index: number; stop: Stop } }) {
   const m = data.mods[view.id];
   const f = m.fns[view.index];
   const calls = allCalls(data);
@@ -130,9 +207,17 @@ export function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: str
     <>
       <Crumbs
         go={go}
-        items={[["All packages", { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, { kind: "mod", id: view.id }], [f.name, null]]}
+        items={
+          flow
+            ? [
+                [ROOT, { kind: "overview" }],
+                [data.flows![flow.index].label, { kind: "flow", index: flow.index }],
+                [`Step ${flow.stop.n}: ${f.name}`, null],
+              ]
+            : trail(data, lens, view.id, f.name)
+        }
       />
-      <Walk data={data} view={view} go={go} />
+      {flow ? <StopBar data={data} flow={flow.index} stop={flow.stop} mode={mode} go={go} /> : <Walk data={data} view={view} go={go} />}
       <h2>
         <code>{f.name}</code>
       </h2>
@@ -140,8 +225,18 @@ export function FnView({ data, view, go }: Props & { view: { kind: "fn"; id: str
         <Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments changed" : WORD[f.kind]}</Tag> {f.route && <span className="route">{f.route}</span>}{" "}
         <span className="mut small">in {m.name}</span>
       </p>
+      <OnFlows data={data} id={view.id} name={f.name} now={flow?.index ?? null} go={go} />
+      <TestFiles data={data} mod={view.id} name={f.name} />
       <Signature f={f} />
       <FnCode key={view.id + view.index} m={m} f={f} />
+      <p className="srcs">
+        <CopyPrompt
+          data={data}
+          id={view.id}
+          index={view.index}
+          reached={flow ? { title: data.flows![flow.index].label, step: flow.stop.n, of: data.flows![flow.index][flow.stop.side].length } : undefined}
+        />
+      </p>
       <p className="srcs">
         {f.kind !== "new" && <Source data={data} side="before" file={m.file} line={f.bline} />}
         {f.kind !== "gone" && <Source data={data} side="now" file={m.file} line={f.hline} />}

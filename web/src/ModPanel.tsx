@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Crumbs, CallList, FnRow, Tabs, Tag, n, type Props } from "./common";
+import { Crumbs, CallList, FnRow, ROOT, Tabs, Tag, n, type Props } from "./common";
 import { FileDiff } from "./FnPanel";
 import { allCalls, classesOf, fnTally } from "./model";
-import { WORD, type Data, type View } from "./types";
+import { WORD, type Data, type Fn, type View } from "./types";
 
 function summary(data: Data, id: string) {
   const m = data.mods[id];
@@ -33,6 +33,16 @@ function InsideNote({ data, id }: { data: Data; id: string }) {
   return <p className="mut small">Arrows inside this module show when you pick a function.</p>;
 }
 
+/** Changed lines of a function, or 0 when the data does not say. */
+const weight = (f: Fn) => (f.lines ? f.lines[0] + f.lines[1] : 0);
+
+/** The functions that matter first: the most changed lines at the top, by name when the data has no line counts. */
+function ordered<T>(list: T[], fn: (x: T) => Fn): { list: T[]; how: string } {
+  const counted = list.some((x) => fn(x).lines);
+  const by = [...list].sort((a, b) => (counted ? weight(fn(b)) - weight(fn(a)) : 0) || fn(a).name.localeCompare(fn(b).name));
+  return { list: by, how: counted ? "most changed lines first" : "by name" };
+}
+
 export function ClsView({ data, view, go }: Props & { view: { kind: "cls"; id: string; name: string } }) {
   const m = data.mods[view.id];
   const fns = classesOf(data, view.id).get(view.name) ?? [];
@@ -45,7 +55,7 @@ export function ClsView({ data, view, go }: Props & { view: { kind: "cls"; id: s
     <>
       <Crumbs
         go={go}
-        items={[["All packages", { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, { kind: "mod", id: view.id }], [view.name, null]]}
+        items={[[ROOT, { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, { kind: "mod", id: view.id }], [view.name, null]]}
       />
       <h2>
         <code>{view.name}</code>
@@ -61,8 +71,8 @@ export function ClsView({ data, view, go }: Props & { view: { kind: "cls"; id: s
       <InsideNote data={data} id={view.id} />
       {real.length > 0 && (
         <>
-          <h3>Methods that changed · click one to see its code</h3>
-          {real.map((f) => (
+          <h3>Methods that changed · {ordered(real, (f) => m.fns[f.index]).how} · click one to see its code</h3>
+          {ordered(real, (f) => m.fns[f.index]).list.map((f) => (
             <FnRow key={f.index} data={data} id={view.id} index={f.index} go={go} />
           ))}
         </>
@@ -80,7 +90,7 @@ export function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: s
   const calls = allCalls(data);
   return (
     <>
-      <Crumbs go={go} items={[["All packages", { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, null]]} />
+      <Crumbs go={go} items={[[ROOT, { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, null]]} />
       <h2>
         <code>{m.name}</code>
       </h2>
@@ -105,8 +115,8 @@ export function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: s
         <>
           {real.length > 0 && (
             <>
-              <h3>Functions that changed · click one to see its code</h3>
-              {real.map(([, i]) => (
+              <h3>Functions that changed · {ordered(real, ([f]) => f).how} · click one to see its code</h3>
+              {ordered(real, ([f]) => f).list.map(([, i]) => (
                 <FnRow key={i} data={data} id={view.id} index={i} go={go} />
               ))}
             </>

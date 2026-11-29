@@ -1,26 +1,42 @@
 import { useState, type ReactNode } from "react";
-import { Play, Route as RouteIcon, Terminal, Zap } from "lucide-react";
-import { Crumbs, Row, n, type Props } from "./common";
+import { Bot, ChevronRight, Play, Route as RouteIcon, Terminal, Zap } from "lucide-react";
+import { Crumbs, ROOT, Row, n, type Props } from "./common";
+import { stopsOf } from "./nav";
+import { isPartFlow, partsOf } from "./parts";
 import type { Data, Flow, Step } from "./types";
 
 /** What an entry point is, in words. A kind the page does not know reads as a plain "Entry point". */
-const KIND_WORD: Record<string, string> = { route: "API route", event: "Event listener", task: "Background task", command: "Command", main: "Program start" };
+const KIND_WORD: Record<string, string> = {
+  route: "API route",
+  event: "Event listener",
+  task: "Background task",
+  command: "Command",
+  main: "Program start",
+  group: "Changed functions that call each other",
+};
 export const kindWord = (kind: string) => KIND_WORD[kind] ?? "Entry point";
 
-/** A label may end with " · module.name", added to keep two entry points of one name apart: that part is shown quieter. */
+/** A label may end with " · module.name", added to keep two entry points of one name apart: that part sits on its own line, quieter. */
 export function Label({ text, className = "route" }: { text: string; className?: string }) {
   const at = text.indexOf(" · ");
-  if (at < 0) return <span className={className}>{text}</span>;
   return (
     <span className={className}>
-      {text.slice(0, at)}
-      <span className="label-tail"> {text.slice(at + 1)}</span>
+      <span className="label-main">{at < 0 ? text : text.slice(0, at)}</span>
+      {at >= 0 && <span className="label-tail">{text.slice(at + 3)}</span>}
     </span>
   );
 }
 
 export function flowWord(f: Flow) {
-  return { added: "new", removed: "removed", moved: "moved to another module", touched: "runs changed code" }[f.state];
+  return { added: "new", removed: "removed", moved: "moved to another module", touched: f.kind === "group" ? "changed" : "runs changed code" }[f.state];
+}
+
+/** How big a flow is, in words: changed functions and lines, and who reaches into it. */
+export function flowSize(f: Flow) {
+  const k = f.changed ?? [...f.now, ...f.before].filter((s) => s.st !== "same").length;
+  return [n(k, "changed function"), f.lines && `+${f.lines[0].toLocaleString()} −${f.lines[1].toLocaleString()} lines`, f.reached ? `reached from ${n(f.reached, "place")}` : ""]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 const ICON = { route: RouteIcon, command: Terminal, main: Play } as Record<string, typeof Zap>;
@@ -30,15 +46,18 @@ export function FlowRow({ data, index, go }: { data: Data; index: number; go: Pr
   const Icon = ICON[f.kind] ?? Zap;
   return (
     <Row onClick={() => go({ kind: "flow", index })} right={<span className={`when w-${f.state}`}>{flowWord(f)}</span>}>
-      <Icon size={14} aria-hidden="true" />
-      <Label text={f.label} />
+      {f.by === "agent" ? <Bot size={14} aria-label="written by the agent" /> : <Icon size={14} aria-hidden="true" />}
+      <span className="row-text">
+        <Label text={f.label} />
+        <span className="mut small">{flowSize(f)}</span>
+      </span>
     </Row>
   );
 }
 
 const stepKey = (s: Step) => `${s.mod}\u0000${s.fn}`;
 
-function StepCard({ data, s, i, side, lone, go }: { data: Data; s: Step; i: number; side: "before" | "now"; lone: boolean; go: Props["go"] }) {
+function StepCard({ data, s, i, side, lone, flow, go }: { data: Data; s: Step; i: number; side: "before" | "now"; lone: boolean; flow: number; go: Props["go"] }) {
   const kind = s.st === "same" ? "other" : s.st === "changed" ? "changed" : side === "now" ? "new" : "gone";
   const word = s.st === "same" ? "not edited" : s.st === "changed" ? (side === "now" ? "code changed" : "as it was, before the edit") : side === "now" ? "new code" : "code deleted";
   const index = s.m ? data.mods[s.m].fns.findIndex((f) => f.name === s.fn) : -1;
@@ -49,8 +68,13 @@ function StepCard({ data, s, i, side, lone, go }: { data: Data; s: Step; i: numb
         <span className="mut small">{s.mod}</span>
         <code>{s.fn}</code>
         <span className="small">{word}</span>
-        {(lone || s.g || s.r) && (
+        {(lone || s.g || s.r || s.claimed) && (
           <span className="step-tags">
+            {s.claimed && (
+              <span className="tag t-claim" title="The agent says the step above calls this one. The script looked and did not find that call in the code.">
+                claimed by the agent, not found in the code
+              </span>
+            )}
             {lone && <span className="tag t-flow">{side === "now" ? "new in this flow" : "no longer runs"}</span>}
             {s.g && <span className="tag t-guess">matched by name</span>}
             {s.r && (
@@ -71,14 +95,18 @@ function StepCard({ data, s, i, side, lone, go }: { data: Data; s: Step; i: numb
       </div>
     );
   return (
-    <button className={`step t-${kind}`} style={style} onClick={() => go(index >= 0 ? { kind: "fn", id: s.m!, index } : { kind: "mod", id: s.m! })}>
+    <button
+      className={`step t-${kind}`}
+      style={style}
+      onClick={() => go(index >= 0 && s.st !== "same" ? { kind: "flow", index: flow, stop: { side, n: i + 1 } } : index >= 0 ? { kind: "fn", id: s.m!, index } : { kind: "mod", id: s.m! })}
+    >
       {body}
     </button>
   );
 }
 
 /** Two or more unedited steps in a row fold into one row; the steps keep their true numbers. */
-function FlowCol({ data, side, steps, other, go }: { data: Data; side: "before" | "now"; steps: Step[]; other: Step[]; go: Props["go"] }) {
+function FlowCol({ data, side, steps, other, flow, go }: { data: Data; side: "before" | "now"; steps: Step[]; other: Step[]; flow: number; go: Props["go"] }) {
   const [opened, setOpened] = useState<Set<number>>(() => new Set());
   const there = new Set(other.map(stepKey));
   const lone = (s: Step) => !there.has(stepKey(s));
@@ -88,7 +116,7 @@ function FlowCol({ data, side, steps, other, go }: { data: Data; side: "before" 
     let j = i;
     // only a step that is unedited and also runs on the other side can be folded away
     while (j < steps.length && steps[j].st === "same" && !lone(steps[j])) j++;
-    const card = (k: number) => <StepCard key={k} data={data} s={steps[k]} i={k} side={side} lone={lone(steps[k])} go={go} />;
+    const card = (k: number) => <StepCard key={k} data={data} s={steps[k]} i={k} side={side} lone={lone(steps[k])} flow={flow} go={go} />;
     if (j - start < 2) out.push(card(start));
     else if (opened.has(start)) for (let k = start; k < j; k++) out.push(card(k));
     else
@@ -116,39 +144,66 @@ function missedIn(data: Data, f: Flow) {
   return out;
 }
 
-export function FlowView({ data, view, go }: Props & { view: { kind: "flow"; index: number } }) {
+export function FlowView({ data, view, go, mode, lens }: Props & { view: { kind: "flow"; index: number } }) {
   const f = data.flows![view.index];
+  // a part is called the same here as on the map
+  const title = (lens.parts && isPartFlow(f) ? partsOf(data, lens.agent)?.list.find((p) => p.flow === view.index)?.title : undefined) ?? f.label;
   const col = (side: "before" | "now") => {
     const steps = f[side];
     return (
       <div className="flow-col">
         <div className="flow-head">{side === "before" ? "Before" : "Now"}</div>
         {steps.length ? (
-          <FlowCol key={view.index + side} data={data} side={side} steps={steps} other={f[side === "now" ? "before" : "now"]} go={go} />
+          <FlowCol key={view.index + side} data={data} side={side} steps={steps} other={f[side === "now" ? "before" : "now"]} flow={view.index} go={go} />
         ) : (
           <div className="step empty">{side === "before" ? "Did not exist" : "Removed"}</div>
         )}
       </div>
     );
   };
+  const first = stopsOf(data, view.index, mode)[0];
+  const agent = f.by === "agent";
   return (
     <>
       <Crumbs
         go={go}
         items={[
-          ["All packages", { kind: "overview" }],
-          ["How it runs", { kind: "flows" }],
-          [f.label, null],
+          [ROOT, { kind: "overview" }],
+          [title, null],
         ]}
       />
       <h2>
-        <Label text={f.label} className="route big" />
+        <Label text={title} className="route big" />
       </h2>
+      {agent && (
+        <p className="agent-note">
+          <Bot size={14} aria-hidden="true" /> <b>Written by the agent. Not checked.</b> {f.why ?? "The agent gave no reason."}
+        </p>
+      )}
+      {agent && f.skim && <p className="note small">The agent says this is mechanical and safe to skim.</p>}
       <p className="sum">
-        {kindWord(f.kind)}: {flowWord(f)}. {n(f.before.length, "step")} before, {f.now.length} now.
+        {kindWord(f.kind)}: {flowWord(f)}. {flowSize(f)}.
       </p>
+      {first && (
+        <button className="btn primary" onClick={() => go({ kind: "flow", index: view.index, stop: first.stop })} title="Open the first changed step. Then n and p move along the flow.">
+          Start at step {first.stop.n} <ChevronRight size={14} aria-hidden="true" />
+        </button>
+      )}
+      {!!f.unknown?.length && (
+        <p className="note small">
+          Named by the agent, not in the code:{" "}
+          {f.unknown.map((x, i) => (
+            <span key={x}>
+              {i > 0 && ", "}
+              <code>{x}</code>
+            </span>
+          ))}
+          .
+        </p>
+      )}
       <p className="mut small">
-        Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see its code.
+        {n(f.before.length, "step")} before, {f.now.length} now. Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see
+        its code; then <kbd>n</kbd> and <kbd>p</kbd> go to the next and the previous.
         {[...f.before, ...f.now].some((x) => x.r) && " A step marked “named above, called later” is only named by the one above it, for example in a table; something else calls it later."}
       </p>
       {missedIn(data, f).length > 0 && (
@@ -177,17 +232,15 @@ export function FlowsView({ data, go }: Props) {
       <Crumbs
         go={go}
         items={[
-          ["All packages", { kind: "overview" }],
+          [ROOT, { kind: "overview" }],
           ["How it runs", null],
         ]}
       />
-      <h2>How it runs · before and now</h2>
+      <h2>Entry points that run changed code</h2>
       {data.flows?.length ? (
         <>
-          <p className="mut small">Routes, events and tasks that are new, moved, removed, or that run code this change edited.</p>
-          {data.flows.map((_, i) => (
-            <FlowRow key={i} data={data} index={i} go={go} />
-          ))}
+          <p className="mut small">Routes, commands, events and tasks that are new, moved, removed, or that run code this change edited.</p>
+          {data.flows.map((f, i) => (f.kind === "group" || f.by ? null : <FlowRow key={i} data={data} index={i} go={go} />))}
         </>
       ) : (
         <>
