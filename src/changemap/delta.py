@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any
 
-from changemap import naming, readers
+from changemap import flows, naming, readers
 from changemap.reader import Index, Tally
 from changemap.readers.base import Func
 from changemap.snapshot import Snapshot
@@ -167,11 +167,13 @@ class Delta:
                     "hstart": hf.start if hf and self.head.text(h_paths or "") is not None else None,
                     "hend": hf.end if hf and self.head.text(h_paths or "") is not None else None,
                     "docs_only": readers.same_but_docs(h_paths or b_paths or "", src_before, src_now),
+                    "lines": flows.count_lines(bf, hf, src_before, src_now),
                 }
             )
         consts_before, consts_now = self.b.consts.get(mod, {}), self.h.consts.get(mod, {})
         return {
             "name": naming.short(self._display(mod)),
+            "module": mod,
             "leaf": naming.leaf(self._display(mod)),
             "group": self.labels[self._display(mod)],
             "file": h_paths or b_paths,
@@ -294,6 +296,30 @@ class Delta:
         )
         return gone, new, touched
 
+    def _step(
+        self, index: Index, other: Index, qual: str, depth: int, guessed: bool = False, named: bool = False
+    ) -> Data:
+        """One step of a flow: the function `qual` as `index` has it, compared with `other`."""
+        mod = module_of(qual)
+        box = self.node(mod)
+        if qual not in other.defs:
+            state = "only"
+        else:
+            state = "same" if other.defs[qual].digest == index.defs[qual].digest else "changed"
+        step = {
+            "id": qual,
+            "m": self.nid.get(box),
+            "mod": naming.short(self._display(mod)) if mod in self.status else box[4:],
+            "fn": func_of(qual),
+            "d": depth,
+            "st": state,
+        }
+        if guessed:
+            step["g"] = True
+        if named:
+            step["r"] = True
+        return step
+
     def _steps(self, index: Index, other: Index, start: str) -> list[Data]:
         """What an entry point runs, in the order its calls are written. Depth first, each once."""
         out: list[Data] = []
@@ -304,24 +330,7 @@ class Delta:
                 return
             seen.add(qual)
             self.flow_functions.add(qual)
-            mod = module_of(qual)
-            box = self.node(mod)
-            if qual not in other.defs:
-                state = "only"
-            else:
-                state = "same" if other.defs[qual].digest == index.defs[qual].digest else "changed"
-            step = {
-                "m": self.nid.get(box),
-                "mod": naming.short(self._display(mod)) if mod in self.status else box[4:],
-                "fn": func_of(qual),
-                "d": depth,
-                "st": state,
-            }
-            if guessed:
-                step["g"] = True
-            if named:
-                step["r"] = True
-            out.append(step)
+            out.append(self._step(index, other, qual, depth, guessed, named))
             for _, callee in sorted(set(index.ordered.get(qual, ()))):
                 walk(callee, depth + 1, (qual, callee) in index.guessed, (qual, callee) in index.refs)
 
@@ -367,16 +376,19 @@ class Delta:
         return total
 
 
-def build(base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: int = 0) -> Data:
+def build(
+    base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: int = 0, agent: flows.Agent | None = None
+) -> Data:
     """The data the page draws for the change from `base` to `head`.
 
     `skipped` is how many source files could not be read; it is only added when not zero.
+    `agent` is the flows an agent wrote (see flows.py); they are checked and put before the computed ones.
     """
     delta = Delta(base, head)
     mods = delta.modules()
     edges = delta.links()
     gone, new, touched = delta.routes()
-    flows = delta.flows()
+    entry = delta.flows()
     totals = delta.reader_totals()
     data: Data = {
         "mods": mods,
@@ -388,7 +400,6 @@ def build(base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: in
         "bsha": base.sha,
         "hsha": head.sha,
         "hidden": delta.hidden,
-        "flows": flows,
         "reader": {
             "followed": totals.followed,
             "guessed": totals.guessed,
@@ -400,6 +411,7 @@ def build(base: Snapshot, head: Snapshot, title: str, repo_url: str, skipped: in
         },
         "counts": {k: sum(1 for v in delta.status.values() if v == k) for k in ("new", "gone", "changed")},
         "title": title,
+        **flows.arrange(delta, mods, entry, agent),
     }
     if skipped:
         data["skipped"] = skipped

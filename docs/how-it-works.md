@@ -58,6 +58,22 @@ a trace of one run. It marks steps that are new, changed, or run through a name-
 Entry points are found by patterns per language (see [`languages.md`](languages.md)). Routes get
 the router or controller prefix where the code states it.
 
+## Parts of the change that no entry point reaches
+
+Many changes have no route or job in them. Changed functions that no entry flow reaches are
+joined when one calls another (a call followed, matched by name, or only named; before or now),
+and each set of two or more becomes a flow of its own, `kind: "group"`. It lists every member
+once, starting at the members that no other member calls, in the order the calls are written. A
+function that is called from outside the set, by code that did not change, is not a step; the
+flow says how many places call into it (`reached`). A changed function with no changed neighbour is
+in no flow; the data lists it as `loose`.
+
+The list is ordered: entry flows by how many changed functions they hold, then groups by size.
+A group can be large when the changed functions call each other densely (one refactor of a
+class is one group). An agent can name the parts instead: see
+`skills/changemap/references/flows-file.md`. The tool checks each step against the map and
+marks a hop it cannot find as claimed by the agent.
+
 ## What is folded away
 
 - Test files, generated folders and vendored code, by common conventions per language.

@@ -19,12 +19,15 @@ before you rely on them.
 | `reader` | `{followed, guessed, missed}`: calls followed for certain, matched by method name only, and not followed. Always tell the user these. |
 | `mods` | Modules by id. See below. |
 | `edges` | Links between two modules by id. See below. |
-| `flows` | Ordered "how it runs" lists. See below. |
+| `flows` | The parts of the change, each an ordered list of functions. See below. |
+| `loose` | Ids of changed functions that are on no flow at all. |
+| `unclaimed` | Only with `--flows`: ids of changed functions on no flow the agent wrote. |
+| `flow_notes` | Only when something was wrong with the flows file: plain sentences, also printed on stderr. |
 | `new_routes`, `gone_routes`, `touched_routes` | Routes added, removed, or that now reach changed code. Each item is `[label, handler, module id, {before, now}]`, and `before` and `now` list the module ids (`nodes`) and link ids (`edges`) reached. |
 
 ## Modules (`mods`)
 
-Each module: `name`, `file`, `group` (its package), `status` (`new`, `gone`, `changed`,
+Each module: `name`, `module` (its full name, as function ids use it), `file`, `group` (its package), `status` (`new`, `gone`, `changed`,
 `other` = not edited), `consts` (new named values), `file_before` and `file_now` (the whole
 file on each side, `null` when absent), and `fns`.
 
@@ -37,6 +40,7 @@ Each function in `fns`:
 - `cb`, `ch`: what it calls before and now, as `"module · function"` text.
 - `src_before`, `src_now`: the function's code on each side.
 - `docs_only`: only comments or docstrings differ.
+- `lines`: `[added, removed]` lines in this function.
 - `missed`: calls inside it the script could not follow, as written in the code.
 - `guessed`: callees linked by method name only.
 
@@ -48,11 +52,39 @@ two packages before. `before`, `now`: the caller and callee function pairs on ea
 
 ## Flows (`flows`)
 
-Each flow has `label`, `kind` (`route`, `task`, `event`), `state` (`added`, `removed`,
-`moved`, `touched`), and ordered `before` and `now` step lists. A step has `mod`, `fn`, `d`
-(depth in the call tree, 0 is the entry point), `st` (`same`, `changed`, `only`) and `g`
-(true when reached through a call matched by name only). Step order is the order calls are
-written in the code. It does not follow branches or loops.
+A flow is one part of the change: a named, ordered path through the map. A function id is
+`module:Function` (`module` is the module's `module` key; `Function` is `Class.method` for a
+method). Three kinds sit in one list, in this order:
+
+1. Flows an agent wrote (`--flows`, see `flows-file.md`), in the file's order. `by` is `"agent"`
+   and `kind` is `"group"`.
+2. Entry flows, most changed functions first. `kind` is `route`, `task`, `event`, `command` or
+   `main`: a route or job and what it runs.
+3. Group flows, largest first, then by label. `kind` is `"group"`. These are changed functions
+   that no entry flow reaches, joined when they call each other (followed, matched by name, or
+   only named; before or now). A group starts at the members no other member calls and lists every
+   member once. Changed functions that call no other changed function stay out: see `loose`.
+
+Each flow has `label`, `kind`, `state` (`added`, `removed`, `moved`, `touched`) and ordered
+`before` and `now` step lists. Fields:
+
+- `changed`: how many changed functions are on the flow. `lines`: `[added, removed]` over them.
+  `spans`: the module names they are in, most changed lines first.
+- `reached`: only on a group. How many functions outside it call into it, and did not have to
+  change. These are not steps.
+- `by`: `"agent"`, only on a flow the agent wrote. `why`: its one line. `skim`: true when the agent
+  says the flow is mechanical and can be skipped. `unknown`: names in the agent's flow that
+  are not in the map; they are not steps.
+- `covered`: true, only with `--flows`, on a computed flow whose every changed function is on an
+  agent flow.
+
+A step has `id`, `mod`, `fn`, `d` (depth in the call tree, 0 is the entry point; an agent flow is
+flat, all 0), `st` (`same`, `changed`, `only`) and `g` (true when reached through a call matched
+by name only), `r` (true when it is only named, not called). `claimed` (true) is on a step of an
+agent flow when the step before it has no call to it in the code: the agent said so, the code
+does not show it. Step order is the order calls are written in the code. It does not follow
+branches or loops. Entry flows list at most 16 steps and go 4 calls deep; a group lists all its
+members.
 
 ## Rules for using it
 

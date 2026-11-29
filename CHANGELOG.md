@@ -4,6 +4,20 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Flows for changes with no entry point: changed functions that no route, job or `main` reaches
+  are joined by the calls between them into group flows. Every flow now carries `changed`,
+  `lines` and `spans`; the data lists `loose` (changed functions on no flow). Steps carry `id`,
+  functions carry `lines`, modules carry `module`.
+- `--outline FILE` (`-` for standard output): a short plain-text outline of the flows and changed
+  functions, at most about 60 KB, for an agent to read in place of the data file.
+- `--flows FILE`: flows an agent wrote, checked against the map (unknown steps dropped, hops with
+  no call marked as claimed) and drawn before the computed ones. Works with `--watch` (read again
+  on every rebuild) and `--plan FILE BASE HEAD`.
+
 ## [1.0.0]
 
 First release.

@@ -184,6 +184,10 @@ Paste this into Claude Code, Cursor, Copilot, Codex or any coding agent:
   can answer "what changed" and "what runs now" from it without reading the diff, which saves
   its tokens. The shape is in
   [`skills/changemap/references/data-file.md`](https://github.com/ankitkpandey1/changemap/blob/main/skills/changemap/references/data-file.md).
+- **The outline and the flows file.** `changemap --outline -` prints a short outline (at most
+  about 60 KB, no code) of the change as flows an agent can read. The agent can name the parts
+  in a flows file; `changemap --flows FILE` checks it against the code and draws it first. See
+  [`flows-file.md`](https://github.com/ankitkpandey1/changemap/blob/main/skills/changemap/references/flows-file.md).
 
 The skill never gives a verdict. It writes a model summary only when you ask, from the data
 file, and labels it as written by a model.
@@ -237,8 +241,8 @@ delete the skill folder or run `claude plugin uninstall changemap@changemap`.
 
 ## Options
 
-    changemap [BASE HEAD] [--out FILE] [--open] [--json FILE] [--repo DIR]
-              [--plan FILE] [--watch] [--port N] [--no-cache] [--version]
+    changemap [BASE HEAD] [--out FILE] [--open] [--json FILE] [--outline FILE] [--flows FILE]
+              [--repo DIR] [--plan FILE] [--watch] [--port N] [--no-cache] [--version]
     changemap pr NUMBER
     changemap URL             # a GitHub pull request or compare link, or a GitLab merge request
     changemap --remote URL BASE HEAD

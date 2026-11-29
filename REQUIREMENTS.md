@@ -153,7 +153,9 @@ Done:
 - Click a function: its diff, with What changed, Whole file, Before and Now tabs. Click an
   arrow: the calls behind it.
 - Flow: routes, tasks, event listeners, commands and `main` that are new, moved, removed or
-  run changed code, as ordered steps before and now, numbered on the map.
+  run changed code, as ordered steps before and now, numbered on the map; and groups of changed
+  functions that call each other where no entry point reaches them, so every big change has parts.
+  An agent can name the parts in a flows file; the tool checks them against the code.
 - Flags with notes, exported as Markdown for the author or an AI agent.
 - The reader's totals (followed, matched by name, not followed) on the page and in the data
   file; calls matched by method name are marked.
@@ -168,6 +170,11 @@ Done:
 Still missing or limited:
 
 - Step order in a flow follows the order calls are written, not branches or loops.
+- A group of changed functions holds every one that calls another changed function, so a
+  refactor of one class can be one very large group; the tool does not split it. A changed
+  function that calls and is called by no changed function is in no flow (`loose`).
+- A flows file is checked for names that are not in the map and for hops with no call. It is
+  not checked for whether the agent's account of the change is right.
 - The lines added or removed in a call are not drawn on its arrow.
 - Moved code is found only when a deleted and a new module in one package share function names.
 - Resolution is by names and stated types. Calls through values the code does not type,
