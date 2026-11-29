@@ -59,6 +59,7 @@ class Delta:
         self.b, self.h = base.index, head.index
         self.status = changed_modules(base, head)
         self.labels = naming.group_labels(self._display(m) for m in self.status)
+        self.behind: dict[str, set[str]] = {}  # the untouched modules a package box stands for
         files = [p for m in self.status for p in self._paths(m)]
         for snap in (base, head):
             snap.load_text(files)
@@ -97,7 +98,18 @@ class Delta:
 
     def node(self, mod: str) -> str:
         """The box a module is drawn in: itself if it changed, else its top-level package."""
-        return mod if mod in self.status else "pkg:" + naming.top(mod)
+        if mod in self.status:
+            return mod
+        box = "pkg:" + naming.top(mod)
+        self.behind.setdefault(box, set()).add(mod)
+        return box
+
+    def _folder_of(self, box: str) -> str | None:
+        """An untouched file that sits straight in a folder the map draws (`web/src/lens.ts`, beside
+        changed files of `web`) goes inside that folder's box, not loose beside it."""
+        labels = {naming.folder_label(mod) for mod in self.behind.get(box, ())}
+        label = labels.pop() if len(labels) == 1 else None
+        return label if label and label in set(self.labels.values()) else None
 
     def _function_edges(self, index: Index) -> tuple[dict[tuple[str, str], list[tuple[str, str]]], Pairs, Pairs]:
         """Calls between boxes, with the (caller, callee) function pairs behind each arrow, and which of those
@@ -206,7 +218,7 @@ class Delta:
                 mods[self.nid[node]] = {
                     "name": name,
                     "leaf": name,
-                    "group": None,
+                    "group": self._folder_of(node),
                     "file": None,
                     "status": "other",
                     "fns": [],

@@ -61,6 +61,15 @@ def _folder(module: str) -> list[str]:
     return above[-1:] or ["src"]
 
 
+def folder_label(module: str) -> str | None:
+    """The folder of a file whose name is all that is left of it once the layout is dropped
+    (`web.src.lens` is `lens`, in `web`). None for a module inside a package: its package is its box."""
+    if len(parts(module)) != 1:
+        return None
+    folder = _folder(module)
+    return folder[-1] if folder else None
+
+
 def group_labels(modules: Iterable[str]) -> dict[str, str | None]:
     """The package label to draw each module under, or None when it stands alone.
 

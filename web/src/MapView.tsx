@@ -318,8 +318,8 @@ function boxToward(from: HTMLElement, key: string): HTMLElement | null {
 
 /** The smallest zoom at which a function name can still be read. */
 const READ = 0.9;
-/** The smallest zoom of the whole picture: a bigger picture is read by panning, not by shrinking it until nothing can be read. */
-const WHOLE = 0.45;
+/** The smallest zoom of the whole picture: a bigger picture is read by panning, not by shrinking it until nothing can be read (a name is 11 px here). */
+const WHOLE = 0.8;
 /** The boxes open and the arrows open; they are not moved or deleted, so the reader is not told they can be. */
 const ARIA = {
   "node.a11yDescription.default": "Press Enter or Space to open this box.",

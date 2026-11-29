@@ -338,3 +338,23 @@ def test_a_class_imported_through_a_barrel_is_found_where_it_is_declared(project
     head = project.commit({"src/run.ts": 'import { Svc } from "./svc";\nexport function run(s: Svc) { s.work(); }\n'})
     counts = compare(project, base, head)["reader"]
     assert (counts["followed"], counts["guessed"], counts["missed"]) == (1, 0, 0)
+
+
+def test_an_untouched_file_sits_in_the_folder_box_of_the_changed_files_beside_it(project: Project) -> None:
+    files = {
+        "web/src/App.ts": "import { size } from './lens';\nexport function app() {\n  return 1;\n}\n",
+        "web/src/Panel.ts": "export function panel() {\n  return 1;\n}\n",
+        "web/src/lens.ts": "export function size() {\n  return 1;\n}\n",
+        "lib/tool.ts": "export function tool() {\n  return 1;\n}\n",
+    }
+    base = project.commit(files)
+    head = project.commit(
+        {
+            "web/src/App.ts": "import { size } from './lens';\nexport function app() {\n  return size();\n}\n",
+            "web/src/Panel.ts": "export function panel() {\n  return 2;\n}\n",
+        }
+    )
+    data = compare(project, base, head)
+    lens = next(m for m in data["mods"].values() if m["name"] == "lens")
+    assert lens["status"] == "other" and lens["group"] == "web"
+    assert {m["group"] for m in data["mods"].values() if m["file"]} == {"web"}
