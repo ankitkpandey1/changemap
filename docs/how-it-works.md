@@ -94,8 +94,10 @@ changed function below two or more starting functions is shared code: it does no
 does not glue them together. The same rule is applied to the shared functions, so they become parts
 of their own, marked `shared` with how many parts call into them, and each part lists the shared parts
 it `uses`. A part with more than 60 functions is cut again, the same way, below its starting function;
-it keeps the whole list and names the `parts` it was cut into. A changed function with no changed
-neighbour is in no part; the data lists it as `loose`.
+it keeps the whole list and names the `parts` it was cut into. A part is named by where it lives, then what starts it (`report, budget: run`), and no two parts share a
+name. Changed functions that are in no part and call no changed function are grouped by module into
+"N separate edits" (marked `together`: the same file, no calls between them). A changed function alone
+in its module is in no part; the data lists it as `loose`.
 
 A call counts whether it was followed, matched by name, or only named, before or now. Parts are
 ordered after the entry flows, by changed lines. An agent can name the parts instead: see

@@ -27,7 +27,9 @@ An id is MODULE:NAME, written in full wherever it appears.
 Marks: + new  - deleted  ~ changed  = not changed. Fields are separated by two spaces.
 `commits` are the author's own subjects. `other` lines are changed files the map does not draw (`names N`: how many
 changed functions a test file uses by name).
-A part of the change with `shared by N parts` is code several parts call; `uses` names the shared parts a part calls;
+A part is named `place: start` (`report, budget: run`). `N separate edits` is changed functions of one file that
+do not call each other. A part with `shared by N parts` is code several parts call;
+`uses` names the shared parts it calls;
 `parts` names the parts a big part was cut into, and `of` is the part a part was cut from (its steps appear in both).
 A step is indented one space per level of calls. A changed function has its line `:N` in its module's file
 (the `files` lines say which), its changed lines, and `?name ...`: calls inside it the reader could not follow;
@@ -81,7 +83,7 @@ def render(data: Data) -> str:
     sections: list[tuple[str, list[Block]]] = [
         ("", [_flow_block(n, flow, info) for n, flow in enumerate(flows, 1)]),
         (
-            "in no flow (changed functions with no changed neighbour, off every entry flow)",
+            "in no flow (changed functions with no changed neighbour and none in their file, off every entry flow)",
             _module_blocks([info[i] for i in data.get("loose", ()) if i in info], True),
         ),
     ]

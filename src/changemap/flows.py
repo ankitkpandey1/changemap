@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from changemap import naming
 from changemap.errors import ChangemapError
 from changemap.readers.base import MODULE
 
@@ -132,6 +133,7 @@ def arrange(delta: Delta, mods: Data, entry: list[Data], agent: Agent | None) ->
         parts.append((flow, _stamp(flow, [s["id"] for s in flow["before"] + flow["now"]], changed)))
     on_entry = {i for _, ids in parts for i in ids}
     groups = _parts(delta, changed, on_entry)
+    groups += _together(delta, changed, on_entry | {i for _, ids in groups for i in ids}, groups)
     parts.sort(key=lambda p: (-p[0]["changed"], p[0]["label"]))
     groups.sort(key=lambda p: (-p[0]["changed"], p[0]["label"]))
     parts += groups
@@ -213,7 +215,7 @@ def _parts(delta: Delta, changed: dict[str, Change], on_entry: set[str]) -> list
             above[k].add(i)
     whole = [sorted(n for k in tree[i] for n in members[k]) for i in range(len(cuts))]
     parts = [_group(delta, group, changed) for group in whole]
-    _name_apart(parts)
+    _name(parts)
     callers: dict[str, set[str]] = defaultdict(set)
     for n, cs in edge.items():
         for c in cs:
@@ -267,10 +269,15 @@ def _reach(edge: dict[str, set[str]], start: str, level: list[str]) -> set[str]:
 def _group(delta: Delta, members: list[str], changed: dict[str, Change]) -> tuple[Data, list[str]]:
     """One group as a flow: every member once, in run order from the members no other member calls."""
     inside = set(members)
-    called = {c for q in members for index in (delta.b, delta.h) for c in index.calls.get(q, ()) if c in inside}
-    starts = [q for q in members if q not in called] or members[:1]
-    before = _walk(delta, delta.b, delta.h, inside, starts)
-    now = _walk(delta, delta.h, delta.b, inside, starts)
+
+    def roots(index: Index) -> list[str]:  # on each side by itself: a call reversed by the change moves the root
+        called = {c for q in members for c in index.calls.get(q, ()) if c in inside and c != q}
+        return [q for q in members if q not in called and q in index.defs] or members[:1]
+
+    start_before, start_now = roots(delta.b), roots(delta.h)
+    starts = start_now if any(q in delta.h.defs for q in members) else start_before
+    before = _walk(delta, delta.b, delta.h, inside, start_before)
+    now = _walk(delta, delta.h, delta.b, inside, start_now)
     state = "added" if not before else "removed" if not now else "touched"
     flow: Data = {"label": starts[0].split(":", 1)[1], "kind": "group", "state": state, "before": before, "now": now}
     reached = {
@@ -305,13 +312,76 @@ def _walk(delta: Delta, index: Index, other: Index, inside: set[str], starts: li
     return out
 
 
-def _name_apart(groups: list[tuple[Data, list[str]]]) -> None:
-    """Groups that start at functions of one name, or at a file's top level, get the module added, as entry flows do."""
-    count = Counter(flow["label"] for flow, _ in groups)
-    for flow, _ in groups:
-        if count[flow["label"]] > 1 or flow["label"] == MODULE:
-            first = (flow["now"] or flow["before"])[0]
-            flow["label"] += f" · {first['mod']}"
+def _together(
+    delta: Delta, changed: dict[str, Change], taken: set[str], named: list[tuple[Data, list[str]]]
+) -> list[tuple[Data, list[str]]]:
+    """Changed functions on no part, no call between them, grouped by the module they are in.
+
+    A module with more than BIG_PART of them is grouped by class instead. A function with no neighbour in
+    its module stays on no flow (`loose`). The flow says `together`: "module" or "class".
+    """
+    by_place: dict[str, list[str]] = defaultdict(list)
+    for i in sorted(set(changed) - taken):
+        by_place[i.partition(":")[0]].append(i)
+    out: list[tuple[Data, list[str]]] = []
+    for ids in by_place.values():
+        kind = "module"
+        if len(ids) > BIG_PART:  # a module this big says little: by class, and what is not in a class stays together
+            kind = "class"
+            classes: dict[str, list[str]] = defaultdict(list)
+            for i in ids:
+                classes[i.partition(":")[2].rpartition(".")[0]].append(i)
+            members = [group for group in classes.values() if len(group) > 1]
+        else:
+            members = [ids]
+        for group in members:
+            if len(group) > 1:
+                flow, mine = _group(delta, group, changed)
+                flow["together"] = kind
+                out.append((flow, mine))
+    _name(out, [flow["label"] for flow, _ in named])
+    return out
+
+
+def _name(items: list[tuple[Data, list[str]]], fixed: Iterable[str] = ()) -> None:
+    """Name each part by where it lives, then what starts it: `report, budget: run`. A group of separate edits is
+    `report: 14 separate edits`. Two parts never get one name: the place is spelled longer, then names more
+    modules, then a number is added. Sets `label` (that name) and `title` (the name and how many more it holds)."""
+    fixed = list(fixed)
+    state = [
+        [flow["label"], flow["spans"], 1 if flow.get("together") else min(2, len(flow["spans"])), 0]
+        for flow, _ in items
+    ]
+
+    def place(mod: str, level: int) -> str:
+        return (naming.leaf(mod), naming.short(mod), mod)[level]
+
+    def build(n: int) -> str:
+        flow = items[n][0]
+        start, spans, k, level = state[n]
+        what = (
+            f"{flow['changed']} separate edits" if flow.get("together") else ("top level" if start == MODULE else start)
+        )
+        return f"{', '.join(place(m, level) for m in spans[:k])}: {what}"
+
+    for _ in range(8):
+        labels = [build(n) for n in range(len(items))]
+        count = Counter(labels + fixed)
+        clash = [n for n, label in enumerate(labels) if count[label] > 1]
+        if not clash:
+            break
+        for n in clash:
+            if state[n][3] < 2:
+                state[n][3] += 1
+            elif state[n][2] < len(state[n][1]):
+                state[n][2] += 1
+    labels = [build(n) for n in range(len(items))]
+    seen = Counter(fixed)
+    for (flow, _), label in zip(items, labels, strict=True):
+        seen[label] += 1
+        flow["label"] = label if seen[label] == 1 else f"{label} #{seen[label]}"
+        more = flow["changed"] - 1
+        flow["title"] = flow["label"] + (f" and {more} more" if more > 0 and not flow.get("together") else "")
 
 
 def _agent_flow(
