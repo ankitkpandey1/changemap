@@ -556,36 +556,38 @@ function PlanPart({ p, index }: { p: P; index: number }) {
         </button>
       )}
       <h3>Its functions, in the order they run</h3>
-      {rows.map(({ s, side }, i) => {
-        const fn = s.m ? data.mods[s.m].fns.find((x) => x.name === s.fn) : undefined;
-        const a = plan.get(fn?.key);
-        const stop = stopOf(s, side);
-        const body = (
-          <>
-            <span className="step-main">
-              <span className="mut small">{s.m ? file(data.mods[s.m]) : s.mod}</span>
-              <code>{fn?.sig ?? s.fn}</code>
-              {fn?.does && <span className="small">{fn.does}</span>}
-              <span className="step-tags">
-                <Tag kind={fn ? fn.kind : "other"}>{fn ? FN_WORD[fn.kind] : s.m ? "exists today, not changed" : "not in the code or the plan"}</Tag>
-                <RoundTag plan={plan} k={fn?.key} />
-                {a && <span className={`when ans-w-${a.verdict}`}>{SAID[a.verdict]}</span>}
+      <div className="part-fns">
+        {rows.map(({ s, side }, i) => {
+          const fn = s.m ? data.mods[s.m].fns.find((x) => x.name === s.fn) : undefined;
+          const a = plan.get(fn?.key);
+          const stop = stopOf(s, side);
+          const body = (
+            <>
+              <span className="step-main">
+                <span className="mut small">{s.m ? file(data.mods[s.m]) : s.mod}</span>
+                <code>{fn?.sig ?? s.fn}</code>
+                {fn?.does && <span className="small">{fn.does}</span>}
+                <span className="step-tags">
+                  <Tag kind={fn ? fn.kind : "other"}>{fn ? FN_WORD[fn.kind] : s.m ? "exists today, not changed" : "not in the code or the plan"}</Tag>
+                  <RoundTag plan={plan} k={fn?.key} />
+                  {a && <span className={`when ans-w-${a.verdict}`}>{SAID[a.verdict]}</span>}
+                </span>
               </span>
-            </span>
-          </>
-        );
-        const style = { marginLeft: Math.min(s.d, 4) * 12 };
-        const kind = !fn ? "other" : fn.kind === "new" ? "new" : fn.kind === "gone" ? "gone" : "changed";
-        return s.m ? (
-          <button key={i} className={`step t-${kind}`} style={style} onClick={() => go(stop ? { kind: "flow", index, stop } : fnView(data, s.m!, s.fn, undefined, mode))}>
-            {body}
-          </button>
-        ) : (
-          <div key={i} className={`step t-${kind}`} style={style}>
-            {body}
-          </div>
-        );
-      })}
+            </>
+          );
+          const style = { marginLeft: Math.min(s.d, 4) * 12 };
+          const kind = !fn ? "other" : fn.kind === "new" ? "new" : fn.kind === "gone" ? "gone" : "changed";
+          return s.m ? (
+            <button key={i} className={`step t-${kind}`} style={style} onClick={() => go(stop ? { kind: "flow", index, stop } : fnView(data, s.m!, s.fn, undefined, mode))}>
+              {body}
+            </button>
+          ) : (
+            <div key={i} className={`step t-${kind}`} style={style}>
+              {body}
+            </div>
+          );
+        })}
+      </div>
       {!!f.unknown?.length && (
         <p className="note small">
           Named by this part, but not in the plan or the code: <code>{f.unknown.join(", ")}</code>.

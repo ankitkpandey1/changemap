@@ -804,6 +804,11 @@ aside p {
   gap: 4px 8px;
   overflow-wrap: anywhere;
 }
+/* a name that does not fit beside its tags goes to its own line whole; it breaks only when it is longer than the row */
+.row-main > * {
+  flex-shrink: 0;
+  max-width: 100%;
+}
 .row-right {
   display: flex;
   gap: 8px;
@@ -1016,6 +1021,12 @@ summary {
 }
 button.step {
   cursor: pointer;
+}
+/* the functions of a part of a plan: one column of cards with one right edge, a called function set in a little */
+.part-fns {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 button.step:hover {
   box-shadow: 0 4px 12px rgba(16, 24, 40, 0.14);

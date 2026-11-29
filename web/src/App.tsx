@@ -465,7 +465,9 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
               <span className="title" title={data.plan!.title}>
                 {data.plan!.title}
               </span>
-              <span className="mut">{data.built ? `${short(data.bsha)} → ${short(data.hsha)}` : `drawn on ${short(data.bsha)}`}</span>
+              <span className="mut" title={data.built ? undefined : `The plan is drawn on the code of commit ${short(data.bsha)}`}>
+                {data.built ? `${short(data.bsha)} → ${short(data.hsha)}` : short(data.bsha)}
+              </span>
             </>
           ) : (
             <>
