@@ -292,6 +292,8 @@ const GUTTER = 72;
 const ROOM = 2 * (SIDE_CHARS * CHAR + GUTTER);
 /** The longest line the columns are made wide enough for; a longer one is cut short on screen. */
 const MAX_COLS = 600;
+/** Lines drawn at first; more are drawn on request. */
+const DRAWN = 800;
 
 interface DiffProps {
   before: string;
@@ -387,6 +389,18 @@ export function Diff(props: DiffProps) {
   }, [first, style]);
   const count = (k: Kind) => lines.filter((l) => l.kind === k).length;
   const moved = count("from");
+  // A huge change is drawn a part at a time: thousands of rows make the page slow to open and to scroll.
+  const [budget, more] = useState(DRAWN);
+  const [shown, left] = useMemo(() => {
+    const of = (x: Item) => ("lines" in x ? x.lines : "fold" in x ? x.fold : x.quiet);
+    let used = 0;
+    let at = 0;
+    while (at < list.length && used < budget) used += of(list[at++]).length;
+    // the first changed line is what the reader came for: draw up to it
+    const target = first ? list.findIndex((x) => of(x).includes(first)) : -1;
+    at = Math.max(at, target + 1);
+    return [list.slice(0, at), list.slice(at).reduce((n, x) => n + of(x).length, 0)] as const;
+  }, [list, budget, first]);
   return (
     <>
       <div className="diff-bar">
@@ -407,7 +421,7 @@ export function Diff(props: DiffProps) {
         )}
       </div>
       <div className={`diff${split ? " diff-split" : ""}`} role="group" aria-label="Code before and now" ref={box} tabIndex={0} style={{ "--cols": cols } as React.CSSProperties}>
-        {list.map((x, i) =>
+        {shown.map((x, i) =>
           "fold" in x ? (
             <Folded key={i} lines={x.fold} split={split} first={first} />
           ) : "quiet" in x ? (
@@ -417,6 +431,11 @@ export function Diff(props: DiffProps) {
           ) : (
             <Rows key={i} lines={x.lines} first={first} />
           ),
+        )}
+        {left > 0 && (
+          <button className="dl dl-fold" onClick={() => more(budget + DRAWN * 2)}>
+            Show more: {left.toLocaleString()} lines are not drawn yet
+          </button>
         )}
       </div>
       {big && (
@@ -429,14 +448,29 @@ export function Diff(props: DiffProps) {
 }
 
 export function Code({ text, kind, start = 1 }: { text: string; kind: "same" | "add" | "del"; start?: number }) {
+  const lines = useMemo(() => text.split("\n"), [text]);
+  const [limit, setLimit] = useState(DRAWN);
+  const cols = useMemo(
+    () =>
+      Math.min(
+        MAX_COLS,
+        lines.reduce((m, l) => Math.max(m, l.length), 40),
+      ),
+    [lines],
+  );
   return (
-    <div className="diff" tabIndex={0} role="group" aria-label="Code">
-      {text.split("\n").map((t, i) => (
+    <div className="diff" tabIndex={0} role="group" aria-label="Code" style={{ "--cols": cols } as React.CSSProperties}>
+      {lines.slice(0, limit).map((t, i) => (
         <div key={i} className={`dl dl-${kind}`}>
           <span className="ln-no">{start + i}</span>
           <span className="ln-text">{t || " "}</span>
         </div>
       ))}
+      {lines.length > limit && (
+        <button className="dl dl-fold" onClick={() => setLimit(limit + DRAWN * 2)}>
+          Show more: {(lines.length - limit).toLocaleString()} lines are not drawn yet
+        </button>
+      )}
     </div>
   );
 }
