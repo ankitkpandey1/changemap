@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0]
+
 ### Added
 - Drag the corner of a box on the map to make it larger or smaller. A larger box shows its
   whole name. The button that puts moved boxes back puts sizes back too.
@@ -48,6 +50,8 @@ All notable changes are listed here. The format follows
 - A list the reader opened stays open: the page remembers it.
 - A new or deleted function shown as plain code wraps its long lines, with the same Wrap
   button as a diff.
+- The map starts under its buttons when they take two rows, so the note about more arrows does
+  not cover a box's name.
 - Fewer words at rest. The words that say how to read the parts and the steps are behind
   "How to read this"; the counts stay in view. A step in a part's panel is two lines: its name,
   then its module, what happened to it and its marks. The card of edits in one file shows the

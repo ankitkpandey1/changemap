@@ -258,7 +258,8 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   more than 400,000 characters. The colours are blue, violet and grey, so green, red and amber
   keep their one meaning. An added or removed line has a bar at its left edge and a light
   tint; the words that changed inside it have a strong mark. A long line that wraps goes on
-  at its own indent, two characters in. A removed run of three or more
+  at its own indent, two characters in. A new or deleted function shown as plain code wraps the
+  same way and has the same Wrap button. A removed run of three or more
   lines that is added again elsewhere is tagged as moved. A line that stays where it was and only
   starts further in or out is shown once, marked as indent only. `j` and `k`, and the Previous and Next buttons,
   walk through the changes in the reading order of the parts.
