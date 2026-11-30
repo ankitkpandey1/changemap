@@ -172,12 +172,26 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
 
 - **The map is the first screen.** Boxes are the parts of the change, each holding the functions
   it touches; "By folder" draws packages instead: the ones the change touched, plus the ones one
-  call away. No click is needed to see the picture. The map starts where the panel's list of
-  parts starts, with the biggest part of a change or the first part of a plan: parts that call
-  each other are drawn in groups, parts that stand alone three across, and the group that
-  holds the first part is at the top.
-- **A very large change stays readable.** The map draws the 24 biggest parts as a layered
-  picture and the 150 biggest of the smaller parts under it, and says how many there are. The
+  call away. No click is needed to see the picture.
+- **One order for the whole change.** Every part has a number, on its card and in the panel's
+  list. The parts a plan or an agent wrote keep the order they were given. Of the computed
+  parts, those joined by calls are read together, a part before the parts it calls; a part an
+  entry point starts comes first, then the part with most changed lines. The smaller parts
+  follow, folder by folder, then the separate edits, which have a place in the order and no
+  number. The map draws the parts in that order, three across, row after row. A line joins
+  each part to the next: where the code joins the two (a call, a use of a variable) it is the
+  arrow itself, with its count; where it does not, it is faint and dotted, and the key says
+  "read next, no call". The other arrows between parts are drawn with the pointer on a card,
+  through the gaps between the rows, over no card.
+- **Next goes through the whole change.** "Start" on the first screen opens the first change of
+  part 1. Next (`n` or `j`) goes to the next change of the part, and after the last one to the
+  first change of the next part; Previous (`p` or `k`) goes back the same way. Every change is
+  visited once. The panel says "Part 3 of 89 · change 41 of 298". A part whose changes were
+  all opened has a tick in place of its number, on the card and in the list; the page keeps
+  that in the browser, as it keeps flags. A plan that is being answered has no ticks: there
+  the answers say what is left. An entry flow, which is no part, is walked to its last step.
+- **A very large change stays readable.** The map draws the 24 biggest parts in reading
+  order and the 150 biggest of the smaller parts under them, and says how many there are. The
   others are reached by search and by folder. Lists in the panel show a screen and grow on
   request. On a picture with more than 160 arrows, layout uses only the two strongest arrows
   of each box; the other arrows are drawn when a box is pointed at or picked, and the map says
@@ -200,7 +214,7 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   chooses), with tabs What changed, Whole file, Before and Now. A removed run of three or more
   lines that is added again elsewhere is tagged as moved. A line that stays where it was and only
   starts further in or out is shown once, marked as indent only. `j` and `k`, and the Previous and Next buttons,
-  walk through the changed functions in map order.
+  walk through the changes in the reading order of the parts.
 - **Click an arrow**: the pairs of calls behind it, added and removed.
 - **How it runs (flows).** Routes, tasks and event listeners that are new, moved, removed or
   run changed code are shown as ordered steps, before and now side by side, with added,

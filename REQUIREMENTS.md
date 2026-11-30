@@ -68,6 +68,9 @@ All four, from the same map:
 - A route or job shows the order things run in, before and now, not only what is connected.
 - The best form for this (step list, lit path, sequence drawing) is to be chosen from
   research on how people read and understand code and diagrams, not by guess.
+- The parts of a change are connected and can be gone through one by one: one order with
+  numbers, a line from each part to the next, and a Next that does not stop at the end of a
+  part. The page shows what is left. A line never claims a call the code does not have.
 
 ### Variables
 
@@ -191,10 +194,16 @@ is the product; if research shows a better form for some part, the builder may u
 - **How the answers get back.** Decision: the command that serves the plan waits, prints the
   answers and ends, so the AI that ran it reads them as the command's output. The address of
   the page is worked out from the plan's path, so a page left open finds the next plan.
-- **How much of a very large change is drawn.** Decision: the 24 biggest parts as a layered
-  picture and the 150 biggest of the smaller ones under it; lists show a screen and grow on
+- **How much of a very large change is drawn.** Decision: the 24 biggest parts in reading
+  order and the 150 biggest of the smaller ones under them; lists show a screen and grow on
   request; on a crowded picture only the two strongest arrows of each box show until a box is
   pointed at or picked. These numbers are judgements from one test change.
+- **The order the parts are read in.** Decision: a plan's or an agent's parts keep the order
+  they were given. Of the computed parts, those joined by calls are read together, a part
+  before the parts it calls; a part an entry point starts comes first, then the part with most
+  changed lines. Then the smaller parts folder by folder, then the separate edits. The first
+  screen shows only the line from each part to the next at rest; the other arrows between
+  parts come with the pointer on a card.
 
 ## Quality bar
 
@@ -216,6 +225,9 @@ Done:
 - Flow: routes, tasks, event listeners, commands and `main` that are new, moved, removed or
   run changed code, as ordered steps before and now, numbered on the map; and groups of changed
   functions that call each other where no entry point reaches them, so every big change has parts.
+- The parts in one order: numbers on the cards and in the list, a line from each part to the
+  next (the arrow with its count where the code joins them, dotted where it does not), Start,
+  Next that goes on into the next part, and a tick on a part whose changes were all opened.
   An agent can name the parts in a flows file; the tool checks them against the code.
 - Changed files outside the map (tests, docs, configuration, dependencies, CI, migrations, data) with line counts;
   the author's commit subjects and a pull request description in the data file.
@@ -249,6 +261,9 @@ Still missing or limited:
   the code says what an object is: a field read through an object nothing types is not seen.
 - For a planned variable, plan against built says whether the variable was built. It does not
   say whether the functions the plan lists under `used_by` really use it in the built code.
+- The line from part to part is drawn between the bigger parts. The smaller parts in the grid
+  have their numbers and no line. The ticks are kept in the browser the page was read in;
+  they are not in the page file and do not reach another reader.
 
 - Very large changes were measured on a made-up repository, in one browser. On it the
   command still takes about nine and a half minutes and 1.4 GB of memory, and the page is one

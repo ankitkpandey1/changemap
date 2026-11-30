@@ -87,6 +87,11 @@ exact lines only where you choose.
 
 - **Parts first.** When the change has parts, the page opens on them and the flows through
   them. "By folder" switches to the code's own layout.
+- **One path through the change.** The parts are numbered in the order to read them: a part
+  before the parts it calls. A line joins each part to the next, solid with a count where the
+  code joins them, dotted where the next part is only next. "Start" opens the first change;
+  Next goes on, part after part, to the last one, and the panel says "Part 3 of 89 · change 41
+  of 298". A part you went through gets a tick.
 - **Reading order.** Each function shows the calls it makes next, in the order they run, with
   full names; calls in the code are links, and a flow is marked in the code it runs through.
   "Read this part top to bottom" walks a part in order.
@@ -110,7 +115,7 @@ exact lines only where you choose.
   block put under a new `try:` or `if`) is shown once and marked, not as one line removed and
   one added, so the lines that are really new stand out. A call that can be followed is blue.
 - **Keys.** `/` searches and Enter opens the first thing found, `Esc` returns to the whole
-  picture, `j` and `k` go to the next or previous changed function, `?` lists every key. Back
+  picture, `n` and `p` (or `j` and `k`) go to the next or previous change, on into the next part, `?` lists every key. Back
   and Forward work. Light and dark theme.
 
 The flags export looks like this:

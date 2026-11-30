@@ -12,6 +12,9 @@ All notable changes are listed here. The format follows
   answered with the same keys as functions, and plan against built says built, not found or
   never planned. A use is drawn and counted apart from a call, and the lists of built and
   never planned say "variable" and count variables apart from functions.
+- "Start" on the first screen opens the first change of part 1. A part whose changes were all
+  opened shows a tick in place of its number, on its card and in the list; the page keeps this
+  in the browser.
 - A plan reads like a finished change that has not been made yet. Version 2 of the plan file
   has parts (what each is for, and its functions in run order), and for each function one
   sentence on what it does, its steps in plain words and its calls. The first screen of a plan
@@ -52,6 +55,15 @@ All notable changes are listed here. The format follows
   button on the map puts the boxes back.
 
 ### Changed
+- The parts of a change are read in one order and have numbers. The first screen draws them in
+  that order, three across, with a line from each part to the next: the arrow with its count
+  where the code joins the two, a faint dotted line where the next part is only next. The
+  other arrows between parts show with the pointer on a card. Before, parts that call each
+  other were drawn in layered groups, and the rest in rows by size.
+- Next and Previous go through the whole change: after the last change of a part comes the
+  first change of the next part. The panel says "Part 3 of 89 · change 41 of 298". Before,
+  Next stopped at the end of a part, and `j` and `k` walked the functions in file order with a
+  count of their own. `j` and `k` now do what `n` and `p` do.
 - A diff shows a line that only moved in or out (a block put under a new `try:` or `if`) once,
   with a mark, where it showed it removed and added again. The count above the code says how
   many lines only moved in or out. The bright mark inside a changed line follows whole words.
