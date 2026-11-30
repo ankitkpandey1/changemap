@@ -13,7 +13,7 @@ ORDERS = (
     "from shop import settings\n\n\ndef total(x):\n    return x * (1 + settings.RATE)\n"
     "\n\ndef other(x):\n    return x\n"
 )
-VARIABLES = [
+VARIABLES: list[dict[str, Any]] = [
     {
         "name": "RATE",
         "status": "changed",
@@ -58,7 +58,7 @@ def test_the_check_refuses_a_variable_that_does_not_fit_the_code(
     project: Project, tmp_path: Path, run_cli: RunCli
 ) -> None:
     project.commit({"shop/settings.py": SETTINGS, "shop/orders.py": ORDERS})
-    wrong = [
+    wrong: list[dict[str, Any]] = [
         {"name": "RATE", "status": "new", "value": "RATE = 1"},
         {"name": "NOPE", "status": "changed", "value": "NOPE = 1"},
         {"name": "DEBUG", "status": "deleted"},
