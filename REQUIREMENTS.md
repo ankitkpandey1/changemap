@@ -250,9 +250,10 @@ Still missing or limited:
 - For a planned variable, plan against built says whether the variable was built. It does not
   say whether the functions the plan lists under `used_by` really use it in the built code.
 
-- Very large changes were measured once, on a made-up repository, in one browser. On it the
+- Very large changes were measured on a made-up repository, in one browser. On it the
   command still takes about nine and a half minutes and 1.4 GB of memory, and the page is one
-  63 MB file; none of that was made smaller. One edit repeated in 40,000 functions is still
+  63 MB file; none of that was made smaller. Measured again with variables read, on a busier
+  machine: 937 seconds, against 926 for the code before variables on the same machine. One edit repeated in 40,000 functions is still
   about 26,800 parts, and a part that the code gives no name is named by a list of its files.
 - A plan is compared with built code only between two commits. It is not redrawn against the
   working tree while the AI is still writing the code.
