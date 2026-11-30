@@ -3,7 +3,7 @@ import workerSource from "elkjs/lib/elk-worker.min.js?raw";
 import type { ElkNode } from "elkjs/lib/elk-api";
 import { BY_PART, LOOSE } from "./lens";
 import { routeAround } from "./route";
-import { arrows, classOf, packages, parseCls, pkgLine, tree, type Arrow, type VNode } from "./model";
+import { arrows, classOf, homeOf, packages, parseCls, pkgLine, tree, type Arrow, type VNode } from "./model";
 import type { Data } from "./types";
 
 export interface Box {
@@ -70,8 +70,25 @@ export const HEAD = 38;
 const GRID_AT = 10;
 /** A part that draws more functions than this is a grid in run order: the calls inside it are not given to the layout engine. */
 const GRID = "grid:";
-/** Room kept at the right of an open box, where arrows between its own functions bend out. */
-const BEND = 40;
+/** Room kept at the right of an open box that is a list, where arrows between its own functions bend out. */
+export const BEND = 44;
+/**
+ * A module that draws at most this many boxes is laid out by the calls between its own functions: callers at the
+ * left, what they call at the right. A bigger one stays a list, and its own calls are drawn for one function at a time.
+ */
+export const FLOW_MAX = 120;
+
+/** The open modules that are laid out by their own calls. */
+function flowing(top: VNode[]): Set<string> {
+  const out = new Set<string>();
+  const count = (n: VNode): number => n.children.reduce((t, c) => t + 1 + count(c), 0);
+  const walk = (n: VNode) => {
+    if (n.kind === "mod" && n.open && count(n) <= FLOW_MAX) out.add(n.id);
+    n.children.forEach(walk);
+  };
+  top.forEach(walk);
+  return out;
+}
 
 /** The words on an arrow between boxes, such as "4 new · 2 gone". Arrows between functions have none. */
 export function arrowWords(a: Arrow) {
@@ -138,19 +155,20 @@ function size(n: VNode, data: Data, line = ""): { width: number; height: number 
   return { width: Math.min(560, Math.max(120, textWidth(n.label, 600, 14) + 60)), height: 34 };
 }
 
-function elkNode(n: VNode, data: Data): ElkNode {
+function elkNode(n: VNode, data: Data, flows: Set<string>, joined: Set<string>): ElkNode {
   if (!n.open) return { id: n.id, ...size(n, data, n.kind === "pkg" ? pkgLine(data, packages(data).get(n.label) ?? []) : "") };
-  const kids = n.children.map((c) => elkNode(c, data));
-  // boxes of one module or class get one width, so they read as a list
+  const kids = n.children.map((c) => elkNode(c, data, flows, joined));
+  // the boxes of one module or class that stand in columns get one width, so they read as a list: all of a list, and the ones no call joins elsewhere
   if (n.kind !== "pkg" && n.kind !== "part") {
-    const widest = Math.max(...kids.filter((k) => !k.children).map((k) => k.width ?? 0), 0);
-    for (const k of kids) if (!k.children) k.width = widest;
+    const listed = kids.filter((k) => !k.children && !joined.has(k.id));
+    const widest = Math.max(...listed.map((k) => k.width ?? 0), 0);
+    for (const k of listed) k.width = widest;
   }
   return {
     id: n.id,
     children: kids,
     layoutOptions: {
-      "elk.padding": `[top=${HEAD + 8},left=14,bottom=14,right=${n.kind === "pkg" || n.kind === "part" ? 14 : BEND}]`,
+      "elk.padding": `[top=${HEAD + 8},left=14,bottom=14,right=${n.kind === "pkg" || n.kind === "part" || flows.has(n.id) ? 14 : BEND}]`,
       "elk.nodeSize.constraints": "MINIMUM_SIZE",
       "elk.nodeSize.minimum": `(${Math.round(Math.min(n.label.length, 30) * 8.6 + 190)},${HEAD + 30})`,
     },
@@ -213,8 +231,8 @@ function placeLabels(routes: Placed["routes"], words: Record<string, string>, bo
 /**
  * One left-to-right layout of everything on the map, before and now together,
  * so a box keeps its place when the view switches between the two sides.
- * Arrows between functions of one module are not part of it: they are drawn only for the
- * function the reader picked, so the boxes of a big module stay in one list.
+ * The functions of an open module are laid out by the calls between them. A module with more boxes than
+ * FLOW_MAX is a list: its own arrows are not part of the layout and are drawn only for the function the reader picked.
  */
 const made = new WeakMap<Data, Map<string, Placed | Promise<Placed>>>();
 /** The layouts kept for each page of data: enough for Back and Forward to be instant for a long walk. */
@@ -271,8 +289,8 @@ async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode
     n.children.forEach(seen);
   };
   top.forEach(seen);
-  const every = arrows(data, open, "change").filter((a) => !a.inner && inTop.has(a.s) && inTop.has(a.t));
-  const links = every;
+  const flows = flowing(top);
+  const links = arrows(data, open, "change").filter((a) => inTop.has(a.s) && inTop.has(a.t) && (!a.inner || flows.has(homeOf(a.s)!) || flows.has(homeOf(a.t)!)));
 
   // which top-level box each box sits in
   const home = new Map<string, string>();
@@ -294,11 +312,12 @@ async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode
   // functions inside a part that no arrow joins are laid out in a grid too
   const joined = new Set(links.flatMap((l) => [l.s, l.t]));
   const spread = (n: VNode) => {
-    const wide = false;
-    const kids = n.children.filter((c) => (n.kind === "part" ? wide || !joined.has(c.id) : c.kind !== "fn"));
+    // where the calls shape the picture, the boxes no call joins are a grid beside the ones that are joined; a list is a grid of all its boxes
+    const byCalls = n.kind === "part" || flows.has(n.id) || (n.kind === "cls" && flows.has(parseCls(n.id).mod));
+    const kids = byCalls ? n.children.filter((c) => !joined.has(c.id)) : n.children;
     if (n.open && kids.length > GRID_AT) {
-      // a big part is a screen-shaped grid read down, then across; the rest have a few columns
-      const rows = wide ? Math.ceil(Math.sqrt(kids.length * 3)) : Math.ceil(Math.sqrt(kids.length / (n.kind === "part" ? 4 : 1.6)));
+      // a part is wide and short; packages are a few columns; functions are read down a column, in a screen-shaped block
+      const rows = Math.ceil(Math.sqrt(n.kind === "part" ? kids.length / 4 : n.kind === "pkg" ? kids.length / 1.6 : kids.length * 1.7));
       kids.forEach((k, i) => i + rows < kids.length && grid.push({ id: `${GRID}${k.id}`, sources: [k.id], targets: [kids[i + rows].id] }));
     }
     n.children.forEach(spread);
@@ -352,7 +371,7 @@ async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode
             "elk.layered.crossingMinimization.forceNodeModelOrder": "true",
             "elk.aspectRatio": "1.7",
           },
-          children: top.filter((n) => find(n.id) === r).map((n) => elkNode(n, data)),
+          children: top.filter((n) => find(n.id) === r).map((n) => elkNode(n, data, flows, joined)),
           edges: [...shaping.map((l) => ({ id: l.id, sources: [l.s], targets: [l.t], home: l.s })), ...grid.map((g) => ({ ...g, home: g.sources[0] }))]
             .filter((l) => find(home.get(l.home)!) === r)
             .map(({ id, sources, targets }) => ({ id, sources, targets })),
@@ -409,6 +428,15 @@ async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode
     }
   };
   if (open.has(BY_PART)) top.forEach(sortColumns);
+  // In a module the functions no call joins fill their columns in the order the panel lists them: down one, then the next.
+  const inOrder = (n: VNode) => {
+    n.children.forEach(inOrder);
+    if (!n.open || (n.kind !== "mod" && n.kind !== "cls")) return;
+    const free = n.children.filter((c) => c.kind === "fn" && !joined.has(c.id) && boxes[c.id]);
+    const slots = free.map((c) => ({ x: boxes[c.id].x, y: boxes[c.id].y })).sort((p, q) => (Math.abs(p.x - q.x) > 30 ? p.x - q.x : p.y - q.y));
+    free.forEach((c, i) => Object.assign(boxes[c.id], slots[i]));
+  };
+  if (!open.has(BY_PART)) top.forEach(inOrder);
   const where = absolute(boxes);
   if (open.has(BY_PART)) {
     // between the functions of a part the arrows go round every box
@@ -432,7 +460,7 @@ async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode
 }
 
 /** A line from the side of one box to the side of another with two bends. It does not look for a way round the boxes between. */
-function elbow(s: Rect, t: Rect): Pt[] {
+export function elbow(s: Rect, t: Rect): Pt[] {
   const [sy, ty] = [s.y + s.h / 2, t.y + t.h / 2];
   if (s.x + s.w + 24 <= t.x) {
     const mx = (s.x + s.w + t.x) / 2;

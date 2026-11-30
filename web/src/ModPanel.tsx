@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Crumbs, CallList, FnRow, ROOT, Tabs, Tag, n, type Props } from "./common";
 import { FileDiff } from "./FnPanel";
-import { allCalls, classesOf, fnTally } from "./model";
+import { FLOW_MAX } from "./layout";
+import { allCalls, classesOf, fnsOf, fnTally } from "./model";
 import { WORD, type Data, type Fn, type View } from "./types";
 
 function summary(data: Data, id: string) {
@@ -27,10 +28,10 @@ function summary(data: Data, id: string) {
   return out.join("; ") || "Not edited";
 }
 
-/** Why no arrows are drawn between the functions of one module until one is picked. */
+/** Why a long module draws no arrows between its functions until one is picked. A shorter one is laid out by them. */
 function InsideNote({ data, id }: { data: Data; id: string }) {
-  if (!allCalls(data).some((c) => c.a === id && c.b === id)) return null;
-  return <p className="mut small">Arrows inside this module show when you pick a function.</p>;
+  if (fnsOf(data, id).length <= FLOW_MAX || !allCalls(data).some((c) => c.a === id && c.b === id)) return null;
+  return <p className="mut small">This module is long, so it is drawn as a list. The arrows between its functions show when you pick one.</p>;
 }
 
 /** Changed lines of a function, or 0 when the data does not say. */

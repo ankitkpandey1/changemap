@@ -230,7 +230,19 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   arrow or flow.
 - **Light and dark theme.** It starts from the system setting; a switch in the header changes
   it and the choice is remembered in the browser.
-- Zoom with scroll, move by dragging, minimap. Tested in Chrome; it uses no browser-specific feature.
+- Zoom with scroll, move the picture by dragging its background, minimap. Tested in Chrome; it
+  uses no browser-specific feature.
+- **Drag a box** to move it; an open box is dragged by its title row. Its arrows follow. A box
+  inside an open box stays inside it. A button on the map puts the boxes back. A moved box
+  keeps its place until the picture is drawn again (a box is opened or closed), and is found
+  there again on Back.
+- **Inside an open module** of up to 120 boxes, the functions are laid out by the calls between
+  them: callers at the left, what they call at the right, with every arrow drawn, and the
+  functions no call joins in columns beside them. A longer module is a list in columns; the
+  arrows between its functions are drawn for the picked function, each in a lane of its own.
+- **Before and Now in a function's panel.** Before shows the code and the signature as they
+  were and leaves out calls that are new; Now shows them as they are and leaves out calls that
+  were removed; What changed shows the diff. The tabs still switch by hand.
 
 ### Not built yet
 

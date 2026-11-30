@@ -33,8 +33,16 @@ All notable changes are listed here. The format follows
 - Arrow keys move between boxes on the map. "Skip to the map" is the first Tab stop.
 - A "Wrap" button on a diff, so the changed end of a long line is not off the edge.
 - Enter in the search box opens the first thing found.
+- A box on the map can be dragged; an open box by its title row. Its arrows follow, and a
+  button on the map puts the boxes back.
 
 ### Changed
+- "By folder": the functions of an open module are laid out by the calls between them, callers
+  at the left and what they call at the right, with the arrows drawn. They were one column with
+  curved arrows piled at its right. A module of more than 120 boxes is a list in columns, and each
+  arrow of the picked function has a lane of its own.
+- Arrowheads keep one size. On a thick arrow they were three times as big.
+- Only the next step of a flow says "next". Every function the picked one calls used to.
 - A very large change opens in seconds. The map draws the 24 biggest parts and the 150 biggest
   of the smaller ones, and says how many there are; search and "By folder" reach the others.
   Lists in the panel show a screen and grow on request. On a crowded picture only the two
@@ -67,6 +75,9 @@ All notable changes are listed here. The format follows
   whole plan again.
 
 ### Fixed
+- Before and Now did nothing in a function's panel: it kept showing the diff and every call.
+  Before now shows the code and signature as they were, without the calls that are new; Now
+  shows them as they are, without the calls that were removed.
 - An answer no longer moves to another item when the plan is revised. Answers are kept by
   file path and function name, not by position.
 - A plan with `functions`, `links` or `entries` that are not lists, or a `status` that is not

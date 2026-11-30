@@ -5,7 +5,7 @@ import { CallList, Crumbs, ROOT, Tabs, Tag, trail, type Props } from "./common";
 import { PlanSaid } from "./BuiltPanel";
 import { TestFiles } from "./Extras";
 import { CallLinks, rememberPlace, restorePlace, written, type CallLink } from "./links";
-import { allCalls, changedFns } from "./model";
+import { allCalls, callHidden, changedFns } from "./model";
 import { flowsAt, stepFrom, stopsOf } from "./nav";
 import { agentPrompt } from "./prompt";
 import { fnSource, startLine, type Side } from "./source";
@@ -35,8 +35,15 @@ export function FileDiff({ m, f }: { m: Mod; f?: Fn }) {
 
 type Tab = "diff" | "file" | "before" | "now";
 
-export function FnCode({ m, f }: { m: Mod; f: Fn }) {
-  const [tab, setTab] = useState<Tab>("diff");
+/** The code of a function. Before shows it as it was, Now as it is, What changed the two against each other; the tabs switch by hand. */
+export function FnCode({ m, f, mode = "change" }: { m: Mod; f: Fn; mode?: Props["mode"] }) {
+  const want: Tab = mode === "before" ? "before" : mode === "now" ? "now" : "diff";
+  const [tab, setTab] = useState<Tab>(want);
+  const [was, setWas] = useState(mode);
+  if (was !== mode) {
+    setWas(mode);
+    setTab(want);
+  }
   const [before, now] = [fnSource(m, f, "before"), fnSource(m, f, "now")];
   const hasFile = m.file_before != null || m.file_now != null;
   const [startBefore, startNow] = [startLine(m, f, "before"), startLine(m, f, "now")];
@@ -47,6 +54,8 @@ export function FnCode({ m, f }: { m: Mod; f: Fn }) {
     const isNew = before == null;
     return (
       <>
+        {mode === "before" && isNew && <p className="mut small">Not in the code before: this was added. Below is the code as it is now.</p>}
+        {mode === "now" && !isNew && <p className="mut small">Not in the code now: this was deleted. Below is the code as it was.</p>}
         <Tabs items={items.filter(([k]) => k === "diff" || k === "file")} value={tab === "file" ? "file" : "diff"} onChange={setTab} />
         {tab === "file" ? <FileDiff m={m} f={f} /> : <Code text={text} kind={isNew ? "add" : "del"} start={isNew ? startNow : startBefore} />}
       </>
@@ -102,11 +111,14 @@ export function Walk({ data, view, go }: { data: Data; view: { id: string; index
 }
 
 /** The signature as the language writes it. When it changed, the old one is shown above the new one. */
-export function Signature({ f }: { f: Fn }) {
+export function Signature({ f, mode = "change" }: { f: Fn; mode?: Props["mode"] }) {
   const [was, is] = [f.before, f.now];
   if (!was && !is) return null;
-  const rows: [string, string][] =
-    was && is && was !== is
+  // Before and Now show the one side; What changed shows both when they differ
+  const one = mode === "before" ? (was ?? is) : mode === "now" ? (is ?? was) : null;
+  const rows: [string, string][] = one
+    ? [["Signature", one]]
+    : was && is && was !== is
       ? [
           ["Before", was],
           ["Now", is],
@@ -231,7 +243,7 @@ function NextCalls({ data, id, name, flow, mode, go }: { data: Data; id: string;
     const seen = new Set<string>();
     return list.filter((c) => {
       const k = side === "a" ? `${c.a}:${c.fa}` : `${c.b}:${c.fb}`;
-      return c.when !== "before" && !seen.has(k) && !!seen.add(k);
+      return !callHidden(mode === "before" ? "before" : "now", c.when) && !seen.has(k) && !!seen.add(k);
     });
   };
   // the calls that are steps of the flow come first, in step order; then the rest
@@ -345,7 +357,8 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
     [data, view.id, f.name, flow?.index, flow?.stop.side, flow?.stop.n, mode],
   );
   useEffect(restorePlace, [view.id, view.index, flow?.stop.n]);
-  const calls = allCalls(data);
+  // Before leaves out the calls that are new, Now the ones that were removed
+  const calls = allCalls(data).filter((c) => !callHidden(mode, c.when));
   const into = calls.filter((c) => !c.ref && c.b === view.id && c.fb === f.name);
   const out = calls.filter((c) => !c.ref && c.a === view.id && c.fa === f.name);
   const intoRefs = calls.filter((c) => c.ref && c.b === view.id && c.fb === f.name);
@@ -376,10 +389,10 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
       <NextCalls data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />
       <OnFlows data={data} id={view.id} name={f.name} now={flow?.index ?? null} go={go} />
       <TestFiles data={data} mod={view.id} name={f.name} />
-      <Signature f={f} />
+      <Signature f={f} mode={mode} />
       {flow && <ReachedFrom data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />}
       <CallLinks.Provider value={links}>
-        <FnCode key={view.id + view.index} m={m} f={f} />
+        <FnCode key={view.id + view.index} m={m} f={f} mode={mode} />
       </CallLinks.Provider>
       <p className="srcs">
         <CopyPrompt

@@ -265,6 +265,27 @@ aside {
   cursor: pointer;
   transition: transform 0.25s ease;
 }
+/* a box follows the pointer while it is dragged */
+.react-flow.moving .react-flow__node {
+  transition: none;
+}
+.react-flow.moving,
+.react-flow.moving .box,
+.react-flow.moving .shell-head {
+  cursor: grabbing;
+}
+.box,
+.shell-head {
+  touch-action: none;
+}
+body.dragging-box {
+  user-select: none;
+  cursor: grabbing;
+}
+/* the map's own buttons fill their icons; this one is drawn in lines */
+.react-flow__controls-button svg.lucide {
+  fill: none;
+}
 .react-flow__handle {
   opacity: 0;
   pointer-events: none;
@@ -2292,7 +2313,7 @@ select:focus-visible,
 
 /* where the flow goes next: the called boxes are ringed and say so */
 .box.next {
-  outline: 3px solid var(--blue);
+  outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 .next-tag {

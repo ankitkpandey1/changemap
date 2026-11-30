@@ -136,7 +136,7 @@ export function Legend({ plan, mode, live, refs, round = 0, asking = false }: { 
           </span>
         </>
       )}
-      {!shut && <span className="mut hint">Click a box to open it. An arrow means calls.</span>}
+      {!shut && <span className="mut hint">Click a box to open it. Drag a box to move it. An arrow means calls.</span>}
       <a href="https://github.com/ankitkpandey1/changemap/issues/new?template=feedback.yml" target="_blank" rel="noreferrer">
         Feedback
       </a>

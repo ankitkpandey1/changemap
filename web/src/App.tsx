@@ -436,6 +436,13 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
     const calls = picked ? arrows(data, drawn, loc.mode).flatMap((a) => (a.s === picked && a.t !== picked ? [a.t] : [])) : [];
     return [...new Set([...list.slice(Math.max(at - 1, 0), at + 2).flatMap((w) => (w.step.m ? [rep(data, drawn, w.step.m, w.step.fn)] : [])), ...calls])].filter((id) => id !== NONE);
   }, [data, drawn, v, loc.mode, picked]);
+  // the box Next goes to, which says "next" on the map
+  const nextStep = useMemo(() => {
+    const to = stepFrom(data, v, loc.mode, 1);
+    const step = v.kind === "flow" && v.stop && to?.kind === "flow" && to.stop ? data.flows![to.index][to.stop.side][to.stop.n - 1] : null;
+    const box = step?.m ? rep(data, drawn, step.m, step.fn) : NONE;
+    return box === NONE ? null : box;
+  }, [data, drawn, v, loc.mode]);
   const short = (s: string) => s.slice(0, 7);
   const q = v.kind === "search" ? v.q : "";
   // The map has the whole width until something is clicked; details then open beside it.
@@ -586,6 +593,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
                   primary={primary}
                   trail={v.kind === "flow"}
                   near={near}
+                  nextStep={nextStep}
                   claims={claims}
                   inside={inside}
                   badges={badges}
