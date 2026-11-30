@@ -124,7 +124,7 @@ Each flow has `label`, `kind`, (on a part, `title`: the label and `and N more`),
 - `covered`: true, only with `--flows`, on a computed flow whose every changed function is on an
   agent flow.
 
-A step has `id`, `mod`, `fn`, `d` (depth in the call tree, 0 is the entry point; an agent flow is
+A step has `id`, `mod` (the short name of the function's own file, also when the file was not edited), `fn`, `d` (depth in the call tree, 0 is the entry point; an agent flow is
 flat, all 0), `st` (`same`, `changed`, `only`) and `g` (true when reached through a call matched
 by name only), `r` (true when it is only named, not called), `v` (true when the step is a changed
 variable that the step above it reads or writes; nothing is called). `claimed` (true) is on a step of an

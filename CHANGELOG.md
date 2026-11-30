@@ -57,6 +57,10 @@ All notable changes are listed here. The format follows
   many lines only moved in or out. The bright mark inside a changed line follows whole words.
 - A call in the code that can be followed is blue and underlined; it was a dotted underline in
   the colour of the code.
+- Python: `x = a or Class()` types `x` when every side says the same class, so calls on `x`
+  are followed where they were missed.
+- Data file: a flow step's `mod` is the short name of the function's own file, also for a file
+  that was not edited. It was the package box for such a file.
 - "By folder": the functions of an open module are laid out by the calls between them, callers
   at the left and what they call at the right, with the arrows drawn. They were one column with
   curved arrows piled at its right. A module of more than 120 boxes is a list in columns, and the
