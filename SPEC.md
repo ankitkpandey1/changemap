@@ -239,7 +239,7 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   it says "uses", and is counted apart from calls everywhere (the arrow's panel, a function's
   "Uses" list, "Uses variables of" between parts). A function that uses a changed variable is
   drawn even when its code was not edited. The variable's panel shows the line before and now
-  and lists who uses it on each side, with the file of each. By part, a variable sits in the one
+  and lists who uses it on each side, with the file, the line and the code of each use. By part, a variable sits in the one
   part that uses it; the rest are one part named "Variables", each with its users. Python only;
   not built yet for the other languages.
 - **Drag a box** to move it; an open box is dragged by its title row. Its arrows follow. A box

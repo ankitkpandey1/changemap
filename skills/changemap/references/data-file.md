@@ -69,6 +69,8 @@ A changed variable is an item of `fns` too, with `var: true` (Python only):
 - `used_before`, `used_now`: the functions that read or write it on each side, as
   `"module · function"` text, at most 200 of them. A function of a file that was not edited is
   listed too.
+- `at_before`, `at_now`: beside `used_before` and `used_now`, in the same order: `[file, line, text]`,
+  the first line of that function that reads or writes the variable (text cut at 80 letters).
 - `users`: `[count before, count now]`, exact even when the lists are cut.
 
 ## Links (`edges`)

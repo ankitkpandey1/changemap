@@ -37,8 +37,11 @@ All notable changes are listed here. The format follows
   field, an enum member) that was added, changed or deleted is a box on the map with its old and
   new value. An arrow marked "uses" runs from every function that reads or writes it, and a
   function that uses a changed variable is drawn even when its own code was not edited. A
-  variable has a panel with its line before and now and the list of who uses it. In the data
-  file a variable is an item of `fns` with `var: true`, `used_before`, `used_now` and `users`;
+  variable has a panel with its line before and now and the list of who uses it; under each name
+  is the file, the line and the code where it does, also for a file that was not edited. Under
+  By folder an arrow to a changed variable is drawn at rest, also when the use is as before. In
+  the data file a variable is an item of `fns` with `var: true`, `used_before`, `used_now`,
+  `at_before`, `at_now` and `users`;
   a function lists `uses`; a link lists `uses` pairs. The other languages are not built yet.
 - A box on the map can be dragged; an open box by its title row. Its arrows follow, and a
   button on the map puts the boxes back.

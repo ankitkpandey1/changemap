@@ -269,6 +269,19 @@ class Delta:
             else [],
         }
 
+    def _at(self, snap: Snapshot, variable: str) -> list[list[Any]]:
+        """Where each user of a variable first uses it: the file, the line and what the line says."""
+        users = self.users(snap.index, variable)
+        paths = [snap.index.paths.get(module_of(u), "") for u in users]
+        snap.load_text(sorted({p for p in paths if p}))
+        out: list[list[Any]] = []
+        for user, path in zip(users, paths, strict=True):
+            line = next((n for n, v in snap.index.read_order.get(user, ()) if v == variable), 0)
+            rows = (snap.text(path) or "").split("\n") if path and line else []
+            text = rows[line - 1].strip() if 0 < line <= len(rows) else ""
+            out.append([path, line, text if len(text) <= MAX_SHOWN else text[: MAX_SHOWN - 1] + "…"])
+        return out
+
     def _variables(self, bq: str | None, hq: str | None, var: bool) -> Data:
         """What a listed function says about variables: the changed ones it uses, and for a variable, who uses it."""
         out: Data = {}
@@ -280,6 +293,8 @@ class Delta:
             out["var"] = True
             out["used_before"] = [self._label(u) for u in self.users(self.b, bq)] if bq else []
             out["used_now"] = [self._label(u) for u in self.users(self.h, hq)] if hq else []
+            out["at_before"] = self._at(self.base, bq) if bq else []
+            out["at_now"] = self._at(self.head, hq) if hq else []
             out["users"] = [len(self.b.used_by.get(bq or "", ())), len(self.h.used_by.get(hq or "", ()))]
         return out
 

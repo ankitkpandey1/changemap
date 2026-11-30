@@ -686,6 +686,21 @@ body.dragging-box {
   flex: none;
   color: var(--edge);
 }
+/* the line of a function that uses a variable: its file and line, then the code, on a row of its own */
+.use-at {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 11.5px;
+  min-width: 0;
+}
+.use-at code {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
 .var-value {
   font-size: 11.5px;
   white-space: nowrap;

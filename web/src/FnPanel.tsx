@@ -371,6 +371,10 @@ function UsedBy({ data, f, calls, mode, go }: { data: Data; f: Fn; calls: Call[]
   const [was, is] = f.users ?? [0, 0];
   // the variable's own lists name the file of each function, also of one in a file that was not edited
   const [before, now] = [new Set(f.used_before ?? []), new Set(f.used_now ?? [])];
+  // the line of each function that uses it, as it is now, or as it was when the use is gone
+  const at = new Map<string, [string, number, string]>();
+  (f.used_before ?? []).forEach((u, i) => f.at_before?.[i] && at.set(u, f.at_before[i]));
+  if (mode !== "before") (f.used_now ?? []).forEach((u, i) => f.at_now?.[i] && at.set(u, f.at_now[i]));
   const rows = [...new Set([...now, ...before])]
     .filter((u) => (mode === "before" ? before.has(u) : mode === "now" ? now.has(u) : true))
     .map((u) => {
@@ -379,7 +383,7 @@ function UsedBy({ data, f, calls, mode, go }: { data: Data; f: Fn; calls: Call[]
       // where a click goes: the function when it is drawn, else its module, else the box its file is part of
       const id = Object.keys(data.mods).find((k) => data.mods[k].name === mod) ?? calls.find((c) => c.fa === fn)?.a;
       const index = id ? data.mods[id].fns.findIndex((x) => x.name === fn) : -1;
-      return { u, mod, fn, when, view: (id ? (index >= 0 ? { kind: "fn", id, index } : { kind: "mod", id }) : null) as View | null };
+      return { u, mod, fn, when, at: at.get(u), view: (id ? (index >= 0 ? { kind: "fn", id, index } : { kind: "mod", id }) : null) as View | null };
     })
     .sort((x, y) => ({ now: 0, before: 1, both: 2 })[x.when] - { now: 0, before: 1, both: 2 }[y.when] || x.u.localeCompare(y.u));
   const listed = Math.max(f.used_before?.length ?? 0, f.used_now?.length ?? 0);
@@ -404,7 +408,7 @@ function UsedBy({ data, f, calls, mode, go }: { data: Data; f: Fn; calls: Call[]
     <>
       <h3>Used by</h3>
       <p className="mut small">
-        {said} A function uses a variable when its code reads it or writes it.
+        {said} A function uses a variable when its code reads it or writes it. Under each name is the line where it does.
         {Math.max(was, is) > listed ? ` The first ${listed.toLocaleString()} are named.` : ""}
       </p>
       {rows.length === 0 && (
@@ -417,6 +421,14 @@ function UsedBy({ data, f, calls, mode, go }: { data: Data; f: Fn; calls: Call[]
           <Row key={r.u} onClick={() => r.view && go(r.view)} right={<span className={`when w-${r.when}`}>{whenWord({ when: r.when, ref: false, use: true })}</span>}>
             <span className="mut">{r.mod}</span>
             <code>{r.fn}</code>
+            {r.at && r.at[1] > 0 && (
+              <span className="use-at">
+                <span className="mut">
+                  {r.at[0]}:{r.at[1]}
+                </span>
+                <code>{r.at[2]}</code>
+              </span>
+            )}
           </Row>
         )}
       />

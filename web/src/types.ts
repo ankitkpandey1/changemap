@@ -62,6 +62,9 @@ export interface Fn {
   /** a variable: the functions (and variables) that use it on each side, as "module · function"; a long list is cut */
   used_before?: string[];
   used_now?: string[];
+  /** beside `used_before` and `used_now`, in the same order: the file, the line and the text of the first use */
+  at_before?: [string, number, string][];
+  at_now?: [string, number, string][];
   /** a variable: how many use it before and now, counted before the lists were cut */
   users?: [number, number];
   /** the changed variables this function (or variable) uses, on either side, as "module · variable"; also in `ch`/`cb` */

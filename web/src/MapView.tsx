@@ -552,7 +552,8 @@ export function MapView({
     for (const [id, p] of moved) if (at[id]) at[id] = { ...at[id], x: p.x, y: p.y };
     return absolute(at);
   }, [layout, base, moved]);
-  // an arrow that only says "this was already there" is drawn for the box under the pointer, so a big picture stays readable
+  // an arrow that only says "this was already there" is drawn for the box under the pointer, so a big picture stays readable;
+  // a use of a changed variable is drawn always: the function that reads the value is what the change reaches
   const [hover, setHover] = useState<string | null>(null);
   const partsLens = open.has(BY_PART);
   const calm = !plan && !partsLens;
@@ -851,7 +852,7 @@ export function MapView({
     const drawn = (a: ReturnType<typeof arrows>[number]): boolean =>
       partsLens && between(a)
         ? lit0(a) || picked === a.id || (rest.has(a.id) && topOf(layout, a.s) !== LOOSE && topOf(layout, a.t) !== LOOSE)
-        : (!layout.plain.has(a.id) && (!calm || a.added > 0 || a.gone > 0)) ||
+        : (!layout.plain.has(a.id) && (!calm || a.added > 0 || a.gone > 0 || a.uses > 0)) ||
           picked === a.id ||
           (a.s === picked && around.next.has(a.t)) ||
           [picked, hover].some((x) => x && (a.s === x || a.t === x)) ||

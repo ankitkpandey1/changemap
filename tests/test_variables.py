@@ -144,6 +144,8 @@ def test_a_variable_says_who_uses_it_on_each_side(shop: dict[str, Any]) -> None:
     fns = _fns(shop, "shop.settings")
     assert fns["TAX_RATE"]["used_now"] == ["shop.orders · total", "shop.report · tax_line"]
     assert fns["TAX_RATE"]["users"] == [2, 2]
+    # where each of them uses it: the file, the line and the code, also in a file that was not edited
+    assert fns["TAX_RATE"]["at_now"][1] == ["shop/report.py", 6, "return net * settings.TAX_RATE"]
     assert fns["CURRENCY"]["used_before"] == ["shop.orders · label"] and fns["CURRENCY"]["used_now"] == []
     assert fns["Limits.per_week"]["used_now"] == ["shop.orders · weekly_cap"]
     assert fns["TIMEOUT"]["users"] == [0, 0]
