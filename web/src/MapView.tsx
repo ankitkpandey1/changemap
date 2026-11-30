@@ -625,6 +625,7 @@ export function MapView({
   // the box the pointer is on, or the picked one: its arrows and neighbours are lit and the rest recedes
   const hot = hover ?? picked ?? null;
   const hotTop = hot && layout.boxes[hot] ? topOf(layout, hot) : null;
+  const hotBox = partsLens && hot && layout.open.has(hot) ? null : hot;
 
   // by part, a line between two parts is drawn at rest only when it is among the strongest; the rest come with the box
   const rest = useMemo(() => new Set([...(layout.rest ?? [])].filter((id) => !id.startsWith(LOOSE) && !id.includes(`>${LOOSE}`))), [layout]);
@@ -923,7 +924,8 @@ export function MapView({
   }, [data, open, mode, picked, boxes, around, layout]);
 
   const edges = useMemo<Edge[]>(() => {
-    const lit0 = (a: ReturnType<typeof arrows>[number]) => !!hot && (a.s === hot || a.t === hot || topOf(layout, a.s) === hot || topOf(layout, a.t) === hot);
+    // an open part that is picked lights no arrow: its outline is read as it stands, and a step lights its own arrows
+    const lit0 = (a: ReturnType<typeof arrows>[number]) => !!hotBox && (a.s === hotBox || a.t === hotBox);
     const between = (a: ReturnType<typeof arrows>[number]) => topOf(layout, a.s) !== topOf(layout, a.t);
     const drawn = (a: ReturnType<typeof arrows>[number]): boolean =>
       partsLens && between(a)
@@ -932,7 +934,7 @@ export function MapView({
           picked === a.id ||
           (a.s === picked && around.next.has(a.t)) ||
           [picked, hover].some((x) => x && (a.s === x || a.t === x)) ||
-          (trail && !!focus && focus.has(a.s) && focus.has(a.t));
+          (trail && !(partsLens && layout.plain.has(a.id)) && !!focus && focus.has(a.s) && focus.has(a.t));
     const claimed: Edge[] = claims
       .filter(([a, b]) => boxes[a] && boxes[b] && !hidden.has(a) && !hidden.has(b))
       .map(([a, b]): Edge => ({
@@ -1035,8 +1037,8 @@ export function MapView({
           const sel = around.next.size > 0 || around.from.size > 0;
           // the step picked: the arrows into it and out of it are strong, every other arrow recedes
           const touching = partsLens && lit0(a);
-          const on = partsLens && !sel ? !hot || touching || picked === a.id : way || (sel ? a.t === picked : !focus || (focus.has(a.s) && focus.has(a.t)) || (lit.has(a.s) && lit.has(a.t)));
-          const strong = way || into || (partsLens && !!hot && touching);
+          const on = partsLens && !sel ? !hotBox || touching || picked === a.id : way || (sel ? a.t === picked : !focus || (focus.has(a.s) && focus.has(a.t)) || (lit.has(a.s) && lit.has(a.t)));
+          const strong = way || into || (partsLens && !!hotBox && touching);
           const w = a.calls.length;
           const thin = partsLens && !strong && picked !== a.id;
           const route = line(a);
@@ -1087,7 +1089,7 @@ export function MapView({
       ...claimed,
       ...order,
     ];
-  }, [data, layout, boxes, base, moved, open, mode, focus, picked, lit, inside, plan, arrowVerdicts, calm, hover, trail, claims, hidden, around, wayRoutes, partsLens, rest, hot]);
+  }, [data, layout, boxes, base, moved, open, mode, focus, picked, lit, inside, plan, arrowVerdicts, calm, hover, trail, claims, hidden, around, wayRoutes, partsLens, rest, hotBox]);
 
   // Bring what is lit into view, but only when asked: a click on the map must not move it.
   // The picture is as large as the area allows. Lit boxes that cannot fit at a readable size

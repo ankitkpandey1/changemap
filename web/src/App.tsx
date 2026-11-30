@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Bot, Flag, FolderTree, GitCompareArrows, Keyboar
 import { callKey, useAnswers } from "./answers";
 import { useFlags, useStored, storeKey } from "./flags";
 import { layout, peek, type Placed } from "./layout";
-import { LOOSE, NONE, isPartBox, lensIds, type Lens } from "./lens";
+import { LOOSE, NONE, ONLY_BEFORE, ONLY_NOW, isPartBox, lensIds, type Lens } from "./lens";
 import { partsOf, worthParts } from "./parts";
 import { Legend } from "./Legend";
 import { KeyHelp } from "./KeyHelp";
@@ -126,7 +126,10 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
     setTrail((t) => addFresh(t, source));
   }
 
-  const openKey = [...new Set([...(lens.parts ? [] : pinned), ...needs(data, loc.view, lens), ...lensIds(lens)])].sort().join(" ");
+  const need = [...needs(data, loc.view, lens)];
+  // an open part is drawn from the steps of the side that is shown
+  const oneSide = lens.parts && (loc.mode === "before" || loc.mode === "now") && need.some(isPartBox) ? [loc.mode === "before" ? ONLY_BEFORE : ONLY_NOW] : [];
+  const openKey = [...new Set([...(lens.parts ? [] : pinned), ...need, ...lensIds(lens), ...oneSide])].sort().join(" ");
   const open = useMemo(() => new Set(openKey ? openKey.split(" ") : []), [openKey]);
   const [made, setLay] = useState<(Placed & { of: Data }) | null>(null);
   // a layout made before is used in the same render, so Back and Forward draw at once

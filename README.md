@@ -92,8 +92,11 @@ exact lines only where you choose.
   code joins them, dotted where the next part is only next. "Start" opens the first change;
   Next goes on, part after part, to the last one, and the panel says "Part 3 of 89 · change 41
   of 298". A part you went through gets a tick.
-- **Reading order.** Each function shows the calls it makes next, in the order they run, with
-  full names; calls in the code are links, and a flow is marked in the code it runs through.
+- **Reading order.** An opened part is its steps top to bottom in the order they run, a step
+  set in under the one that calls it. Click a step and its code is the first thing in the
+  panel; one line above it counts its calls, uses, callers, flows and tests, and each count
+  goes to its list below the code. Calls in the code are links, and a flow is marked in the
+  code it runs through.
   "Read this part top to bottom" walks a part in order.
 - **A map you open in place.** Boxes are packages. Click one and it opens into its modules,
   a module into its functions and the calls between them. Neighbours keep their places.

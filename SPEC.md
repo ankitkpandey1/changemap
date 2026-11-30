@@ -190,6 +190,12 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   all opened has a tick in place of its number, on the card and in the list; the page keeps
   that in the browser, as it keeps flags. A plan that is being answered has no ticks: there
   the answers say what is left. An entry flow, which is no part, is walked to its last step.
+- **An opened part reads top to bottom.** Its steps stand one under the other in the order
+  they run, each with its number. A step is set in under the step that calls it (for a
+  variable, the step that uses it), and a short line joins the two. Any other call between two
+  steps of the part is drawn at the right edge of the part when one of the two is picked or
+  pointed at. Steps with no call between them (the separate edits) stand in columns of about
+  eight. Boxes are not grouped by module here: the module is the small line in each box.
 - **A very large change stays readable.** The map draws the 24 biggest parts in reading
   order and the 150 biggest of the smaller parts under them, and says how many there are. The
   others are reached by search and by folder. Lists in the panel show a screen and grow on
@@ -202,7 +208,9 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   again when the view is left.
 - **One layout for Before, Now and What changed.** The layout is computed once for the union of
   both sides, so boxes never move when the switch changes. Deleted things are not drawn in Now;
-  new things are not drawn in Before.
+  new things are not drawn in Before. An opened part is the one exception: in Before and in Now
+  it holds the steps of that side only, closed up and set in by that side's calls, so each
+  reads as the flow on that side with no gaps.
 - **Colour plus words.** Green new, red deleted, amber changed, plain not edited. Every colour
   also has its word in the legend and in the panel. Functions where only comments or
   docstrings changed are drawn grey and counted.
@@ -211,7 +219,9 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
 - **The details panel opens on a click and closes again** (the X, or `Esc`). It is secondary
   to the map; it never replaces the picture with a long list.
 - **Click a function**: its diff, per function, in one column or side by side (the reader
-  chooses), with tabs What changed, Whole file, Before and Now. A removed run of three or more
+  chooses), with tabs What changed, Whole file, Before and Now. The code comes first, right
+  under the name. One line above it counts what is around the function (Calls, Uses, Called by,
+  Flows, Tests); each count goes to its list, and the lists stand below the code. A removed run of three or more
   lines that is added again elsewhere is tagged as moved. A line that stays where it was and only
   starts further in or out is shown once, marked as indent only. `j` and `k`, and the Previous and Next buttons,
   walk through the changes in the reading order of the parts.
@@ -289,7 +299,8 @@ Words on the page follow AGENTS.md rule 3. Test the wording on someone new to th
 - Layout by ELK (`elkjs`, layered, left to right, nested groups), computed in the browser.
   Parts with no call between them are laid out one by one and packed into rows; otherwise the
   layered layout stacks them into one tall column.
-- Lay out the union of before and after once, so boxes never move between views.
+- Lay out the union of before and after once, so boxes never move between views (an opened
+  part is laid out for the side shown; see section 3).
 - Layout must be deterministic for a given delta.
 - Build with `npm run build` in `web/`. The built page is about 1.9 MB, most of it ELK. There
   is no size budget beyond that. Target: a 10,000-line pull request opens in under 2 seconds

@@ -1,9 +1,9 @@
 import ELK from "elkjs/lib/elk-api.js";
 import workerSource from "elkjs/lib/elk-worker.min.js?raw";
 import type { ElkNode } from "elkjs/lib/elk-api";
-import { BY_PART, LOOSE } from "./lens";
+import { BY_PART, LOOSE, sideOf } from "./lens";
 import { routeAround } from "./route";
-import { arrows, classOf, homeOf, packages, parseCls, pkgLine, tree, type Arrow, type VNode } from "./model";
+import { arrows, classOf, fnHidden, homeOf, modHidden, packages, parseCls, parseFn, pkgLine, tree, type Arrow, type VNode } from "./model";
 import type { Data } from "./types";
 
 export interface Box {
@@ -294,8 +294,102 @@ async function lay(data: Data, open: Set<string>, spare: boolean): Promise<Place
   return layCore(data, open, spare, top);
 }
 
+/** How far a step is set in under the step that calls it. */
+const INDENT = 30;
+const ROW_GAP = 10;
+/** A list with no call in it stands in columns of about this many. */
+const COLUMN = 8;
+const LANE = 9;
+const LANES_MAX = 6;
+
+/**
+ * One open part as an outline. Its steps stand top to bottom in the order they are read. A step is set in under the
+ * nearest step above that calls it (or uses it, for a variable), and a short line joins the two. A step that no
+ * step above calls starts at the left edge: being set in always means a call the code has. Every other call of the
+ * part runs down the right side and is drawn with one of its two boxes picked, so at rest the lines are a tree.
+ */
+function layOutline(data: Data, open: Set<string>, part: VNode): Placed {
+  // with one side shown, only the steps of that side stand in the outline, and only its calls set a step in
+  const side = sideOf(open);
+  const kids = part.children.filter((k) => {
+    const { mod, fn } = parseFn(k.id);
+    const m = data.mods[mod];
+    return !m || !(modHidden(side, m.status) || fnHidden(side, m.fns.find((f) => f.name === fn)?.kind ?? "same"));
+  });
+  const ids = new Set(kids.map((k) => k.id));
+  const links = arrows(data, open, side).filter((a) => a.s !== a.t && ids.has(a.s) && ids.has(a.t));
+  const calls = new Set(links.map((a) => a.id));
+  const depth = new Map<string, number>();
+  const under = new Map<string, string>();
+  const stack: string[] = [];
+  for (const k of kids) {
+    while (stack.length && !calls.has(`${stack[stack.length - 1]}>${k.id}`)) stack.pop();
+    if (stack.length) under.set(k.id, stack[stack.length - 1]);
+    depth.set(k.id, stack.length);
+    stack.push(k.id);
+  }
+  const dims = new Map(kids.map((k) => [k.id, size(k, data)]));
+  const w = Math.min(420, Math.max(200, ...kids.map((k) => dims.get(k.id)!.width)));
+  const flat = under.size === 0;
+  const rows = flat && kids.length > COLUMN + 2 ? Math.ceil(kids.length / Math.ceil(kids.length / COLUMN)) : kids.length;
+  const [PAD, TOP] = [14, HEAD + 8];
+  const boxes: Placed["boxes"] = {};
+  let [right, bottom, y] = [0, 0, TOP];
+  kids.forEach((k, i) => {
+    if (i % rows === 0) y = TOP;
+    const h = dims.get(k.id)!.height;
+    const x = PAD + (flat ? Math.floor(i / rows) * (w + 22) : depth.get(k.id)! * INDENT);
+    boxes[k.id] = { x, y, w, h, parent: part.id };
+    right = Math.max(right, x + w);
+    bottom = Math.max(bottom, y + h);
+    y += h + ROW_GAP;
+  });
+  const routes: Placed["routes"] = {};
+  const plain = new Set<string>();
+  // the calls that are not the outline: each in a lane at the right, the shortest nearest the boxes
+  const mid = (id: string, f: number) => boxes[id].y + boxes[id].h * f;
+  const others = links.filter((a) => under.get(a.t) !== a.s);
+  const taken: [number, number][][] = [];
+  for (const a of [...others].sort((p, q) => Math.abs(boxes[p.s].y - boxes[p.t].y) - Math.abs(boxes[q.s].y - boxes[q.t].y) || p.id.localeCompare(q.id))) {
+    const [y0, y1] = [mid(a.s, 0.68), mid(a.t, 0.32)];
+    const [lo, hi] = [Math.min(y0, y1) - 4, Math.max(y0, y1) + 4];
+    let lane = taken.findIndex((l) => l.every(([p, q]) => hi < p || lo > q));
+    if (lane < 0) lane = taken.length < LANES_MAX ? taken.length : Math.abs(Math.round(lo)) % LANES_MAX;
+    (taken[lane] ??= []).push([lo, hi]);
+    const bx = right + 16 + lane * LANE;
+    routes[a.id] = {
+      points: [
+        { x: boxes[a.s].x + boxes[a.s].w, y: y0 },
+        { x: bx, y: y0 },
+        { x: bx, y: y1 },
+        { x: boxes[a.t].x + boxes[a.t].w, y: y1 },
+      ],
+      round: 7,
+    };
+    plain.add(a.id);
+  }
+  for (const [t, s] of under) {
+    const [a, b] = [boxes[s], boxes[t]];
+    routes[`${s}>${t}`] = {
+      points: [
+        { x: a.x + 11, y: a.y + a.h },
+        { x: a.x + 11, y: b.y + b.h / 2 },
+        { x: b.x, y: b.y + b.h / 2 },
+      ],
+      round: 7,
+    };
+  }
+  const lanes = taken.length ? 22 + taken.length * LANE : 0;
+  boxes[part.id] = { x: 0, y: 0, w: Math.max(right + PAD + lanes, Math.round(Math.min(part.label.length, 30) * 8.6 + 190)), h: Math.max(bottom + PAD, HEAD + 30) };
+  const words = Object.fromEntries(links.map((l) => [l.id, arrowWords(l)]).filter(([, t]) => t));
+  placeLabels(routes, words, {}, new Set(Object.keys(routes)));
+  return { boxes, routes, open, plain };
+}
+
 /** Layout of the boxes `top`, with everything inside them. */
 async function layCore(data: Data, open: Set<string>, spare: boolean, top: VNode[]): Promise<Placed> {
+  if (open.has(BY_PART) && top.length === 1 && top[0].kind === "part" && top[0].open && top[0].children.length > 0 && top[0].children.every((c) => c.kind === "fn"))
+    return layOutline(data, open, top[0]);
   const inTop = new Set<string>();
   const seen = (n: VNode) => {
     inTop.add(n.id);

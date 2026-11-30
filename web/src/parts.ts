@@ -1,4 +1,4 @@
-import { LOOSE, NO_AGENT, NONE, BY_PART, partBox } from "./lens";
+import { LOOSE, NO_AGENT, NONE, BY_PART, partBox, sideOf } from "./lens";
 import { allCalls, callHidden, fnId, things, valueOf, type Arrow, type Call, type VNode } from "./model";
 import { span } from "./source";
 import type { Data, Flow, FnKind, Mode } from "./types";
@@ -432,7 +432,46 @@ export const partFor = (data: Data, agent: boolean, mod: string, fn: string): Pa
 const partOf = (data: Data, open: Set<string>, mod: string, fn: string) => partFor(data, !open.has(NO_AGENT), mod, fn);
 
 /** The boxes inside an open part: its functions. The separate edits have no calls to follow, so they are grouped by module, the most edited first. */
-function partChildren(data: Data, p: Part): VNode[] {
+/**
+ * The order the functions of a part are read in, by box id: the steps as they run now, and a step that no longer
+ * runs right after the steps under the one that ran it. Top to bottom on the map is this order.
+ */
+function readOrder(data: Data, p: Part, side: "before" | "now" | "change"): Map<string, number> {
+  const rank = new Map<string, number>();
+  const f = p.flow === null ? null : data.flows?.[p.flow];
+  if (!f) return rank;
+  interface N {
+    id: string;
+    kids: N[];
+  }
+  const root: N = { id: "", kids: [] };
+  const made = new Map<string, N>();
+  for (const steps of side === "before" ? [f.before, f.now] : [f.now, f.before]) {
+    const stack: { n: N; d: number }[] = [{ n: root, d: -1 }];
+    for (const s of steps) {
+      if (!s.m) continue;
+      while (stack.length > 1 && stack[stack.length - 1].d >= s.d) stack.pop();
+      const id = fnId(s.m, s.fn);
+      let n = made.get(id);
+      if (!n) {
+        n = { id, kids: [] };
+        made.set(id, n);
+        stack[stack.length - 1].n.kids.push(n);
+      }
+      stack.push({ n, d: s.d });
+    }
+  }
+  // not recursive: a chain of calls can be as long as the part
+  const todo = [...root.kids].reverse();
+  while (todo.length) {
+    const n = todo.pop()!;
+    rank.set(n.id, rank.size);
+    for (let i = n.kids.length - 1; i >= 0; i--) todo.push(n.kids[i]);
+  }
+  return rank;
+}
+
+function partChildren(data: Data, p: Part, side: "before" | "now" | "change"): VNode[] {
   const fns = p.fns
     .filter((f) => p.drawn.has(key(f.mod, f.name)))
     .map((f) => ({
@@ -448,8 +487,15 @@ function partChildren(data: Data, p: Part): VNode[] {
         ...(f.var ? { var: true } : {}),
       },
     }));
-  // a part of more than a screenful of functions is read by module first
-  if (p.by !== "loose" && (fns.length <= 25 || new Set(fns.map((f) => f.mod)).size < 2)) return fns.map((f) => f.node);
+  // a part is an outline read top to bottom; the separate edits, which no call joins, are read by module
+  if (p.by !== "loose") {
+    const rank = readOrder(data, p, side);
+    const at = (f: (typeof fns)[number]) => rank.get(f.node.id) ?? rank.size;
+    return fns
+      .map((f, i) => ({ f, i }))
+      .sort((x, y) => at(x.f) - at(y.f) || x.i - y.i)
+      .map(({ f }) => f.node);
+  }
   const by = new Map<string, VNode[]>();
   for (const f of fns) (by.get(f.mod) ?? by.set(f.mod, []).get(f.mod)!).push(f.node);
   const sum = new Map<string, number>();
@@ -495,7 +541,7 @@ export function partsTree(data: Data, open: Set<string>): VNode[] {
       kind: "part",
       label: p.title,
       open: isOpen,
-      children: isOpen ? partChildren(data, p) : [],
+      children: isOpen ? partChildren(data, p, sideOf(open)) : [],
       small: p.small,
       seq: p.n,
       folder,

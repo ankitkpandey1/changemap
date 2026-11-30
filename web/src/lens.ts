@@ -5,6 +5,13 @@
 export const BY_PART = "lens:parts";
 /** Present when the agent's flows are left out of the parts. */
 export const NO_AGENT = "lens:no-agent";
+/**
+ * Present while a part is open and the page shows one side only. The outline of the part is then made of that
+ * side's steps alone, so Before has no holes where the new steps stand in What changed.
+ */
+export const ONLY_BEFORE = "lens:before";
+export const ONLY_NOW = "lens:now";
+export const sideOf = (open: Set<string>): "before" | "now" | "change" => (open.has(ONLY_BEFORE) ? "before" : open.has(ONLY_NOW) ? "now" : "change");
 /** The box of the changed functions that are in no part. */
 export const LOOSE = "part:loose";
 /** What a function that no box stands for is called by the lookups that draw boxes. */

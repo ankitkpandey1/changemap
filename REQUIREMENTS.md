@@ -165,7 +165,8 @@ is the product; if research shows a better form for some part, the builder may u
 
 - **Flow view.** Decision: an ordered list of steps, grouped by module, before and now side by
   side with added, removed and changed steps marked; the same path lights up on the map; each
-  step opens its diff. Call-path tools of this kind beat plain browsing in studies (Reacher,
+  step opens its diff. On the map an opened part is that same list: its steps top to bottom in
+  run order, a step set in under the step that calls it. Call-path tools of this kind beat plain browsing in studies (Reacher,
   Stacksplorer). No study compares this with a sequence diagram, so this is a judgement.
 - **Before and now.** Decision: one merged map with added, removed and changed drawn
   differently, plus the switch to either side (Gleicher's "explicit encoding").
@@ -219,7 +220,10 @@ is the product; if research shows a better form for some part, the builder may u
 Done:
 
 - The map opens in place: package, then modules, then functions. Calls roll up to whatever
-  boxes are on the map. Before, Now and What changed share one layout.
+  boxes are on the map. Before, Now and What changed share one layout; an opened part shows
+  the steps of the side chosen, closed up.
+- An opened part reads top to bottom, and a function's panel starts with its code; the lists
+  around it stand below, counted in one line above the code.
 - Click a function: its diff, with What changed, Whole file, Before and Now tabs. Click an
   arrow: the calls behind it.
 - Flow: routes, tasks, event listeners, commands and `main` that are new, moved, removed or

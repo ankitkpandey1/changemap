@@ -2848,3 +2848,48 @@ header .send-bar .btn {
 .part-card > .part-n {
   margin-top: 1px;
 }
+
+/* a function's panel: its name and what happened to it on one line, then one line of counts, then the code */
+.fn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  margin: 8px 0 6px;
+}
+.fn-head h2,
+.fn-head p {
+  margin: 0;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+.fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--mut);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.fact b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.fact:hover {
+  border-color: var(--blue);
+  color: var(--ink);
+}
+.fn-around {
+  margin-top: 18px;
+  scroll-margin-top: 8px;
+}

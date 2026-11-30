@@ -3,7 +3,7 @@ import { Bot, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Variable }
 import { Code, Diff } from "./Diff";
 import { CallList, Crumbs, Paged, ROOT, Row, Tabs, Tag, trail, whenWord, type Props } from "./common";
 import { PlanSaid } from "./BuiltPanel";
-import { TestFiles } from "./Extras";
+import { TestFiles, testFilesFor } from "./Extras";
 import { CallLinks, rememberPlace, restorePlace, written, type CallLink } from "./links";
 import { allCalls, callHidden, hasVars, varOf, type Call } from "./model";
 import { flowsAt, stopsOf, tourAt, tourStep } from "./nav";
@@ -205,6 +205,25 @@ function ReachedFrom({ data, id, name, flow, mode, go }: { data: Data; id: strin
         step {j + 1}
         {line ? `, line ${line}` : ""}: <code>{from.fn}</code>
       </button>
+    </p>
+  );
+}
+
+/**
+ * One line under the name: how many calls, uses, callers, flows and test files there are. Each goes to its list, which
+ * stands below the code. A count of nothing is left out; a null count is a list with no number to say.
+ */
+function Facts({ items }: { items: [label: string, n: number | null, id: string][] }) {
+  const list = items.filter(([, n]) => n !== 0);
+  if (!list.length) return null;
+  return (
+    <p className="facts">
+      {list.map(([label, n, id]) => (
+        <button key={label} className="fact" title="Listed below the code" onClick={() => document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" })}>
+          {label}
+          {n !== null && <b>{n}</b>}
+        </button>
+      ))}
     </p>
   );
 }
@@ -433,6 +452,7 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
   const uses = calls.filter((c) => c.use && c.a === view.id && c.fa === f.name);
   const intoRefs = calls.filter((c) => c.ref && c.b === view.id && c.fb === f.name);
   const outRefs = calls.filter((c) => c.ref && c.a === view.id && c.fa === f.name);
+  const tests = testFilesFor(data, view.id, f.name);
   return (
     <>
       <Crumbs
@@ -448,24 +468,40 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
         }
       />
       <TourBar data={data} agent={lens.agent} view={flow ? { kind: "flow", index: flow.index, stop: flow.stop } : view} mode={mode} go={go} />
-      <h2>
-        {f.var && <Variable size={17} aria-hidden="true" className="var-mark" />} <code>{f.name}</code>
-      </h2>
-      <p>
-        <Tag kind={f.docs_only ? "other" : f.kind}>{changeWord(f)}</Tag> {f.route && <span className="route">{f.route}</span>}{" "}
-        <span className="mut small">
-          {f.var ? "variable " : ""}in {m.name}
-        </span>
-      </p>
+      <div className="fn-head">
+        <h2>
+          {f.var && <Variable size={17} aria-hidden="true" className="var-mark" />} <code>{f.name}</code>
+        </h2>
+        <p>
+          <Tag kind={f.docs_only ? "other" : f.kind}>{changeWord(f)}</Tag> {f.route && <span className="route">{f.route}</span>}{" "}
+          <span className="mut small">
+            {f.var ? "variable " : ""}in {m.name}
+          </span>
+        </p>
+      </div>
       <PlanSaid data={data} f={f} go={go} />
-      <NextCalls data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />
-      <OnFlows data={data} id={view.id} name={f.name} now={flow?.index ?? null} go={go} />
-      <TestFiles data={data} mod={view.id} name={f.name} />
-      <Signature f={f} mode={mode} />
-      {flow && <ReachedFrom data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />}
+      {/* the code comes first; what is around it stands below, and this one line says how much there is and goes to it */}
+      <Facts
+        items={[
+          ["Calls", out.length, "fn-calls"],
+          ["Uses", uses.length, "fn-uses"],
+          [f.var ? "Used by" : "Called by", into.length, "fn-called-by"],
+          [data.plan ? "Where it runs" : "Flows", flowsAt(data, view.id, f.name).length, "fn-around"],
+          ["Tests", tests === null ? 0 : tests.length || null, "fn-tests"],
+        ]}
+      />
       <CallLinks.Provider value={links}>
         <FnCode key={view.id + view.index} m={m} f={f} mode={mode} />
       </CallLinks.Provider>
+      <div id="fn-around" className="fn-around">
+        <NextCalls data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />
+        {flow && <ReachedFrom data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />}
+        <OnFlows data={data} id={view.id} name={f.name} now={flow?.index ?? null} go={go} />
+        <div id="fn-tests">
+          <TestFiles data={data} mod={view.id} name={f.name} />
+        </div>
+        <Signature f={f} mode={mode} />
+      </div>
       <p className="srcs">
         <CopyPrompt
           data={data}
@@ -479,21 +515,23 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
         {f.kind !== "gone" && <Source data={data} side="now" file={m.file} line={f.hline} />}
       </p>
       {f.var ? (
-        <UsedBy data={data} f={f} calls={into} mode={mode} go={go} />
+        <div id="fn-called-by">
+          <UsedBy data={data} f={f} calls={into} mode={mode} go={go} />
+        </div>
       ) : (
         <>
-          <h3>Is called by</h3>
+          <h3 id="fn-called-by">Is called by</h3>
           {f.route && (
             <p className="mut">
               Run by the framework for <span className="route">{f.route}</span>.
             </p>
           )}
           {(!f.route || into.length > 0) && <CallList data={data} calls={into} side="a" go={go} />}
-          <h3>Calls</h3>
+          <h3 id="fn-calls">Calls</h3>
           <CallList data={data} calls={out} side="b" go={go} />
           {uses.length > 0 && (
             <>
-              <h3>Uses</h3>
+              <h3 id="fn-uses">Uses</h3>
               <p className="mut small">Changed variables this function reads or writes.</p>
               <CallList data={data} calls={uses} side="b" go={go} quiet />
             </>
