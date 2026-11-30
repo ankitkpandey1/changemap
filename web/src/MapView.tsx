@@ -207,8 +207,9 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
         </span>
         <span className="part-foot">
           <span className="mut">
-            {c.count}
-            {c.lines ? ` · +${c.lines[0].toLocaleString()} −${c.lines[1].toLocaleString()}` : ""}
+            <span className="nb">{c.count}</span>
+            <wbr />
+            {c.lines ? <span className="nb">{` · +${c.lines[0].toLocaleString()} −${c.lines[1].toLocaleString()}`}</span> : ""}
           </span>
           <Counts d={d} />
         </span>
@@ -236,8 +237,13 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
         </span>
         <span className="part-foot">
           <span className="mut">
-            {c.built ?? c.count}
-            {c.lines && (!c.built || c.lines[0] || c.lines[1]) ? ` · +${c.lines[0].toLocaleString()} −${c.lines[1].toLocaleString()}${c.count.includes(",") ? "" : " lines"}` : ""}
+            {c.built ?? <span className="nb">{c.count}</span>}
+            <wbr />
+            {c.lines && (!c.built || c.lines[0] || c.lines[1]) ? (
+              <span className="nb">{` · +${c.lines[0].toLocaleString()} −${c.lines[1].toLocaleString()}${c.count.includes(",") ? "" : " lines"}`}</span>
+            ) : (
+              ""
+            )}
           </span>
           {!c.built && <Counts d={d} />}
         </span>

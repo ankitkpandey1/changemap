@@ -1935,6 +1935,13 @@ aside {
 .dl-to .ln-sign {
   color: var(--blue);
 }
+/* the two line counts of a card stay together when the row breaks */
+.nb {
+  white-space: nowrap;
+}
+.part-foot > .mut {
+  min-width: 0;
+}
 /* a line that only starts further in or out: read once, quietly */
 .dl-dent {
   background: color-mix(in srgb, var(--mut) 9%, transparent);
