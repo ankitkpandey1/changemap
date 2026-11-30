@@ -21,7 +21,7 @@ lines into one offline HTML page: a call-graph diff you can click through.
   used, no tokens are spent, and it gives no verdict.
 - **No clone needed.** Give it a pull request address.
 
-![The page opens on the parts of a change, opens one part as a list of steps top to bottom, steps through it with the code beside it, follows a call in the code to its step, and reads the whole part top to bottom](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/demo.gif)
+![The page opens on the parts of a change, opens one part as a list of steps top to bottom, steps through it with the code beside it, follows a call in the code to its step, reads the whole part top to bottom, and opens an entry point as one list of its steps](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/demo.gif)
 
 ## Install
 
@@ -98,7 +98,8 @@ exact lines only where you choose.
   goes to its list below the code: the calls it makes next in the order they run, with full
   names, then who calls it. Calls in the code are links, and a flow is marked in the code it
   runs through.
-  "Read this part top to bottom" walks a part in order.
+  "Read this part top to bottom" walks a part in order; an entry point has the same button
+  for its flow.
 - **A map you open in place.** Boxes are packages. Click one and it opens into its modules,
   a module into its functions and the calls between them. Neighbours keep their places.
 - **Before, Now and What changed.** One layout for all three (an opened part shows the steps
