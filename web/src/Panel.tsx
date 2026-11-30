@@ -8,8 +8,8 @@ import { FnView } from "./FnPanel";
 import { ClsView, ModView } from "./ModPanel";
 import { AuthorWords, OtherFiles } from "./Extras";
 import { AgentProblems, LooseView, PartsList } from "./PartsPanel";
-import { Counts, Crumbs, MarksContext, ModRow, Paged, ROOT, RefTag, Row, n, whenWord, type Props } from "./common";
-import { BIG_PKG, boxName, drawnIn, hasVars, ranked, clsId, fnId, packages, pkgId, pkgLine, tally, things, type Arrow } from "./model";
+import { Counts, Crumbs, Explain, MarksContext, ModRow, Paged, ROOT, RefTag, Row, n, whenWord, type Props } from "./common";
+import { BIG_PKG, boxName, drawnIn, hasVars, ranked, clsId, fnId, packages, pkgId, pkgLine, tally, type Arrow } from "./model";
 import { fnOfView } from "./nav";
 import { partsOf } from "./parts";
 import { WORD, changeWord, type Data, type Flow, type Mod, type View } from "./types";
@@ -302,11 +302,16 @@ function Overview({ data, go, lens, seen, mode }: Props) {
           ) : (
             <>
               <h3>The change in {parts!.list.filter((p) => p.by !== "loose").length === 1 ? "one part" : `${parts!.list.filter((p) => p.by !== "loose").length.toLocaleString()} parts`}</h3>
-              <p className="mut small">
-                {things(parts!.total - h.vars, h.vars)} · {parts!.list.filter((p) => p.by !== "loose").length.toLocaleString()} parts · {(parts!.total - parts!.inParts).toLocaleString()} on their own.{" "}
-                {parts!.inParts.toLocaleString()} of them are in a part: changed functions that call each other{h.vars > 0 ? ", with the variables they use" : ""}. The map draws them in the order to
-                read them, a part before the parts it calls, and the smaller ones in a grid below. Click one to open it.
-              </p>
+              <Explain
+                fact={
+                  <>
+                    {parts!.inParts.toLocaleString()} of the {parts!.total.toLocaleString()} changes are in a part · {(parts!.total - parts!.inParts).toLocaleString()} on their own.
+                  </>
+                }
+              >
+                A part is changed functions that call each other{h.vars > 0 ? ", with the variables they use" : ""}. The map draws the parts in the order to read them, a part before the parts it
+                calls, and the smaller ones in a grid below. Click one to open it. Start opens the first change of part 1; Next then goes on, part after part, to the last change.
+              </Explain>
             </>
           )}
           <PartsList data={data} agent={lens.agent} seen={seen} mode={mode} go={go} />

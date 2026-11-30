@@ -123,6 +123,23 @@ export function RefTag() {
   );
 }
 
+/**
+ * A fact, with the words that say how to read it behind one click. The fact is always there; the explanation is
+ * read once, when it is wanted, and not on every visit.
+ */
+export function Explain({ fact, children }: { fact: ReactNode; children: ReactNode }) {
+  const [on, setOn] = useState(false);
+  return (
+    <p className="mut small explain">
+      {fact}{" "}
+      <button type="button" className="linkish why" aria-expanded={on} onClick={() => setOn(!on)}>
+        {on ? "Hide" : "How to read this"}
+      </button>
+      {on && <span className="why-text">{children}</span>}
+    </p>
+  );
+}
+
 export function CallList({ data, calls, side, go, own, quiet }: { data: Data; calls: Call[]; side: "a" | "b"; go: Props["go"]; own?: boolean; quiet?: boolean }) {
   if (!calls.length && quiet) return null;
   if (!calls.length) return <p className="mut">None found. The script follows direct calls and emitted events; a call through an object it cannot type is not seen.</p>;

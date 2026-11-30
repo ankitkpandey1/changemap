@@ -10,10 +10,14 @@ All notable changes are listed here. The format follows
 - An opened part reads top to bottom: its steps stand one under the other in run order, a step
   set in under the step that calls it, with a short line between the two. The other calls
   inside the part are drawn at its right edge when a step is picked or pointed at. Boxes in a
-  part are no longer grouped by module. Separate edits stand in columns of about eight.
+  part are no longer grouped by module. Separate edits stand in two columns.
 - In Before and in Now an opened part holds the steps of that side only, closed up.
 - A function's panel starts with its code. One line above the code counts its calls, uses,
   callers, flows and tests; each count goes to its list, which now stands below the code.
+- Fewer words at rest. The words that say how to read the parts and the steps are behind
+  "How to read this"; the counts stay in view. A step in a part's panel is two lines: its name,
+  then its module, what happened to it and its marks. The card of edits in one file shows the
+  file's path where it used to repeat one sentence.
 
 ## [1.1.0]
 

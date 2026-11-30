@@ -134,14 +134,14 @@ export function PartsList({ data, agent, seen, mode, go }: { data: Data; agent: 
       {ticks && (
         <div className="tour-start">
           {first ? (
-            <button className="btn primary" onClick={() => go(first)} title="Next (n) then goes through every change, part after part">
+            <button className="btn primary" onClick={() => go(first)} title="Start at part 1. Next (n) then goes through every change, part after part, to the last one">
               <Play size={13} aria-hidden="true" /> {!done.size ? "Start" : from!.n ? `Go on with part ${from!.n.toLocaleString()}` : "Go on with the separate edits"}
             </button>
           ) : null}
           <span className="mut small">
             {done.size
               ? `${numbered.filter((p) => done.has(p)).length.toLocaleString()} of ${numbered.length.toLocaleString()} parts gone through${first ? "" : all ? ": every change was opened" : `. What is left is not in ${mode === "before" ? "Before" : "Now"}`}.`
-              : "Start at part 1; Next goes on to the part after, to the last change."}
+              : ""}
           </span>
         </div>
       )}

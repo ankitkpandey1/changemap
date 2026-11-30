@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Bot, ChevronRight, Play, Route as RouteIcon, Terminal, Variable, Zap } from "lucide-react";
-import { Built, Crumbs, ROOT, Row, n, type Props } from "./common";
+import { Built, Crumbs, Explain, ROOT, Row, n, type Props } from "./common";
 import { things } from "./model";
 import { stopsOf } from "./nav";
 import { ReadButton } from "./ReadAll";
@@ -91,11 +91,13 @@ function StepCard({ data, s, i, side, lone, flow, go }: { data: Data; s: Step; i
     <>
       <span className={`step-no s-${side}`}>{i + 1}</span>
       <span className="step-main">
-        <span className="mut small">{s.mod}</span>
         <code>
           {s.v && <Variable size={12} aria-label="variable" className="var-mark" />} {s.fn}
         </code>
-        <span className="small">{missing ? "planned" : word}</span>
+        <span className="small step-sub">
+          <span className="mut">{s.mod} · </span>
+          {missing ? "planned" : word}
+        </span>
         {judged && (judged.built || judged.unplanned) && (
           <span className="step-tags">
             <Built x={judged} how={judged.kind === "gone" ? "deleted" : judged.kind === "new" ? undefined : "edited"} />
@@ -248,12 +250,18 @@ export function FlowView({ data, view, go, mode, lens }: Props & { view: { kind:
           .
         </p>
       )}
-      <p className="mut small">
-        {n(f.before.length, "step")} before, {f.now.length} now. Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see
-        its code; then <kbd>n</kbd> and <kbd>p</kbd> go to the next and the previous.
+      <Explain
+        fact={
+          <>
+            {n(f.before.length, "step")} before, {f.now.length} now.
+          </>
+        }
+      >
+        Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see its code; then <kbd>n</kbd> and <kbd>p</kbd> go to the
+        next and the previous.
         {[...f.before, ...f.now].some((x) => x.v) && " A step with the variable mark is a changed variable; the step above it reads or writes it."}
         {[...f.before, ...f.now].some((x) => x.r) && " A step marked “named above, called later” is only named by the one above it, for example in a table; something else calls it later."}
-      </p>
+      </Explain>
       {missedIn(data, f).length > 0 && (
         <p className="note small">
           The script could not follow some calls here, so the flow may run more than it shows:{" "}

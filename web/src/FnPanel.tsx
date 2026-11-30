@@ -302,11 +302,15 @@ function NextCalls({ data, id, name, flow, mode, go }: { data: Data; id: string;
 }
 
 /** The flows a function is on, each one a click back to the flow at this function. */
-function OnFlows({ data, id, name, now, go }: { data: Data; id: string; name: string; now: number | null; go: Props["go"] }) {
+function onFlows(data: Data, id: string, name: string) {
   const every = flowsAt(data, id, name);
   // a computed flow that the agent's or the plan's parts already cover is folded away on the first screen: not named here either
   const own = every.filter((x) => !data.flows![x.index].covered);
-  const list = own.length ? own : every;
+  return own.length ? own : every;
+}
+
+function OnFlows({ data, id, name, now, go }: { data: Data; id: string; name: string; now: number | null; go: Props["go"] }) {
+  const list = onFlows(data, id, name);
   if (!list.length)
     return (
       <p className="mut small on-flows">
@@ -486,7 +490,7 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
           ["Calls", out.length, "fn-calls"],
           ["Uses", uses.length, "fn-uses"],
           [f.var ? "Used by" : "Called by", into.length, "fn-called-by"],
-          [data.plan ? "Where it runs" : "Flows", flowsAt(data, view.id, f.name).length, "fn-around"],
+          [data.plan ? "Where it runs" : "Flows", onFlows(data, view.id, f.name).length, "fn-flows"],
           ["Tests", tests === null ? 0 : tests.length || null, "fn-tests"],
         ]}
       />
@@ -496,7 +500,9 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
       <div id="fn-around" className="fn-around">
         <NextCalls data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />
         {flow && <ReachedFrom data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />}
-        <OnFlows data={data} id={view.id} name={f.name} now={flow?.index ?? null} go={go} />
+        <div id="fn-flows">
+          <OnFlows data={data} id={view.id} name={f.name} now={flow?.index ?? null} go={go} />
+        </div>
         <div id="fn-tests">
           <TestFiles data={data} mod={view.id} name={f.name} />
         </div>

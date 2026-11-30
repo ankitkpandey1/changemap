@@ -329,9 +329,11 @@ function layOutline(data: Data, open: Set<string>, part: VNode): Placed {
     stack.push(k.id);
   }
   const dims = new Map(kids.map((k) => [k.id, size(k, data)]));
-  const w = Math.min(420, Math.max(200, ...kids.map((k) => dims.get(k.id)!.width)));
   const flat = under.size === 0;
-  const rows = flat && kids.length > COLUMN + 2 ? Math.ceil(kids.length / Math.ceil(kids.length / COLUMN)) : kids.length;
+  // steps with no call between them: two columns, so both are in view beside the panel; more only for a very long list
+  const cols = !flat || kids.length <= COLUMN + 2 ? 1 : Math.max(2, Math.ceil(kids.length / (COLUMN * 3)));
+  const rows = Math.ceil(kids.length / cols);
+  const w = Math.min(cols > 1 ? 310 : 420, Math.max(200, ...kids.map((k) => dims.get(k.id)!.width)));
   const [PAD, TOP] = [14, HEAD + 8];
   const boxes: Placed["boxes"] = {};
   let [right, bottom, y] = [0, 0, TOP];

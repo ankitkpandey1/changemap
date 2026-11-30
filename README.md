@@ -95,12 +95,14 @@ exact lines only where you choose.
 - **Reading order.** An opened part is its steps top to bottom in the order they run, a step
   set in under the one that calls it. Click a step and its code is the first thing in the
   panel; one line above it counts its calls, uses, callers, flows and tests, and each count
-  goes to its list below the code. Calls in the code are links, and a flow is marked in the
-  code it runs through.
+  goes to its list below the code: the calls it makes next in the order they run, with full
+  names, then who calls it. Calls in the code are links, and a flow is marked in the code it
+  runs through.
   "Read this part top to bottom" walks a part in order.
 - **A map you open in place.** Boxes are packages. Click one and it opens into its modules,
   a module into its functions and the calls between them. Neighbours keep their places.
-- **Before, Now and What changed.** One layout for all three, so you see what appears and
+- **Before, Now and What changed.** One layout for all three (an opened part shows the steps
+  of the side you chose, closed up), so you see what appears and
   what goes. New is green, deleted red, changed amber. Each colour also has its word.
 - **A diff for one function.** Click a function: its lines changed, with line numbers, plus
   tabs for Before, Now and the whole file. Click an arrow: the calls behind it.

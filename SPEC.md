@@ -194,8 +194,8 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   they run, each with its number. A step is set in under the step that calls it (for a
   variable, the step that uses it), and a short line joins the two. Any other call between two
   steps of the part is drawn at the right edge of the part when one of the two is picked or
-  pointed at. Steps with no call between them (the separate edits) stand in columns of about
-  eight. Boxes are not grouped by module here: the module is the small line in each box.
+  pointed at. Steps with no call between them (the separate edits) stand in two columns, more
+  for a very long list. Boxes are not grouped by module here: the module is the small line in each box.
 - **A very large change stays readable.** The map draws the 24 biggest parts in reading
   order and the 150 biggest of the smaller parts under them, and says how many there are. The
   others are reached by search and by folder. Lists in the panel show a screen and grow on
@@ -216,6 +216,9 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   docstrings changed are drawn grey and counted.
 - **Arrows mean "calls".** A new call, a removed call, and both are drawn differently. Calls
   matched by method name only are marked in a different line style and listed in the legend.
+- **Facts in view, explanations one click away.** A count worked out from the code is always
+  shown. The sentences that say how to read a list ("a step set further right is called by the
+  one above it") are behind "How to read this" beside the count.
 - **The details panel opens on a click and closes again** (the X, or `Esc`). It is secondary
   to the map; it never replaces the picture with a long list.
 - **Click a function**: its diff, per function, in one column or side by side (the reader

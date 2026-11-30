@@ -2893,3 +2893,28 @@ header .send-bar .btn {
   margin-top: 18px;
   scroll-margin-top: 8px;
 }
+
+/* a fact with its explanation behind one click */
+.explain .why {
+  font-size: inherit;
+  white-space: nowrap;
+}
+.explain .why-text {
+  display: block;
+  margin-top: 4px;
+}
+.step-sub {
+  overflow-wrap: anywhere;
+}
+/* a step in the part panel: its name, then where it is, what happened to it and its marks on one line */
+.step-main {
+  flex-flow: row wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+.step-main > code {
+  flex: 0 0 100%;
+}
+.step-main .step-tags {
+  margin-top: 0;
+}

@@ -276,11 +276,8 @@ function build(data: Data, withAgent: boolean): Parts | null {
       p.starts = "Changed variables that several parts use, or none, each with the functions that use it.";
       continue;
     }
-    if (p.together) {
-      p.starts = `Changed functions in the same ${p.together === "class" ? "class" : "file"}. They do not call each other.`;
-      continue;
-    }
-    if (!p.entries.length) {
+    // edits in one file or class that do not call each other: the title says so, and this line says where they are
+    if (p.together || !p.entries.length) {
       // no entry point runs it: say where it lives, the file for one module and the names for several
       const mods = p.mods.map((id) => data.mods[id]);
       p.starts = mods.length === 1 ? (mods[0].file ?? mods[0].name) : `${n(mods.length, "module")}: ${nameList(mods.map((m) => short(m.name)))}`;
