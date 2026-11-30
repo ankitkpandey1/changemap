@@ -16,11 +16,11 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { Bot, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CirclePlus, CircleX, Eye, Flag, Undo2 } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CirclePlus, CircleX, Eye, Flag, Undo2, Variable } from "lucide-react";
 import { absolute, arrowWords, BEND, elbow, HEAD, type Placed, type Pt } from "./layout";
 import { BY_PART, LOOSE, NO_AGENT } from "./lens";
 import { builtWords, partsOf } from "./parts";
-import { arrows, boxName, classesOf, clsStatus, drawnIn, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, tree, type VNode } from "./model";
+import { arrows, boxName, classesOf, clsStatus, drawnIn, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, things, tree, type VNode } from "./model";
 import type { Mark } from "./watch";
 import { WORD, type Data, type Mod, type Mode, type Status, type Verdict } from "./types";
 
@@ -55,12 +55,14 @@ export interface Badge {
 }
 
 /** What a part says about itself on the picture by part. */
-type PartCard = { agent: boolean; planned: boolean; skim: boolean; loose: boolean; small: boolean; funcs: number; lines: [number, number] | null; more: string; built?: string };
+type PartCard = { agent: boolean; planned: boolean; skim: boolean; loose: boolean; small: boolean; count: string; lines: [number, number] | null; more: string; built?: string };
 
 type BoxData = {
   kind: "part" | "pkg" | "mod" | "cls" | "fn";
-  /** a function box in a part names its module */
+  /** a function box in a part names its module; a variable box says its value */
   sub?: string;
+  /** a variable, not a function */
+  isVar?: boolean;
   part?: PartCard;
   label: string;
   status: Status;
@@ -205,7 +207,7 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
         </span>
         <span className="part-foot">
           <span className="mut">
-            {c.funcs} function{c.funcs === 1 ? "" : "s"}
+            {c.count}
             {c.lines ? ` · +${c.lines[0].toLocaleString()} −${c.lines[1].toLocaleString()}` : ""}
           </span>
           <Counts d={d} />
@@ -234,8 +236,8 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
         </span>
         <span className="part-foot">
           <span className="mut">
-            {c.built ?? `${c.funcs} function${c.funcs === 1 ? "" : "s"}`}
-            {c.lines && (!c.built || c.lines[0] || c.lines[1]) ? ` · +${c.lines[0].toLocaleString()} −${c.lines[1].toLocaleString()} lines` : ""}
+            {c.built ?? c.count}
+            {c.lines && (!c.built || c.lines[0] || c.lines[1]) ? ` · +${c.lines[0].toLocaleString()} −${c.lines[1].toLocaleString()}${c.count.includes(",") ? "" : " lines"}` : ""}
           </span>
           {!c.built && <Counts d={d} />}
         </span>
@@ -246,10 +248,15 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
     );
   }
   return (
-    <div className={`box nopan ${cls}`} title={[d.label, d.line, d.built && BUILT_SAY[d.built]].filter(Boolean).join(" · ") || undefined} onPointerDown={grab}>
+    <div
+      className={`box nopan ${cls}${d.isVar ? " is-var" : ""}`}
+      title={[d.isVar ? `Variable ${d.label}` : d.label, d.isVar && d.sub, d.line, d.built && BUILT_SAY[d.built]].filter(Boolean).join(" · ") || undefined}
+      onPointerDown={grab}
+    >
       {handles}
       <span className="box-top">
         {d.canOpen && <ChevronRight size={14} aria-hidden="true" className="chev" />}
+        {d.isVar && <Variable size={13} aria-hidden="true" className="var-mark" />}
         <span className="box-name">{d.label}</span>
         <Marks d={d} />
         <Counts d={d} />
@@ -623,7 +630,8 @@ export function MapView({
             skim: p.skim,
             loose: p.by === "loose",
             small: !!n.small && !n.open,
-            funcs: real.length,
+            // the box is narrow: with variables the two counts are set apart by a comma
+            count: things(real.length - p.vars, p.vars).replace(" and ", ", "),
             lines: p.lines,
             more: p.fns.length > p.drawn.size ? `Draws ${p.drawn.size} of ${p.fns.length}; the panel lists all.` : "",
             built: judged ? builtWords(p.built!) : undefined,
@@ -743,7 +751,7 @@ export function MapView({
         width: b.w,
         height: b.h,
         hidden: gone,
-        ariaLabel: `${{ part: "Part", pkg: "Package", mod: "Module", cls: "Class", fn: "Function" }[n.kind]} ${n.label}, ${WORD[d.status]}${d.line ? `. ${d.line}` : ""}`,
+        ariaLabel: `${n.var ? "Variable" : { part: "Part", pkg: "Package", mod: "Module", cls: "Class", fn: "Function" }[n.kind]} ${n.label}, ${WORD[d.status]}${n.var && n.sub ? `. ${n.sub}` : ""}${d.line ? `. ${d.line}` : ""}`,
         draggable: false,
         zIndex: n.kind === "part" ? (n.open ? 0 : 30) : { pkg: 0, mod: 1, cls: 2, fn: 30 }[n.kind],
         data: {
@@ -751,6 +759,7 @@ export function MapView({
           kind: n.kind,
           label: n.label,
           sub: n.sub,
+          isVar: !!n.var,
           open: n.open,
           dim: false,
           picked: picked === n.id,
@@ -930,6 +939,8 @@ export function MapView({
           const thin = partsLens && !strong && picked !== a.id;
           const route = line(a);
           const words = plan ? (verdict ? GLYPH[verdict] : "") : mode === "change" ? arrowWords(a) : "";
+          // every line of this arrow is a use of a variable, and none is a call
+          const uses = a.uses > 0 && a.uses === a.calls.length;
           const thick = way
             ? wayRoutes.get(a.id)?.stub
               ? 1.8
@@ -947,7 +958,7 @@ export function MapView({
                     : 2.2;
           return {
             id: a.id,
-            ariaLabel: `Arrow: ${boxName(data, a.s)} ${a.refs > 0 && a.refs === a.calls.length ? "refers to" : "calls"} ${boxName(data, a.t)}`,
+            ariaLabel: `Arrow: ${boxName(data, a.s)} ${uses ? "uses" : a.refs > 0 && a.refs === a.calls.length ? "refers to" : "calls"} ${boxName(data, a.t)}`,
             type: "route",
             source: a.s,
             target: a.t,
@@ -967,7 +978,8 @@ export function MapView({
               strokeDasharray: a.refs > 0 && a.refs === a.calls.length ? "10 3 2 3" : dashed ? "6 5" : a.guessed === a.calls.length ? "1.5 5" : undefined,
               strokeLinecap: a.guessed === a.calls.length ? "round" : undefined,
             },
-            markerEnd: { type: MarkerType.ArrowClosed, color, width: head(thick), height: head(thick) },
+            // a use of a variable has an open head: nothing is called
+            markerEnd: { type: uses ? MarkerType.Arrow : MarkerType.ArrowClosed, color, width: head(thick), height: head(thick), ...(uses ? { strokeWidth: 1.6 } : {}) },
           };
         }),
       ...claimed,

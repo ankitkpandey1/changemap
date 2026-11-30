@@ -35,6 +35,8 @@ A step is indented one space per level of calls. A changed function has its line
 (the `files` lines say which), its changed lines, and `?name ...`: calls inside it the reader could not follow;
 a hop to or from such a call may be missing. `(not found)` on a step: the flow says the step before calls it,
 and the map has no such call.
+A step with `var` is a changed variable, not a function: the step above it reads or writes it, and `was` and `now`
+are the line that sets it. The `Variables` part lists each remaining changed variable under the functions that use it.
 To name your own flows, write {"flows": [{"title": "...", "why": "...", "skim": false, "functions": ["MODULE:NAME"]}]}:
 `functions` groups changed functions (any order; the tool orders them by the real calls). Use `steps` instead only
 for a chain you know runs in that order; a hop the map has no call for is shown as claimed.
@@ -50,6 +52,7 @@ class Fn(NamedTuple):
     added: int
     removed: int
     calls: list[str]
+    var: str = ""  # for a variable: its line before and now
 
 
 class Seen(NamedTuple):
@@ -241,7 +244,11 @@ def _functions(data: Data) -> dict[str, Fn]:
             line = fn["hline"] or fn["bline"] or 0
             calls = _not_followed(fn.get("missed", []))
             mark = marks.get(fn["kind"], "~")
-            out[ident] = Fn(ident, mod["module"], mark, mod["file"] or "", line, added, removed, calls)
+            var = ""
+            if fn.get("var"):
+                sides = [f"{word} `{fn[key]}`" for word, key in (("was", "before"), ("now", "now")) if fn.get(key)]
+                var = "var  " + "  ".join(sides)
+            out[ident] = Fn(ident, mod["module"], mark, mod["file"] or "", line, added, removed, calls, var)
     return out
 
 
@@ -251,7 +258,8 @@ def _not_followed(missed: list[str]) -> list[str]:
 
 
 def _head(data: Data, info: dict[str, Fn], flows: list[Data]) -> str:
-    marks = [f.mark for f in info.values()]
+    marks = [f.mark for f in info.values() if not f.var]
+    values = [f.mark for f in info.values() if f.var]
     added, removed = sum(f.added for f in info.values()), sum(f.removed for f in info.values())
     mine = sum(1 for f in flows if f.get("by") == "agent")
     kinds = [f"{n} {name}" for n, name in ((len(flows) - mine, "computed"), (mine, "by the agent")) if n]
@@ -263,8 +271,16 @@ def _head(data: Data, info: dict[str, Fn], flows: list[Data]) -> str:
             LEGEND,
             f"change: {title}  ({str(data.get('bsha', ''))[:7]} to {str(data.get('hsha', ''))[:7]})",
             f"modules: {counts.get('changed', 0)} changed, {counts.get('new', 0)} new, {counts.get('gone', 0)} deleted",
-            f"functions: {len(info)} changed ({marks.count('+')} new, {marks.count('~')} changed, "
+            f"functions: {len(marks)} changed ({marks.count('+')} new, {marks.count('~')} changed, "
             f"{marks.count('-')} deleted), +{added} -{removed} lines, {len(data.get('loose', ()))} in no flow",
+            *(
+                [
+                    f"variables: {len(values)} changed ({values.count('+')} new, {values.count('~')} changed, "
+                    f"{values.count('-')} deleted), their lines are counted above"
+                ]
+                if values
+                else []
+            ),
             f"flows: {len(flows)}" + (f" ({', '.join(kinds)})" if kinds else "") + ", numbered as the page shows them",
             f"calls: {reader.get('followed', 0)} followed, {reader.get('guessed', 0)} by method name only, "
             f"{reader.get('missed', 0)} not followed",
@@ -316,6 +332,8 @@ def _detail(fn: Fn, seen: Seen) -> str:
     """A changed function's line: mark, id, its line in the file, changed lines, calls not followed."""
     seen.files[fn.module] = fn.file
     text = f"{fn.mark}{fn.id}  :{fn.line}  +{fn.added} -{fn.removed}"
+    if fn.var:
+        text += f"  {fn.var}"
     if fn.calls:
         more = f" +{len(fn.calls) - MAX_CALLS} more" if len(fn.calls) > MAX_CALLS else ""
         text += "  ?" + " ".join(fn.calls[:MAX_CALLS]) + more
@@ -346,7 +364,7 @@ def _flow_block(n: int, flow: Data, info: dict[str, Fn]) -> Block:
             if fn is None:
                 line = f"={s['id']}"
             elif s["id"] in seen.ids:
-                line = f"{fn.mark}{s['id']}"
+                line = f"{fn.mark}{s['id']}" + ("  var" if fn.var else "")
             else:
                 seen.ids.add(s["id"])
                 line = _detail(fn, seen)

@@ -397,6 +397,20 @@ body.dragging-box {
   font-size: 12.5px;
   font-weight: 500;
 }
+/* a variable is a box with square corners and a mark, so it is not taken for a function */
+.k-fn.is-var {
+  border-radius: 2px;
+  border-style: double;
+  border-width: 3px;
+}
+.var-mark {
+  flex: none;
+  color: var(--mut);
+}
+.k-fn.is-var .box-line {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
 .box-counts {
   display: flex;
   gap: 7px;
@@ -660,6 +674,24 @@ body.dragging-box {
   border: 0;
   border-radius: 0;
   background: repeating-linear-gradient(90deg, var(--edge) 0 9px, transparent 9px 12px, var(--edge) 12px 14px, transparent 14px 17px);
+}
+.legend i.d-var {
+  border-radius: 1px;
+  border-style: double;
+  border-width: 3px;
+  border-color: var(--amber-line);
+  background: var(--amber-bg);
+}
+.use-key {
+  flex: none;
+  color: var(--edge);
+}
+.var-value {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .l-now {
   border-color: var(--green) !important;
@@ -1176,6 +1208,7 @@ button.dl-fold {
   margin-top: 3px;
 }
 .t-ref,
+.t-use,
 .t-guess {
   background: var(--bg);
   color: var(--mut);

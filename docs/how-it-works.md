@@ -33,6 +33,12 @@ never followed. A class's constructor is the function a call to the class runs. 
 looked up through the class, its parents (up to eight levels), and the types the code states:
 annotated parameters, `x = Class()`, declared fields and constructor parameters.
 
+A use of a variable (Python only) is linked the same way, but only where it is certain: the
+module's own variable, one it imports by name, a variable of the module named
+(`settings.RATE`), a field of the class named or of its parents (`Limits.MAX`, `self.MAX`), or
+a field of an object whose class the code states. A use is not a call: it is never counted as
+followed, matched by name or not followed.
+
 Calls are linked within one language. The exceptions are the ones a reader names on purpose: a
 star import, a request to a route (a template's `fetch("/x")` finds the handler with that
 route in any language) and a `<script src>`. A route's path parameters (`<id>`, `{id}`, `:id`,
@@ -129,6 +135,7 @@ Static reading cannot see everything. Expect missing arrows where the code:
 - calls through a function pointer, a callback table, reflection or a dependency-injection
   container configured elsewhere;
 - builds names or URLs at run time;
+- reads a field through an object whose class the code does not state: no "uses" arrow is drawn;
 - calls code in another language, except where a reader links on purpose (a template to a route,
   a `<script src>` to its file).
 

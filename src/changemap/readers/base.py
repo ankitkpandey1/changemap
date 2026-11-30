@@ -11,8 +11,10 @@ import json
 from typing import Any, NamedTuple, Protocol
 
 UNKNOWN = "?"  # in `types`: a value whose class the code does not say; calls on it are missed, never guessed
-UNKNOWN = "?"  # in `types`: a value whose class the code does not say; calls on it are missed, never guessed
 MODULE = "<module>"  # the qual of the function that holds a file's top-level statements, when they make calls
+# The end of the name of a variable where the language lets a field and a method share a name (Java, a Rust
+# struct): "Cart.count (field)" beside the method "Cart.count". It is always there, so the name never changes.
+FIELD = " (field)"
 ANY_METHOD = "ANY"  # the method of a route label that answers every HTTP method: "ANY /x"
 ENTRY_KINDS = ("route", "task", "event", "main", "command")
 
@@ -28,6 +30,11 @@ class Call(NamedTuple):
     counted as missed, since most names given to a call are values.
     kind "route" is a request to another program: name "POST /x", run by whatever has that route.
     kind "module" is a file loaded as a whole (`<script src>`): the name is the module's dotted name.
+    kind "use" is not a call: the code reads or writes a name that may be a variable of the project (see
+    `Func.var`). The name is the variable; the base is None for a plain name, "self" for a field of the
+    function's own class, the module or class it is taken from (`settings.RATE`, `Limits.MAX`), or an object
+    written as for kind "attr" (`order.MAX`, `self.limits.MAX`), whose class has the variable. It links only
+    when a variable of that name is found, and is counted nowhere: not as followed, guessed or missed.
 
     A chain reads left to right, its parts separated by ".". The first part is "self", a name in the function's
     `types`, a field of its class, a class (or `a::B`), or a call of a function (`f()`, `a::f()`). After it come a
@@ -65,6 +72,11 @@ class Func(NamedTuple):
     # a future of Foo, whose own methods are the library's); "" for a library's class, None when it does not say
     ret: str | None = None
     local: bool = False  # visible only in its own module (C `static`), so no other module's code can call it
+    # A variable written outside every function: a value of the module, a field of a class, a member of an enum.
+    # `qual` is its name ("RATE", "Limits.MAX"), `start` to `end` the lines that set it, `digest` a hash of what
+    # they say, and `calls` holds only its "use" calls: the other variables its value reads. The calls its value
+    # makes stay with the function that holds the code run at load (MODULE and its like).
+    var: bool = False
 
     def display(self) -> str:
         return self.shown or f"{self.qual}({self.sig})"
@@ -166,5 +178,5 @@ def _func(row: list[Any]) -> Func:
         row[9],
         row[10],
         row[11],
-        *row[12:14],  # a record cached before these fields existed has fewer
+        *row[12:15],  # a record cached before these fields existed has fewer
     )

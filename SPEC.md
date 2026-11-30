@@ -116,6 +116,7 @@ names in this section may change; the content may not shrink.
                                 signature_before, signature_after, line_before, line_after,
                                 calls_before[], calls_after[]
                    new_values[]: name, value (shortened)
+                   variables[]: name, kind, value_before, value_after, used_by_before[], used_by_after[]
     links[]        from, to, when: before | after | both, first_time (bool),
                    calls_before[], calls_after[]   (caller function, callee function, sure)
                    sure: resolved | guessed_by_name
@@ -232,6 +233,15 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   it and the choice is remembered in the browser.
 - Zoom with scroll, move the picture by dragging its background, minimap. Tested in Chrome; it
   uses no browser-specific feature.
+- **Variables.** A variable outside a function that was added, changed or deleted is a box with
+  a variable mark, a double border and its value: `0.2 → 0.25`, `= 30` for a new one, `was "EUR"`
+  for a deleted one. An arrow with an open head runs from each function that reads or writes it;
+  it says "uses", and is counted apart from calls everywhere (the arrow's panel, a function's
+  "Uses" list, "Uses variables of" between parts). A function that uses a changed variable is
+  drawn even when its code was not edited. The variable's panel shows the line before and now
+  and lists who uses it on each side, with the file of each. By part, a variable sits in the one
+  part that uses it; the rest are one part named "Variables", each with its users. Python only;
+  not built yet for the other languages.
 - **Drag a box** to move it; an open box is dragged by its title row. Its arrows follow. A box
   inside an open box stays inside it. A button on the map puts the boxes back. A moved box
   keeps its place until the picture is drawn again (a box is opened or closed), and is found

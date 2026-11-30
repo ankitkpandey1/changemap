@@ -18,6 +18,8 @@ MAX_DEPTH = 4  # ... and goes at most this deep into the calls
 MAX_WALK = 5000  # calls followed while looking for the changed ones
 FLOW_ORDER = ["moved", "added", "removed", "touched"]
 LISTED_KINDS = ("route", "main", "command")  # entry points a person starts: listed when they reach changed code
+MAX_USERS = 200  # the map names at most this many functions that use one changed variable; the count is exact
+MAX_SHOWN = 80  # letters of a variable's first line that the map shows as what it was and is
 
 READER_SCOPE = "Counted over the calls inside the functions this map draws: those it lists and the steps of its flows."
 
@@ -63,14 +65,26 @@ class Delta:
         files = [p for m in self.status for p in self._paths(m)]
         for snap in (base, head):
             snap.load_text(files)
-        (self.edges_before, self.guessed_before, self.refs_before) = self._function_edges(self.b)
-        (self.edges_now, self.guessed_now, self.refs_now) = self._function_edges(self.h)
+        # the variables that are new, deleted or set to something else: only these are drawn, with who uses them
+        self.var_changed = {
+            q
+            for one, other in ((self.b, self.h), (self.h, self.b))
+            for q, f in one.defs.items()
+            if f.var and (q not in other.defs or other.defs[q].digest != f.digest)
+        }
+        self.uses_before: Pairs = defaultdict(set)  # the pairs behind an arrow that are uses of a variable
+        self.uses_now: Pairs = defaultdict(set)
+        (self.edges_before, self.guessed_before, self.refs_before) = self._function_edges(self.b, self.uses_before)
+        (self.edges_now, self.guessed_now, self.refs_now) = self._function_edges(self.h, self.uses_now)
         every = set(self.edges_before) | set(self.edges_now)
+        used = set(self.uses_before) | set(self.uses_now)  # kept: a use of a changed variable is what the map is for
         self.keys = sorted(
             (
                 k
                 for k in every
-                if (k in self.edges_before) != (k in self.edges_now) or (k[0] in self.status and k[1] in self.status)
+                if (k in self.edges_before) != (k in self.edges_now)
+                or (k[0] in self.status and k[1] in self.status)
+                or k in used
             ),
             key=lambda k: (self._order(k[0]), self._order(k[1])),
         )
@@ -111,10 +125,33 @@ class Delta:
         label = labels.pop() if len(labels) == 1 else None
         return label if label and label in set(self.labels.values()) else None
 
-    def _function_edges(self, index: Index) -> tuple[dict[tuple[str, str], list[tuple[str, str]]], Pairs, Pairs]:
+    def users(self, index: Index, variable: str) -> list[str]:
+        """The functions and variables that use a changed variable on this side, at most MAX_USERS of them."""
+        return sorted(index.used_by.get(variable, ()))[:MAX_USERS]
+
+    def uses(self, index: Index, qual: str) -> list[tuple[int, str]]:
+        """The changed variables a function uses on this side, each with the line of its first use."""
+        return [(line, v) for line, v in index.read_order.get(qual, ()) if v in self.var_changed]
+
+    def below(self, index: Index, qual: str) -> list[tuple[int, str]]:
+        """What a function runs and which changed variables it uses, in the order they are written."""
+        return sorted({*index.ordered.get(qual, ()), *self.uses(index, qual)})
+
+    def _function_edges(
+        self, index: Index, uses: Pairs
+    ) -> tuple[dict[tuple[str, str], list[tuple[str, str]]], Pairs, Pairs]:
         """Calls between boxes, with the (caller, callee) function pairs behind each arrow, and which of those
-        pairs were linked by method name only, and which only name the callee."""
+        pairs were linked by method name only, and which only name the callee. A use of a changed variable is an
+        arrow too, from the function to the variable; `uses` gets those pairs."""
         edges: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+        for variable in sorted(self.var_changed):
+            mb = module_of(variable)
+            for user in self.users(index, variable) if variable in index.defs else ():
+                ma = module_of(user)
+                if ma != mb and (na := self.node(ma)) != (nb := self.node(mb)):
+                    pair = (func_of(user), func_of(variable))
+                    edges[(na, nb)].append(pair)
+                    uses[(na, nb)].add(pair)
         by_name: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
         named: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
         for caller, callees in index.calls.items():
@@ -137,7 +174,30 @@ class Delta:
         return f"{naming.short(self._display(module_of(qual)))} · {func_of(qual)}"
 
     def _calls_of(self, index: Index, qual: str) -> list[str]:
-        return sorted(self._label(c) for c in index.calls.get(qual, ()))
+        """What a function calls and the changed variables it uses; for a variable, the calls its value makes."""
+        found = {*index.calls.get(qual, ()), *(v for _, v in self.uses(index, qual))}
+        if (func := index.defs[qual]).var:
+            found.update(self._value_calls(index, qual, func))
+        return sorted(self._label(c) for c in found)
+
+    def _value_calls(self, index: Index, qual: str, func: Func) -> set[str]:
+        """The calls made on a variable's lines. They belong to the function that runs at load, which keeps them
+        for linking; here they are also said of the variable, so that a changed call in a value is seen."""
+        mod = module_of(qual)
+        return {
+            callee
+            for q in index.by_module.get(mod, ())
+            if not index.defs[q].var
+            for line, callee in index.ordered.get(q, ())
+            if func.start <= line <= func.end
+        }
+
+    def _first_line(self, snap: Snapshot, func: Func, path: str) -> str:
+        """A variable as its file writes it: the first line that sets it, shortened."""
+        text = (self._source(snap, func, path) or "").strip().split("\n")[0].strip()
+        if not text:
+            return func.display()
+        return text if len(text) <= MAX_SHOWN else text[: MAX_SHOWN - 1] + "…"
 
     def _source(self, snap: Snapshot, func: Func, path: str) -> str | None:
         text = snap.text(path)
@@ -153,14 +213,18 @@ class Delta:
         for name in sorted(set(before) | set(now)):
             bq, hq = before.get(name), now.get(name)
             bf, hf = self.b.defs.get(bq or ""), self.h.defs.get(hq or "")
-            if bf and hf and bf.digest == hf.digest:
+            # "" is the digest of the code run at load when every line of it is a variable's: those are listed
+            bf, hf = (bf if bf and bf.digest else None), (hf if hf and hf.digest else None)
+            if (bf and hf and bf.digest == hf.digest) or not (bf or hf):
                 continue
+            bq, hq = (bq if bf else None), (hq if hf else None)
             kind = "new" if not bf else "gone" if not hf else "sig" if bf.sig != hf.sig else "body"
             route = (self.h.entries.get(hq or "") or self.b.entries.get(bq or "") or (None, None))[1]
             side, qual = (self.h, hq) if hq else (self.b, bq or "")
             self.listed.add((bool(hq), qual))
             src_before = self._source(self.base, bf, b_paths or "") if bf else None
             src_now = self._source(self.head, hf, h_paths or "") if hf else None
+            var = (hf or bf).var  # type: ignore[union-attr]
             fns.append(
                 {
                     "name": name,
@@ -170,8 +234,8 @@ class Delta:
                     or bq in called_from_outside
                     or hq in called_from_outside
                     or not name.split(".")[-1].startswith("_"),
-                    "before": bf.display() if bf else None,
-                    "now": hf.display() if hf else None,
+                    "before": (self._first_line(self.base, bf, b_paths or "") if var else bf.display()) if bf else None,
+                    "now": (self._first_line(self.head, hf, h_paths or "") if var else hf.display()) if hf else None,
                     "bline": bf.line if bf else None,
                     "hline": hf.line if hf else None,
                     "cb": self._calls_of(self.b, bq) if bq else [],
@@ -185,8 +249,10 @@ class Delta:
                     "hend": hf.end if hf and self.head.text(h_paths or "") is not None else None,
                     "docs_only": readers.same_but_docs(h_paths or b_paths or "", src_before, src_now),
                     "lines": flows.count_lines(bf, hf, src_before, src_now),
+                    **self._variables(bq, hq, var),
                 }
             )
+        # a reader that lists variables has none here: its values are in `fns`
         consts_before, consts_now = self.b.consts.get(mod, {}), self.h.consts.get(mod, {})
         return {
             "name": naming.short(self._display(mod)),
@@ -202,6 +268,20 @@ class Delta:
             if consts_before
             else [],
         }
+
+    def _variables(self, bq: str | None, hq: str | None, var: bool) -> Data:
+        """What a listed function says about variables: the changed ones it uses, and for a variable, who uses it."""
+        out: Data = {}
+        if uses := sorted(
+            {self._label(v) for index, q in ((self.b, bq), (self.h, hq)) if q for _, v in self.uses(index, q)}
+        ):
+            out["uses"] = uses
+        if var:
+            out["var"] = True
+            out["used_before"] = [self._label(u) for u in self.users(self.b, bq)] if bq else []
+            out["used_now"] = [self._label(u) for u in self.users(self.h, hq)] if hq else []
+            out["users"] = [len(self.b.used_by.get(bq or "", ())), len(self.h.used_by.get(hq or "", ()))]
+        return out
 
     def modules(self) -> Data:
         called_from_outside = {
@@ -242,6 +322,11 @@ class Delta:
                 "now": sorted(set(self.edges_now.get(key, []))),
                 "guessed": sorted(self.guessed_before.get(key, set()) | self.guessed_now.get(key, set())),
                 "refs": sorted(self.refs_before.get(key, set()) | self.refs_now.get(key, set())),
+                **(
+                    {"uses": sorted(used)}
+                    if (used := self.uses_before.get(key, set()) | self.uses_now.get(key, set()))
+                    else {}
+                ),
             }
         return edges
 
@@ -308,7 +393,7 @@ class Delta:
                 for q in self.h.entries
                 if self.h.entries[q][0] in LISTED_KINDS
                 and q in self.b.entries
-                and (q in changed or self.h.calls.get(q, set()) & changed)
+                and (q in changed or self.h.calls.get(q, set()) & changed or self.h.reads.get(q, set()) & changed)
             ]
         )
         return gone, new, touched
@@ -326,7 +411,8 @@ class Delta:
         step = {
             "id": qual,
             "m": self.nid.get(box),
-            "mod": naming.short(self._display(mod)) if mod in self.status else box[4:],
+            # a function of a file that was not edited says its file, not the package box it is drawn in
+            "mod": naming.short(self._display(mod)),
             "fn": func_of(qual),
             "d": depth,
             "st": state,
@@ -335,6 +421,8 @@ class Delta:
             step["g"] = True
         if named:
             step["r"] = True
+        if index.defs[qual].var:
+            step["v"] = True
         return step
 
     def _steps(self, index: Index, other: Index, start: str) -> list[Data]:
@@ -349,7 +437,7 @@ class Delta:
             if qual in seen or len(seen) >= MAX_WALK or depth > MAX_DEPTH:
                 return
             seen[qual] = (depth, guessed, named, caller)
-            for _, callee in sorted(set(index.ordered.get(qual, ()))):
+            for _, callee in self.below(index, qual):
                 walk(callee, depth + 1, qual, (qual, callee) in index.guessed, (qual, callee) in index.refs)
 
         walk(start, 0, "")

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { Bot, ChevronRight, Play, Route as RouteIcon, Terminal, Zap } from "lucide-react";
+import { Bot, ChevronRight, Play, Route as RouteIcon, Terminal, Variable, Zap } from "lucide-react";
 import { Built, Crumbs, ROOT, Row, n, type Props } from "./common";
+import { things } from "./model";
 import { stopsOf } from "./nav";
 import { ReadButton } from "./ReadAll";
 import { partBox } from "./lens";
@@ -37,7 +38,8 @@ export function flowWord(f: Flow) {
 /** How big a flow is, in words: changed functions and lines, and who reaches into it. */
 export function flowSize(f: Flow) {
   const k = f.changed ?? [...f.now, ...f.before].filter((s) => s.st !== "same").length;
-  return [n(k, "changed function"), f.lines && `+${f.lines[0].toLocaleString()} −${f.lines[1].toLocaleString()} lines`, f.reached ? `reached from ${n(f.reached, "place")}` : ""]
+  const vars = new Set([...f.now, ...f.before].filter((s) => s.v && s.st !== "same").map((s) => `${s.m}\0${s.fn}`)).size;
+  return [things(Math.max(0, k - vars), vars, "changed "), f.lines && `+${f.lines[0].toLocaleString()} −${f.lines[1].toLocaleString()} lines`, f.reached ? `reached from ${n(f.reached, "place")}` : ""]
     .filter(Boolean)
     .join(" · ");
 }
@@ -62,7 +64,25 @@ const stepKey = (s: Step) => `${s.mod}\u0000${s.fn}`;
 
 function StepCard({ data, s, i, side, lone, flow, go }: { data: Data; s: Step; i: number; side: "before" | "now"; lone: boolean; flow: number; go: Props["go"] }) {
   const kind = s.st === "same" ? "other" : s.st === "changed" ? "changed" : side === "now" ? "new" : "gone";
-  const word = s.st === "same" ? "not edited" : s.st === "changed" ? (side === "now" ? "code changed" : "as it was, before the edit") : side === "now" ? "new code" : "code deleted";
+  const word = s.v
+    ? s.st === "same"
+      ? "not changed"
+      : s.st === "changed"
+        ? side === "now"
+          ? "value changed"
+          : "the value before the change"
+        : side === "now"
+          ? "new variable"
+          : "variable deleted"
+    : s.st === "same"
+      ? "not edited"
+      : s.st === "changed"
+        ? side === "now"
+          ? "code changed"
+          : "as it was, before the edit"
+        : side === "now"
+          ? "new code"
+          : "code deleted";
   const index = s.m ? data.mods[s.m].fns.findIndex((f) => f.name === s.fn) : -1;
   // against a plan: whether this step was planned and found; a planned function the code does not have is not "new code"
   const judged = data.plan && data.built && index >= 0 ? data.mods[s.m!].fns[index] : null;
@@ -72,7 +92,9 @@ function StepCard({ data, s, i, side, lone, flow, go }: { data: Data; s: Step; i
       <span className={`step-no s-${side}`}>{i + 1}</span>
       <span className="step-main">
         <span className="mut small">{s.mod}</span>
-        <code>{s.fn}</code>
+        <code>
+          {s.v && <Variable size={12} aria-label="variable" className="var-mark" />} {s.fn}
+        </code>
         <span className="small">{missing ? "planned" : word}</span>
         {judged && (judged.built || judged.unplanned) && (
           <span className="step-tags">
@@ -197,7 +219,12 @@ export function FlowView({ data, view, go, mode, lens }: Props & { view: { kind:
         <p className="sum">Of this part: {builtWords(part.built)}.</p>
       ) : (
         <p className="sum">
-          {kindWord(f.kind)}: {flowWord(f)}. {flowSize(f)}.
+          {f.together === "variables"
+            ? "Changed variables and the functions that use them"
+            : f.together
+              ? `Changed functions in the same ${f.together === "class" ? "class" : "file"}`
+              : kindWord(f.kind)}
+          : {flowWord(f)}. {flowSize(f)}.
         </p>
       )}
       {lens.parts && isPartFlow(f) && <PartLinks data={data} lens={lens} id={partBox(view.index)} mode={mode} go={go} />}
@@ -224,6 +251,7 @@ export function FlowView({ data, view, go, mode, lens }: Props & { view: { kind:
       <p className="mut small">
         {n(f.before.length, "step")} before, {f.now.length} now. Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see
         its code; then <kbd>n</kbd> and <kbd>p</kbd> go to the next and the previous.
+        {[...f.before, ...f.now].some((x) => x.v) && " A step with the variable mark is a changed variable; the step above it reads or writes it."}
         {[...f.before, ...f.now].some((x) => x.r) && " A step marked “named above, called later” is only named by the one above it, for example in a table; something else calls it later."}
       </p>
       {missedIn(data, f).length > 0 && (

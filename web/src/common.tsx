@@ -1,12 +1,12 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
-import { ArrowRight, ChevronRight } from "lucide-react";
+import { ArrowRight, ChevronRight, Variable } from "lucide-react";
 import type { Flags } from "./flags";
 import type { Answers } from "./answers";
 import type { Mark } from "./watch";
 import type { Lens } from "./lens";
 import { partFor } from "./parts";
-import { fnId, quiet, tally, type Arrow, type Call } from "./model";
-import { WORD, type Data, type Mod, type Mode, type View } from "./types";
+import { fnId, quiet, tally, valueOf, type Arrow, type Call } from "./model";
+import { WORD, changeWord, type Data, type Mod, type Mode, type View } from "./types";
 
 export interface Props {
   data: Data;
@@ -107,8 +107,12 @@ export function Crumbs({ items, go }: { items: [string, View | null][]; go: Prop
 }
 
 /** What the right-hand label of a call or reference says. */
-export const whenWord = (c: Pick<Call, "when" | "ref">) =>
-  c.ref ? { now: "new reference", before: "reference removed", both: "as before" }[c.when] : { now: "new call", before: "call removed", both: "as before" }[c.when];
+export const whenWord = (c: Pick<Call, "when" | "ref" | "use">) =>
+  c.ref
+    ? { now: "new reference", before: "reference removed", both: "as before" }[c.when]
+    : c.use
+      ? { now: "new use", before: "use removed", both: "as before" }[c.when]
+      : { now: "new call", before: "call removed", both: "as before" }[c.when];
 
 /** The tag that keeps a reference from being read as a call. */
 export function RefTag() {
@@ -123,6 +127,8 @@ export function CallList({ data, calls, side, go, own, quiet }: { data: Data; ca
   if (!calls.length && quiet) return null;
   if (!calls.length) return <p className="mut">None found. The script follows direct calls and emitted events; a call through an object it cannot type is not seen.</p>;
   const order = { now: 0, before: 1, both: 2 };
+  // the tag keeps a use apart from a call; a list of uses only needs no tag on every row
+  const mixed = calls.some((c) => c.use) && !calls.every((c) => c.use);
   return (
     <Paged
       step={60}
@@ -136,16 +142,17 @@ export function CallList({ data, calls, side, go, own, quiet }: { data: Data; ca
             {own && side === "b" && (
               <>
                 <code>{c.fa}</code>
-                <ArrowRight size={13} aria-label={c.ref ? "refers to" : "calls"} />
+                <ArrowRight size={13} aria-label={c.ref ? "refers to" : c.use ? "uses" : "calls"} />
               </>
             )}
             <span className="mut">{data.mods[mod].name}</span>
             <code>{fn}</code>
             {c.guess && <span className="tag t-guess">matched by name</span>}
             {c.ref && <RefTag />}
+            {c.use && mixed && <span className="tag t-use">uses, does not call</span>}
             {own && side === "a" && (
               <>
-                <ArrowRight size={13} aria-label={c.ref ? "refers to" : "calls"} />
+                <ArrowRight size={13} aria-label={c.ref ? "refers to" : c.use ? "uses" : "calls"} />
                 <code>{c.fb}</code>
               </>
             )}
@@ -159,8 +166,10 @@ export function CallList({ data, calls, side, go, own, quiet }: { data: Data; ca
 export function FnRow({ data, id, index, go }: { data: Data; id: string; index: number; go: Props["go"] }) {
   const f = data.mods[id].fns[index];
   return (
-    <Row onClick={() => go({ kind: "fn", id, index })} right={<Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments" : WORD[f.kind]}</Tag>}>
+    <Row onClick={() => go({ kind: "fn", id, index })} right={<Tag kind={f.docs_only ? "other" : f.kind}>{changeWord(f, "only comments")}</Tag>}>
+      {f.var && <Variable size={13} aria-label="variable" className="var-mark" />}
       <code>{f.name}</code>
+      {f.var && <code className="mut var-value">{valueOf(f)}</code>}
       {f.route && <span className="route">{f.route}</span>}
       <Fresh id={fnId(id, f.name)} />
     </Row>

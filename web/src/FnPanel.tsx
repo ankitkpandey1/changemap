@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
-import { Bot, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink } from "lucide-react";
+import { Bot, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Variable } from "lucide-react";
 import { Code, Diff } from "./Diff";
-import { CallList, Crumbs, ROOT, Tabs, Tag, trail, type Props } from "./common";
+import { CallList, Crumbs, Paged, ROOT, Row, Tabs, Tag, trail, whenWord, type Props } from "./common";
 import { PlanSaid } from "./BuiltPanel";
 import { TestFiles } from "./Extras";
 import { CallLinks, rememberPlace, restorePlace, written, type CallLink } from "./links";
-import { allCalls, callHidden, changedFns } from "./model";
+import { allCalls, callHidden, changedFns, hasVars, varOf, type Call } from "./model";
 import { flowsAt, stepFrom, stopsOf } from "./nav";
 import { agentPrompt } from "./prompt";
 import { fnSource, startLine, type Side } from "./source";
-import { WORD, type Data, type Fn, type Mod, type Stop, type View } from "./types";
+import { changeWord, type Data, type Fn, type Mod, type Stop, type View } from "./types";
 
 function Source({ data, side, file, line }: { data: Data; side: "before" | "now"; file: string | null; line: number | null }) {
   if (!data.repo || !file) return null;
@@ -95,15 +95,17 @@ export function Walk({ data, view, go }: { data: Data; view: { id: string; index
     return () => window.removeEventListener("keydown", on);
   });
   if (at < 0) return null;
+  // with variables in the list it is a walk through changes, not only functions
+  const what = hasVars(data) ? "change" : "changed function";
   return (
     <div className="walk">
-      <button className="btn" disabled={at === 0} onClick={() => step(-1)} title="Previous changed function (k)">
+      <button className="btn" disabled={at === 0} onClick={() => step(-1)} title={`Previous ${what} (k)`}>
         <ChevronLeft size={14} aria-hidden="true" /> Previous
       </button>
       <span className="mut small">
-        Changed function {at + 1} of {all.length}
+        {what[0].toUpperCase() + what.slice(1)} {at + 1} of {all.length}
       </span>
-      <button className="btn" disabled={at === all.length - 1} onClick={() => step(1)} title="Next changed function (j)">
+      <button className="btn" disabled={at === all.length - 1} onClick={() => step(1)} title={`Next ${what} (j)`}>
         Next <ChevronRight size={14} aria-hidden="true" />
       </button>
     </div>
@@ -112,18 +114,19 @@ export function Walk({ data, view, go }: { data: Data; view: { id: string; index
 
 /** The signature as the language writes it. When it changed, the old one is shown above the new one. */
 export function Signature({ f, mode = "change" }: { f: Fn; mode?: Props["mode"] }) {
+  const word = f.var ? "Written as" : "Signature";
   const [was, is] = [f.before, f.now];
   if (!was && !is) return null;
   // Before and Now show the one side; What changed shows both when they differ
   const one = mode === "before" ? (was ?? is) : mode === "now" ? (is ?? was) : null;
   const rows: [string, string][] = one
-    ? [["Signature", one]]
+    ? [[word, one]]
     : was && is && was !== is
       ? [
           ["Before", was],
           ["Now", is],
         ]
-      : [["Signature", (is ?? was)!]];
+      : [[word, (is ?? was)!]];
   return (
     <dl className="sig">
       {rows.map(([label, text]) => (
@@ -152,7 +155,7 @@ export function StopBar({ data, flow, stop, mode, go }: { data: Data; flow: numb
       </button>
       <span className="mut small">
         Step {stop.n} of {f[stop.side].length}
-        {at >= 0 && list.length !== f[stop.side].length ? ` · ${data.plan && !data.built ? "planned change" : "changed function"} ${at + 1} of ${list.length}` : ""}
+        {at >= 0 && list.length !== f[stop.side].length ? ` · ${data.plan && !data.built ? "planned change" : hasVars(data) ? "change" : "changed function"} ${at + 1} of ${list.length}` : ""}
       </span>
       <button className="btn" disabled={!next} onClick={() => next && go(next)} title="Next step (n)">
         Next <ChevronRight size={14} aria-hidden="true" />
@@ -251,10 +254,16 @@ function NextCalls({ data, id, name, flow, mode, go }: { data: Data; id: string;
     const i = stops.findIndex((w) => w.step.m === c.b && w.step.fn === c.fb);
     return i < 0 ? 1e6 : i;
   };
+  const outOf = all.filter((c) => c.a === id && c.fa === name && !(c.b === id && c.fb === name)).sort((x, y) => rank(x) - rank(y));
   const next = pick(
-    all.filter((c) => c.a === id && c.fa === name && !(c.b === id && c.fb === name)).sort((x, y) => rank(x) - rank(y)),
+    outOf.filter((c) => !c.use),
     "b",
   );
+  const uses = pick(
+    outOf.filter((c) => c.use),
+    "b",
+  );
+  const isVar = !!varOf(data, id, name);
   const from = pick(
     all.filter((c) => c.b === id && c.fb === name && !(c.a === id && c.fa === name)),
     "a",
@@ -271,7 +280,7 @@ function NextCalls({ data, id, name, flow, mode, go }: { data: Data; id: string;
         </span>
       );
     });
-  if (!next.length && !from.length) return null;
+  if (!next.length && !from.length && !uses.length) return null;
   return (
     <div className="next-calls">
       {next.length > 0 && (
@@ -280,9 +289,15 @@ function NextCalls({ data, id, name, flow, mode, go }: { data: Data; id: string;
           {next.length > 8 && <span className="mut small"> and {next.length - 8} more, listed below</span>}
         </p>
       )}
+      {uses.length > 0 && (
+        <p>
+          <b>Uses:</b> {links(uses, "b")}
+          {uses.length > 8 && <span className="mut small"> and {uses.length - 8} more, listed below</span>}
+        </p>
+      )}
       {from.length > 0 && (
         <p>
-          <b>Called by:</b> {links(from, "a")}
+          <b>{isVar ? "Used by:" : "Called by:"}</b> {links(from, "a")}
           {from.length > 8 && <span className="mut small"> and {from.length - 8} more, listed below</span>}
         </p>
       )}
@@ -296,7 +311,14 @@ function OnFlows({ data, id, name, now, go }: { data: Data; id: string; name: st
   // a computed flow that the agent's or the plan's parts already cover is folded away on the first screen: not named here either
   const own = every.filter((x) => !data.flows![x.index].covered);
   const list = own.length ? own : every;
-  if (!list.length) return <p className="mut small on-flows">Not on any flow: nothing that runs from an entry point or from another changed function reaches it.</p>;
+  if (!list.length)
+    return (
+      <p className="mut small on-flows">
+        {varOf(data, id, name)
+          ? "Not on any flow: no function the script could follow uses it."
+          : "Not on any flow: nothing that runs from an entry point or from another changed function reaches it."}
+      </p>
+    );
   return (
     <p className="on-flows">
       <span className="mut small">{data.plan ? "Where it runs:" : list.length === 1 ? "On this flow:" : `On ${list.length} flows:`}</span>
@@ -344,6 +366,64 @@ function CopyPrompt({ data, id, index, reached }: { data: Data; id: string; inde
   );
 }
 
+/** Who uses a changed variable: the functions that read or write it, with the count on each side. */
+function UsedBy({ data, f, calls, mode, go }: { data: Data; f: Fn; calls: Call[]; mode: Props["mode"]; go: Props["go"] }) {
+  const [was, is] = f.users ?? [0, 0];
+  // the variable's own lists name the file of each function, also of one in a file that was not edited
+  const [before, now] = [new Set(f.used_before ?? []), new Set(f.used_now ?? [])];
+  const rows = [...new Set([...now, ...before])]
+    .filter((u) => (mode === "before" ? before.has(u) : mode === "now" ? now.has(u) : true))
+    .map((u) => {
+      const [mod, fn] = u.split(" · ");
+      const when: Call["when"] = before.has(u) && now.has(u) ? "both" : now.has(u) ? "now" : "before";
+      // where a click goes: the function when it is drawn, else its module, else the box its file is part of
+      const id = Object.keys(data.mods).find((k) => data.mods[k].name === mod) ?? calls.find((c) => c.fa === fn)?.a;
+      const index = id ? data.mods[id].fns.findIndex((x) => x.name === fn) : -1;
+      return { u, mod, fn, when, view: (id ? (index >= 0 ? { kind: "fn", id, index } : { kind: "mod", id }) : null) as View | null };
+    })
+    .sort((x, y) => ({ now: 0, before: 1, both: 2 })[x.when] - { now: 0, before: 1, both: 2 }[y.when] || x.u.localeCompare(y.u));
+  const listed = Math.max(f.used_before?.length ?? 0, f.used_now?.length ?? 0);
+  const count = (k: number) => `${k.toLocaleString()} ${k === 1 ? "function" : "functions"}`;
+  const said =
+    mode === "before"
+      ? f.kind === "new"
+        ? "It was not there before."
+        : `${count(was)} used it before.`
+      : mode === "now"
+        ? f.kind === "gone"
+          ? "It is deleted now."
+          : `${count(is)} use it now.`
+        : f.kind === "new"
+          ? `${count(is)} use it.`
+          : f.kind === "gone"
+            ? `${count(was)} used it before it was deleted.`
+            : was === is
+              ? `${count(is)} use it, the same number as before.`
+              : `${count(is)} use it now, ${was.toLocaleString()} before.`;
+  return (
+    <>
+      <h3>Used by</h3>
+      <p className="mut small">
+        {said} A function uses a variable when its code reads it or writes it.
+        {Math.max(was, is) > listed ? ` The first ${listed.toLocaleString()} are named.` : ""}
+      </p>
+      {rows.length === 0 && (
+        <p className="mut">None found. The script follows a name that is read or written directly, or through its module or class; a use through an object it cannot type is not seen.</p>
+      )}
+      <Paged
+        step={60}
+        items={rows}
+        show={(r) => (
+          <Row key={r.u} onClick={() => r.view && go(r.view)} right={<span className={`when w-${r.when}`}>{whenWord({ when: r.when, ref: false, use: true })}</span>}>
+            <span className="mut">{r.mod}</span>
+            <code>{r.fn}</code>
+          </Row>
+        )}
+      />
+    </>
+  );
+}
+
 export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { kind: "fn"; id: string; index: number }; flow?: { index: number; stop: Stop } }) {
   const m = data.mods[view.id];
   const f = m.fns[view.index];
@@ -360,7 +440,8 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
   // Before leaves out the calls that are new, Now the ones that were removed
   const calls = allCalls(data).filter((c) => !callHidden(mode, c.when));
   const into = calls.filter((c) => !c.ref && c.b === view.id && c.fb === f.name);
-  const out = calls.filter((c) => !c.ref && c.a === view.id && c.fa === f.name);
+  const out = calls.filter((c) => !c.ref && !c.use && c.a === view.id && c.fa === f.name);
+  const uses = calls.filter((c) => c.use && c.a === view.id && c.fa === f.name);
   const intoRefs = calls.filter((c) => c.ref && c.b === view.id && c.fb === f.name);
   const outRefs = calls.filter((c) => c.ref && c.a === view.id && c.fa === f.name);
   return (
@@ -379,11 +460,13 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
       />
       {flow ? <StopBar data={data} flow={flow.index} stop={flow.stop} mode={mode} go={go} /> : <Walk data={data} view={view} go={go} />}
       <h2>
-        <code>{f.name}</code>
+        {f.var && <Variable size={17} aria-hidden="true" className="var-mark" />} <code>{f.name}</code>
       </h2>
       <p>
-        <Tag kind={f.docs_only ? "other" : f.kind}>{f.docs_only ? "only comments changed" : WORD[f.kind]}</Tag> {f.route && <span className="route">{f.route}</span>}{" "}
-        <span className="mut small">in {m.name}</span>
+        <Tag kind={f.docs_only ? "other" : f.kind}>{changeWord(f)}</Tag> {f.route && <span className="route">{f.route}</span>}{" "}
+        <span className="mut small">
+          {f.var ? "variable " : ""}in {m.name}
+        </span>
       </p>
       <PlanSaid data={data} f={f} go={go} />
       <NextCalls data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />
@@ -406,15 +489,28 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
         {f.kind !== "new" && <Source data={data} side="before" file={m.file} line={f.bline} />}
         {f.kind !== "gone" && <Source data={data} side="now" file={m.file} line={f.hline} />}
       </p>
-      <h3>Is called by</h3>
-      {f.route && (
-        <p className="mut">
-          Run by the framework for <span className="route">{f.route}</span>.
-        </p>
+      {f.var ? (
+        <UsedBy data={data} f={f} calls={into} mode={mode} go={go} />
+      ) : (
+        <>
+          <h3>Is called by</h3>
+          {f.route && (
+            <p className="mut">
+              Run by the framework for <span className="route">{f.route}</span>.
+            </p>
+          )}
+          {(!f.route || into.length > 0) && <CallList data={data} calls={into} side="a" go={go} />}
+          <h3>Calls</h3>
+          <CallList data={data} calls={out} side="b" go={go} />
+          {uses.length > 0 && (
+            <>
+              <h3>Uses</h3>
+              <p className="mut small">Changed variables this function reads or writes.</p>
+              <CallList data={data} calls={uses} side="b" go={go} quiet />
+            </>
+          )}
+        </>
       )}
-      {(!f.route || into.length > 0) && <CallList data={data} calls={into} side="a" go={go} />}
-      <h3>Calls</h3>
-      <CallList data={data} calls={out} side="b" go={go} />
       {(intoRefs.length > 0 || outRefs.length > 0) && (
         <>
           {outRefs.length > 0 && (

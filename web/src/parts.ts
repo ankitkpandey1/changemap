@@ -1,5 +1,5 @@
 import { LOOSE, NO_AGENT, NONE, BY_PART, partBox } from "./lens";
-import { allCalls, callHidden, fnId, type Arrow, type Call, type VNode } from "./model";
+import { allCalls, callHidden, fnId, valueOf, type Arrow, type Call, type VNode } from "./model";
 import { span } from "./source";
 import type { Data, Flow, FnKind, Mode } from "./types";
 
@@ -28,6 +28,10 @@ export interface PartFn {
   index: number;
   kind: FnKind | "same";
   docs: boolean;
+  /** a variable, not a function */
+  var?: boolean;
+  /** the file of a function that was not edited, when its box on the map is its whole package */
+  file?: string;
 }
 
 /** One box of the picture by part: changed functions that belong together. */
@@ -37,8 +41,8 @@ export interface Part {
   flow: number | null;
   title: string;
   by: "agent" | "computed" | "loose";
-  /** the functions are in one file or class and call no other changed function */
-  together?: "module" | "class";
+  /** the functions are in one file or class and call no other changed function; or it is the changed variables that no one part uses */
+  together?: "module" | "class" | "variables";
   /** drawn as a compact card among the smaller parts, not in the layered picture */
   small?: boolean;
   /** the folder it is grouped under among the smaller parts */
@@ -55,6 +59,8 @@ export interface Part {
   added: number;
   removed: number;
   changed: number;
+  /** how many of the changed things are variables; the rest are functions */
+  vars: number;
   /** lines added and removed, when the data says */
   lines: [number, number] | null;
   mods: string[];
@@ -170,11 +176,19 @@ function build(data: Data, withAgent: boolean): Parts | null {
       have.add(key(s.m, s.fn));
       const index = mods[s.m].fns.findIndex((x) => x.name === s.fn);
       const f = index >= 0 ? mods[s.m].fns[index] : null;
-      into.push({ mod: s.m, name: s.fn, index, kind: f ? f.kind : "same", docs: !!f?.docs_only });
+      into.push({
+        mod: s.m,
+        name: s.fn,
+        index,
+        kind: f ? f.kind : "same",
+        docs: !!f?.docs_only,
+        ...(f?.var ? { var: true } : {}),
+        ...(mods[s.m].status === "other" && s.mod ? { file: s.mod.split(".").pop() } : {}),
+      });
     }
   };
   const judged = !!data.plan && !!data.built;
-  const make = (p: Omit<Part, "added" | "removed" | "changed" | "mods" | "drawn" | "lines" | "built">, lines: Part["lines"]): Part => {
+  const make = (p: Omit<Part, "added" | "removed" | "changed" | "vars" | "mods" | "drawn" | "lines" | "built">, lines: Part["lines"]): Part => {
     const real = p.fns.filter((f) => f.index >= 0 && !f.docs);
     const fn = (f: PartFn) => data.mods[f.mod].fns[f.index];
     const sum = real.reduce((t, f) => [t[0] + (data.mods[f.mod].fns[f.index].lines?.[0] ?? 0), t[1] + (data.mods[f.mod].fns[f.index].lines?.[1] ?? 0)], [0, 0]) as [number, number];
@@ -183,6 +197,7 @@ function build(data: Data, withAgent: boolean): Parts | null {
       added: real.filter((f) => f.kind === "new").length,
       removed: real.filter((f) => f.kind === "gone").length,
       changed: real.filter((f) => f.kind === "sig" || f.kind === "body").length,
+      vars: real.filter((f) => f.var).length,
       mods: [...new Set(p.fns.map((f) => f.mod))],
       drawn: new Set(p.fns.slice(0, PART_MAX).map((f) => key(f.mod, f.name))),
       lines: lines ?? (real.some((f) => data.mods[f.mod].fns[f.index].lines) ? sum : null),
@@ -236,6 +251,10 @@ function build(data: Data, withAgent: boolean): Parts | null {
   });
   for (const p of list) {
     if (p.by === "agent") continue;
+    if (p.together === "variables") {
+      p.starts = "Changed variables that no one part above uses, each with the functions that use it.";
+      continue;
+    }
     if (p.together) {
       p.starts = `Changed functions in the same ${p.together === "class" ? "class" : "file"}. They do not call each other.`;
       continue;
@@ -258,7 +277,7 @@ function build(data: Data, withAgent: boolean): Parts | null {
   const loose: PartFn[] = [];
   for (const [mod, m] of Object.entries(data.mods))
     m.fns.forEach((f, index) => {
-      if (!f.docs_only && !home.has(key(mod, f.name))) loose.push({ mod, name: f.name, index, kind: f.kind, docs: false });
+      if (!f.docs_only && !home.has(key(mod, f.name))) loose.push({ mod, name: f.name, index, kind: f.kind, docs: false, ...(f.var ? { var: true } : {}) });
     });
   // the separate edits are read from the most edited down
   const edited = (f: PartFn) => {
@@ -313,7 +332,16 @@ function partChildren(data: Data, p: Part): VNode[] {
     .filter((f) => p.drawn.has(key(f.mod, f.name)))
     .map((f) => ({
       mod: f.mod,
-      node: { id: fnId(f.mod, f.name), kind: "fn" as const, label: f.name, sub: data.mods[f.mod].group ? data.mods[f.mod].leaf : data.mods[f.mod].name, open: false, children: [] as VNode[] },
+      node: {
+        id: fnId(f.mod, f.name),
+        kind: "fn" as const,
+        label: f.name,
+        // a function says its module; a variable says its module and what its value was and is
+        sub: (f.file ?? (data.mods[f.mod].group ? data.mods[f.mod].leaf : data.mods[f.mod].name)) + (f.var ? ` · ${valueOf(data.mods[f.mod].fns[f.index])}` : ""),
+        open: false,
+        children: [] as VNode[],
+        ...(f.var ? { var: true } : {}),
+      },
     }));
   // a part of more than a screenful of functions is read by module first
   if (p.by !== "loose" && (fns.length <= 25 || new Set(fns.map((f) => f.mod)).size < 2)) return fns.map((f) => f.node);
@@ -394,6 +422,8 @@ interface Hop {
   when: Call["when"];
   ref: boolean;
   guess: boolean;
+  /** the last step is a use of a variable */
+  use?: boolean;
   via: string[];
   planned?: boolean;
   built?: Call["built"];
@@ -438,6 +468,7 @@ function hopsOf(data: Data, parts: Parts): Hop[] {
                 when: verdict(news, olds),
                 ref: c.ref && !w.via.length,
                 guess: c.guess,
+                use: c.use,
                 via: w.via,
                 planned: c.planned,
                 ...(w.via.length ? {} : { built: c.built, unplanned: c.unplanned }),
@@ -467,17 +498,31 @@ export function partArrows(data: Data, open: Set<string>, mode: Mode): Arrow[] {
     const t = partRep(data, open, h.b, h.fb);
     if (s === t || s === NONE || t === NONE) continue;
     const id = `${s}>${t}`;
-    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, refs: 0, planned: 0, yes: 0, no: 0, extra: 0, inner: false, calls: [] };
+    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, refs: 0, uses: 0, planned: 0, yes: 0, no: 0, extra: 0, inner: false, calls: [] };
     if (h.when === "now") a.added++;
     else if (h.when === "before") a.gone++;
     else a.kept++;
     if (h.guess) a.guessed++;
     if (h.ref) a.refs++;
+    if (h.use) a.uses++;
     if (h.planned) a.planned++;
     if (h.unplanned) a.extra++;
     else if (h.built === "yes") a.yes++;
     else if (h.built === "no") a.no++;
-    a.calls.push({ a: h.a, fa: h.fa, b: h.b, fb: h.fb, when: h.when, guess: h.guess, ref: h.ref, via: h.via.length ? h.via : undefined, planned: h.planned, built: h.built, unplanned: h.unplanned });
+    a.calls.push({
+      a: h.a,
+      fa: h.fa,
+      b: h.b,
+      fb: h.fb,
+      when: h.when,
+      guess: h.guess,
+      ref: h.ref,
+      ...(h.use ? { use: true } : {}),
+      via: h.via.length ? h.via : undefined,
+      planned: h.planned,
+      built: h.built,
+      unplanned: h.unplanned,
+    });
     out.set(id, a);
   }
   return [...out.values()].sort((x, y) => x.id.localeCompare(y.id));

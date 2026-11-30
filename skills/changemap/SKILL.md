@@ -75,7 +75,9 @@ them on stderr and the page lists them. When there are any, say how many.
 
 Read `references/data-file.md` for the shape of the file. Then:
 
-- Answer "what changed", "what runs now", "who calls this" from the JSON first.
+- Answer "what changed", "what runs now", "who calls this" from the JSON first. For "which
+  values changed" and "what reads this setting", read the items of `fns` with `var: true`
+  (Python only).
 - Read source code only when the user asks how something works inside, and only that function.
 - Say which part of the answer is from the map and which from the code you read.
 - If the file does not hold the answer, say so. Do not guess.

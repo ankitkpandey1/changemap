@@ -69,6 +69,18 @@ All four, from the same map:
 - The best form for this (step list, lit path, sequence drawing) is to be chosen from
   research on how people read and understand code and diagrams, not by guess.
 
+### Variables
+
+- "It must also highlight vars added or changed or deleted whatever, just like flow." A
+  variable that is added, changed or deleted is a box on the map like a function, with its old
+  and its new value.
+- Which variables: the ones outside functions. Module values and constants, class fields and
+  enum members. A variable inside a function stays in that function's diff.
+- An arrow runs from each function that reads or writes the variable. A function that reads a
+  changed value is drawn even when its own code was not edited.
+- A plan may name variables to add, change or delete. They are answered like the rest of the
+  plan, and plan against built says built, missing or never planned.
+
 ### Noise
 
 - Renames, moved code, formatting, generated files and tests are folded away and counted
@@ -211,6 +223,8 @@ Done:
 - The reader's totals (followed, matched by name, not followed) on the page and in the data
   file; calls matched by method name are marked.
 - Noise: tests left out; functions where only comments changed drawn grey and counted.
+- Variables outside functions, in Python: added, changed and deleted, each a box with its old
+  and new value and an arrow from every function that reads or writes it, edited or not.
 - Plan before code (`--plan`): a plan with parts, what each function does, its steps and its
   calls, checked against today's code before it is drawn.
 - Answering a plan by clicking (OK, Not needed, Ask, More detail, Call this instead), the
@@ -226,6 +240,12 @@ Done:
 - Linux, macOS and Windows; one install with no Node, JVM, compiler or Graphviz.
 
 Still missing or limited:
+
+- Variables are read in Python only. For TypeScript and JavaScript, Java, Rust, C and C++ this
+  is not built yet; those still list only new named values. In Python a value set as
+  `self.x = ...` inside a method is not a variable of the map, and a use is followed only where
+  the code says what an object is: a field read through an object nothing types is not seen.
+- A plan cannot name variables yet.
 
 - Very large changes were measured once, on a made-up repository, in one browser. On it the
   command still takes about nine and a half minutes and 1.4 GB of memory, and the page is one

@@ -16,6 +16,16 @@ How names are given to the linker in `changemap/reader.py`:
   only: such a call has the receiver `(Foo)`.
 - Calls made when the file is loaded (decorators, class bodies, `urlpatterns`) are the function
   `<module>`; those under `if __name__ == "__main__":` are the function `__main__`, an entry "main".
+- A variable is a name set outside every function: at the top of the file (also inside an `if`, `try`
+  or `with` there) or in a class body, with or without a value (`x: int`). It is a `Func` with `var`
+  set, named "RATE" or "Limits.MAX"; a name set more than once is one variable. Its lines are left out
+  of the digest of `<module>`, so a changed value is said once. `self.x = ...` in a method is not one,
+  nor is a name the language keeps for itself (`__all__`, `__slots__`).
+- A "use" is a read or a write of such a name where the file shows it may be one: a plain name that
+  the file sets at its top or imports by name, `module.NAME`, `Class.NAME`, and `self.NAME` or
+  `cls.NAME` for a name the class body sets (or any name when the class has parents), and a field of
+  an object the code types: `order.MAX` where `order` is typed as above, `self.limits.MAX`, and
+  `limits.MAX` for an object the file makes at its top. A field of an object nothing types is not a use.
 - Entry points: web routes (FastAPI, Litestar, Flask, with the prefix of their router in the same
   file), Django `path()` and DRF `router.register()` (named in `routes`), management commands, click
   and typer commands, argparse sub-commands (`add_parser("name")` with `set_defaults(func=f)`, or
@@ -26,6 +36,7 @@ How names are given to the linker in `changemap/reader.py`:
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import re
 import sys
@@ -145,7 +156,6 @@ def _annotation(node: ast.expr | None, cls: str | None) -> str | None:
 class _File:
     def __init__(self, tree: ast.Module):
         self.imports: dict[str, str] = {}
-        self.consts: dict[str, str] = {}
         self.funcs: list[Func] = []
         self.emits: list[tuple[str, str, int]] = []
         self.members: dict[str, dict[str, str]] = {}
@@ -157,11 +167,17 @@ class _File:
         self.top: list[ast.stmt] = []  # what runs when the file is loaded
         self.main: list[ast.stmt] = []  # what runs under `if __name__ == "__main__"`
         self.containers: dict[str, dict[str, str]] = {}  # class -> attribute -> element class
+        self.var_stmts: dict[str, list[ast.stmt]] = {}  # a variable -> the statements that set it
+        self.var_ids: set[int] = set()  # id() of every such statement
+        self.varnames: set[str] = set()  # the variables of the file's top level
+        self.class_vars: dict[str, set[str]] = {}  # class -> the names its body sets
         self._nodes = list(ast.walk(tree))  # walked once: every pass below goes over the same nodes
         self._scan_names(tree)
+        self._variables(tree.body, "", True, True)
         self._prefixes(tree.body)
         self._globals(tree.body)
         self._visit(tree.body, "", top=True)
+        self._variable_funcs()
         self._load_calls()
         self._subcommands(tree)
         self._nodes = []
@@ -183,17 +199,92 @@ class _File:
                         parts = alias.name.split(".")
                         for i in range(1, len(parts) + 1):
                             self.imports[".".join(parts[:i])] = _exact(".".join(parts[:i])) + ":"
-        for node in tree.body:
-            if (
-                isinstance(node, ast.Assign)
-                and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id.isupper()
-                and isinstance(node.value, ast.Constant)
-                and isinstance(node.value.value, (str, int))
-            ):
-                text = repr(node.value.value)
-                self.consts[node.targets[0].id] = text if len(text) <= 60 else text[:57] + "..."
+
+    def _variables(self, body: list[ast.stmt], prefix: str, direct: bool, top: bool = False) -> None:
+        """The names set outside every function. `direct` is the body of the file or of a class, where a class
+        is read as a class; inside an `if` or a `try` it is not (see `_visit`)."""
+        for stmt in body:
+            if isinstance(stmt, ast.ClassDef):
+                if direct:
+                    self.class_vars.setdefault(prefix + stmt.name, set())
+                    self._variables(stmt.body, f"{prefix}{stmt.name}.", True)
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            elif top and isinstance(stmt, ast.If) and _is_main_guard(stmt.test):
+                continue  # what it sets are the locals of `__main__`
+            elif (names := _targets(stmt)) is not None:
+                self.var_ids.add(id(stmt))
+                for name in names:
+                    if name.startswith("__") and name.endswith("__"):
+                        continue  # `__all__`, `__slots__`: the language's own names, not the project's values
+                    self.var_stmts.setdefault(prefix + name, []).append(stmt)
+                    if prefix:
+                        self.class_vars[prefix[:-1]].add(name)
+                    else:
+                        self.varnames.add(name)
+            else:
+                for field in ("body", "orelse", "finalbody"):
+                    inner = getattr(stmt, field, None)
+                    if isinstance(inner, list):
+                        self._variables(inner, prefix, False)
+                for block in (*getattr(stmt, "handlers", ()), *getattr(stmt, "cases", ())):
+                    self._variables(block.body, prefix, False)
+
+    def _variable_funcs(self) -> None:
+        """Each variable as a `Func` with `var` set. A name that is also a function of the file is the function."""
+        taken = {f.qual for f in self.funcs}
+        for qual, stmts in self.var_stmts.items():
+            if qual in taken:
+                continue
+            cls = qual.rpartition(".")[0] or None
+            scan = _Scan(self, None, MODULE, None, stmts, scope=cls)
+            own = ((qual.rpartition(".")[2], None), (qual.rpartition(".")[2], cls))
+            self.funcs.append(
+                Func(
+                    qual=qual,
+                    cls=cls,
+                    line=stmts[0].lineno,
+                    digest=hashlib.sha1(b"".join(ast.dump(n).encode() for n in stmts)).hexdigest()[:10],
+                    sig="",
+                    start=min(n.lineno for n in stmts),
+                    end=max(n.end_lineno or n.lineno for n in stmts),
+                    entry=None,
+                    calls=[c for c in scan.calls if c.kind == "use" and (c.name, c.base) not in own],
+                    types={},
+                    shown=qual,
+                    var=True,
+                )
+            )
+
+    def _without_variables(self, stmt: ast.stmt) -> ast.stmt | None:
+        """The statement without the variable statements inside it; None when it is one."""
+        if id(stmt) in self.var_ids:
+            return None
+        new: dict[str, list[ast.AST]] = {}
+        for field in ("body", "orelse", "finalbody"):
+            inner = getattr(stmt, field, None)
+            if isinstance(inner, list) and inner and isinstance(inner[0], ast.stmt):
+                kept = [k for k in map(self._without_variables, inner) if k is not None]
+                if len(kept) != len(inner) or any(a is not b for a, b in zip(kept, inner, strict=True)):
+                    new[field] = list(kept)
+        for field in ("handlers", "cases"):
+            blocks = getattr(stmt, field, None)
+            if blocks:
+                made = []
+                for block in blocks:
+                    kept = [k for k in map(self._without_variables, block.body) if k is not None]
+                    if len(kept) != len(block.body) or any(a is not b for a, b in zip(kept, block.body, strict=True)):
+                        block = copy.copy(block)
+                        block.body = kept
+                    made.append(block)
+                if any(a is not b for a, b in zip(made, blocks, strict=True)):
+                    new[field] = made
+        if not new:
+            return stmt
+        clone = copy.copy(stmt)
+        for field, value in new.items():
+            setattr(clone, field, value)
+        return clone
 
     def _globals(self, body: list[ast.stmt]) -> None:
         """The class of each variable the file makes at its top level: `x = Foo()`, `x = f()`, `x: Foo`."""
@@ -235,7 +326,7 @@ class _File:
         members = {c: {k: v for k, v in found.items() if v != UNKNOWN} for c, found in self.members.items()}
         if variables := {k: v for k, v in self.globals.items() if v != UNKNOWN and not v.startswith(("=", "[]"))}:
             members[MODULE] = variables
-        return Record(self.imports, self.funcs, self.emits, self.consts, members, self.bases, self.routes)
+        return Record(self.imports, self.funcs, self.emits, {}, members, self.bases, self.routes)
 
     # ---- definitions
 
@@ -328,17 +419,29 @@ class _File:
     # ---- the code that runs when the file is loaded
 
     def _load_calls(self) -> None:
+        # the lines of a variable: what is read on them is read by the variable, not by `<module>`
+        held = {
+            line
+            for stmts in self.var_stmts.values()
+            for n in stmts
+            for line in range(n.lineno, (n.end_lineno or n.lineno) + 1)
+        }
         for name, body in ((MODULE, self.top), (MAIN, self.main)):
             scan = _Scan(self, None, name, None, body)
-            if not scan.calls:
+            if not any(c.kind != "use" for c in scan.calls):
                 continue
             start, end = min(n.lineno for n in body), max(n.end_lineno or n.lineno for n in body)
+            # a variable's statement is the variable's own change: `<module>` is what else runs at load,
+            # and "" says that nothing else does
+            own = [k for k in map(self._without_variables, body) if k is not None] if name == MODULE else body
+            if name == MODULE:
+                scan.calls = [c for c in scan.calls if c.kind != "use" or c.line not in held]
             self.funcs.append(
                 Func(
                     qual=name,
                     cls=None,
                     line=start,
-                    digest=hashlib.sha1(b"".join(ast.dump(n).encode() for n in body)).hexdigest()[:10],
+                    digest=hashlib.sha1(b"".join(ast.dump(n).encode() for n in own)).hexdigest()[:10] if own else "",
                     sig="",
                     start=start,
                     end=end,
@@ -440,6 +543,23 @@ class _File:
                 prefix = self.prefixes.get(owner or "", "")
                 return ("route", f"{verb} {prefix}{path or '(computed)'}")
         return None
+
+
+def _targets(stmt: ast.stmt) -> list[str] | None:
+    """The names a statement sets, when it sets only names: `A = 1`, `A = B = 1`, `A, B = 1, 2`, `A: int`, `A += 1`."""
+    if isinstance(stmt, ast.Assign):
+        names: list[str] = []
+        for target in stmt.targets:
+            for item in target.elts if isinstance(target, (ast.Tuple, ast.List)) else [target]:
+                if isinstance(item, ast.Starred):
+                    item = item.value
+                if not isinstance(item, ast.Name):
+                    return None
+                names.append(item.id)
+        return names
+    if isinstance(stmt, (ast.AnnAssign, ast.AugAssign)) and isinstance(stmt.target, ast.Name):
+        return [stmt.target.id]
+    return None
 
 
 def _exact(module: str) -> str:
@@ -555,8 +675,14 @@ class _Scan:
         qual: str,
         cls: str | None,
         body: list[ast.stmt] | None = None,
+        scope: str | None = None,
     ):
         self.file, self.cls, self.qual = file, cls, qual
+        self.scope = scope  # the class whose body these statements are in, when they are
+        self.called: set[int] = set()  # id() of what is called: a call is not a use
+        self.used: set[tuple[str, str | None]] = set()
+        self.held: set[tuple[str, str | None]] = set()  # uses through an object: `order.MAX`, `self.limits.MAX`
+        self.declared: set[str] = set()  # names the function says are `global`
         self.calls: list[Call] = []
         self.types: dict[str, str] = {}
         self.returns = ""
@@ -577,8 +703,24 @@ class _Scan:
             self.nodes = body or []
         if node is not None:
             self._bindings(node)
+            for default in (*node.args.defaults, *node.args.kw_defaults):
+                for item in ast.walk(default) if default is not None else ():
+                    if isinstance(item, ast.Call):
+                        self.called.add(id(item.func))
+                    elif isinstance(item, (ast.Name, ast.Attribute)):
+                        self._use(item)
         self._walk(self.nodes, {})
         self.types.update({k: v for k, v in self.names.items() if v and v != UNKNOWN and not v.startswith("[]")})
+        # a field read through a local name is a use only when the function says what the name holds
+        if self.held:
+            self.calls = [
+                c
+                for c in self.calls
+                if c.kind != "use"
+                or (c.name, c.base) not in self.held
+                or (c.base or "").startswith("self.")
+                or (c.base or "").split(".")[0] in self.types
+            ]
 
     # ---- what the names are
 
@@ -615,6 +757,10 @@ class _Scan:
                 return f"={owner}.{func.attr}()" if owner is not None else UNKNOWN
         if isinstance(value, ast.Name):
             return self.names.get(value.id, UNKNOWN)
+        if isinstance(value, ast.BoolOp) and isinstance(value.op, ast.Or):
+            # `config or Config()`: one of them, typed when they all say the same class
+            said = {self._typed(v) for v in value.values}
+            return said.pop() if len(said) == 1 else UNKNOWN
         return UNKNOWN
 
     def _elements(self, source: ast.expr) -> str:
@@ -660,6 +806,8 @@ class _Scan:
             elif isinstance(node, (ast.Global, ast.Nonlocal)):
                 for name in node.names:
                     self.names[name] = UNKNOWN
+                if isinstance(node, ast.Global):
+                    self.declared.update(node.names)
 
     def _assigned(self, target: ast.expr, kind: str) -> None:
         if isinstance(target, ast.Name):
@@ -749,7 +897,54 @@ class _Scan:
                 continue
             stack.extend(ast.iter_child_nodes(item))
             if isinstance(item, ast.Call):
+                self.called.add(id(item.func))
                 self._call(item, narrow)
+            elif isinstance(item, (ast.Name, ast.Attribute)):
+                self._use(item)
+
+    def _use(self, node: ast.Name | ast.Attribute) -> None:
+        """A read or a write of a name that may be a variable of the project (see the top of this file)."""
+        if id(node) in self.called:
+            return
+        file = self.file
+        name: str
+        base: str | None = None
+        if isinstance(node, ast.Name):
+            name = node.id
+            if name == self.first or (name in self.local and name not in self.declared):
+                return
+            if self.qual == MODULE and not isinstance(node.ctx, ast.Load):
+                return  # the statement that sets it
+            if self.scope and name in file.class_vars.get(self.scope, ()):
+                base = self.scope  # in a class body a plain name is the class's own
+            elif name not in file.varnames:
+                held = file.imports.get(name, "")
+                if not held or held.startswith("/") or held.endswith(":"):
+                    return  # not imported by name, or from the standard library
+        else:
+            name, value = node.attr, node.value
+            if isinstance(value, ast.Name) and value.id == self.first and self.first:
+                if name not in file.class_vars.get(self.cls or "", ()) and not file.bases.get(self.cls or ""):
+                    return  # not a name the class body sets, and it has no parent that could
+                base = "self"
+            else:
+                base = _dotted(value)
+                root = base.split(".")[0] if base else ""
+                if not base:
+                    return
+                if root == self.first and self.first:
+                    base = "self" + base[len(root) :]  # `self.limits.MAX`: a field of what a field holds
+                    self.held.add((name, base))
+                elif root in self.local and root not in self.declared:
+                    self.held.add((name, base))  # `order.MAX`: kept only if the function says what `order` is
+                elif base not in file.bases and (base not in file.imports or file.imports[base].startswith("/")):
+                    kind = file.globals.get(base, UNKNOWN)
+                    if kind == UNKNOWN or kind.startswith(("=", "[]")):
+                        return  # neither a class of this file, nor something it imports, nor an object it makes
+                    self.types[base] = kind  # a variable the file makes at its top level
+        if (name, base) not in self.used:
+            self.used.add((name, base))
+            self.calls.append(Call("use", name, base, node.lineno))
 
     def _call(self, node: ast.Call, narrow: dict[str, str]) -> None:
         target, line = node.func, node.lineno

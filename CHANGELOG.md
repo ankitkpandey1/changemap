@@ -33,6 +33,13 @@ All notable changes are listed here. The format follows
 - Arrow keys move between boxes on the map. "Skip to the map" is the first Tab stop.
 - A "Wrap" button on a diff, so the changed end of a long line is not off the edge.
 - Enter in the search box opens the first thing found.
+- Variables, for Python. A variable outside a function (a module value, a constant, a class
+  field, an enum member) that was added, changed or deleted is a box on the map with its old and
+  new value. An arrow marked "uses" runs from every function that reads or writes it, and a
+  function that uses a changed variable is drawn even when its own code was not edited. A
+  variable has a panel with its line before and now and the list of who uses it. In the data
+  file a variable is an item of `fns` with `var: true`, `used_before`, `used_now` and `users`;
+  a function lists `uses`; a link lists `uses` pairs. The other languages are not built yet.
 - A box on the map can be dragged; an open box by its title row. Its arrows follow, and a
   button on the map puts the boxes back.
 

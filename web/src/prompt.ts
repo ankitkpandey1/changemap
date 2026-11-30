@@ -1,6 +1,6 @@
 import { allCalls } from "./model";
 import { span } from "./source";
-import { WORD, type Data } from "./types";
+import { changeWord, type Data } from "./types";
 
 /** Where in a flow the function was reached from, for the words of the prompt. */
 export interface Reached {
@@ -27,7 +27,27 @@ export function agentPrompt(data: Data, id: string, index: number, reached?: Rea
     const s = span(f, side);
     return s ? `${s[0]}-${s[1]}` : null;
   };
-  const status = f.docs_only ? "only comments changed" : WORD[f.kind];
+  const status = changeWord(f);
+  const users = calls.filter((c) => c.use && c.b === id && c.fb === f.name).map((c) => label(c.a, c.fa));
+  const uses = calls.filter((c) => c.use && c.a === id && c.fa === f.name).map((c) => label(c.b, c.fb));
+  if (f.var)
+    return [
+      "Explain what this variable is for, what changed in it, and what the change means for the functions that use it.",
+      "",
+      `Repository: ${data.title ? `${data.title} (${data.repo || "local"})` : data.repo || "local repository"}`,
+      `Change: from ${data.bsha} to ${data.hsha}`,
+      `File: ${m.file ?? m.name}`,
+      ...(lines("now") ? [`Lines now: ${lines("now")}`] : []),
+      ...(lines("before") ? [`Lines before: ${lines("before")}`] : []),
+      `Variable: ${f.name}`,
+      `Module: ${m.name}`,
+      `Status: ${status}`,
+      ...(f.before ? [`Before: ${f.before}`] : []),
+      ...(f.now ? [`Now: ${f.now}`] : []),
+      ...(reached ? [`Reached from the flow "${reached.title}", step ${reached.step} of ${reached.of}.`] : []),
+      `Used by: ${names(users)}`,
+      "",
+    ].join("\n");
   return [
     "Explain what this function does and what changed in it.",
     "",
@@ -41,7 +61,8 @@ export function agentPrompt(data: Data, id: string, index: number, reached?: Rea
     `Status: ${status}`,
     ...(reached ? [`Reached from the flow "${reached.title}", step ${reached.step} of ${reached.of}.`] : []),
     `Called by: ${names(calls.filter((c) => !c.ref && c.b === id && c.fb === f.name).map((c) => label(c.a, c.fa)))}`,
-    `Calls: ${names(calls.filter((c) => !c.ref && c.a === id && c.fa === f.name).map((c) => label(c.b, c.fb)))}`,
+    `Calls: ${names(calls.filter((c) => !c.ref && !c.use && c.a === id && c.fa === f.name).map((c) => label(c.b, c.fb)))}`,
+    ...(uses.length ? [`Uses these changed variables: ${names(uses)}`] : []),
     ...(calls.some((c) => c.ref && (c.a === id ? c.fa : c.fb) === f.name && (c.a === id || c.b === id))
       ? [
           `Named but not called here (a table or a callback): ${names(

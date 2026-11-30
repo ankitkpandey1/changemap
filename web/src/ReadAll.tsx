@@ -5,7 +5,7 @@ import { FnCode, callLinks } from "./FnPanel";
 import { n as count, type Props } from "./common";
 import { CallLinks } from "./links";
 import { stopsOf } from "./nav";
-import { WORD, type Data, type Stop, type View } from "./types";
+import { changeWord, type Data, type Stop, type View } from "./types";
 
 /** Draws its children only once it is near the screen, so a part of 50 functions opens at once. */
 function Lazy({ height, children }: { height: number; children: ReactNode }) {
@@ -98,7 +98,7 @@ export function ReadAll({ data, flow, mode, go, onClose }: { data: Data; flow: n
             <section key={k} id={`read-${e.n}`} className="read-step">
               <h3>
                 <span className="read-no">{e.n}</span> <code>{s.fn}</code> <span className="mut small">in {mod.name}</span>{" "}
-                <span className={`tag t-${fn.docs_only ? "other" : fn.kind}`}>{fn.docs_only ? "only comments changed" : WORD[fn.kind]}</span>
+                <span className={`tag t-${fn.docs_only ? "other" : fn.kind}`}>{changeWord(fn)}</span>
               </h3>
               <Lazy height={fn.lines ? Math.min(700, 120 + (fn.lines[0] + fn.lines[1]) * 20) : 240}>
                 <CallLinks.Provider value={links}>

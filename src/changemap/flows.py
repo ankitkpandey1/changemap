@@ -12,7 +12,7 @@ import difflib
 import itertools
 import json
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 Data = dict[str, Any]
 MARKS = {"new": "+", "gone": "-", "sig": "~", "body": "~"}  # how a function changed, as the outline writes it
 BIG_PART = 60  # a part with more functions than this is cut again below its root
+USERS_DRAWN = 6  # a part draws at most this many functions that were not edited for each changed variable they use
 BIG_DIFF = 250_000  # lines before x lines after; past this a function's lines are counted without matching them
 SHAPE = 'Expected {"flows": [{"title": "...", "functions": ["module:Function", ...]}]} (or "steps" for a chain).'
 
@@ -131,11 +132,32 @@ def arrange(delta: Delta, mods: Data, entry: list[Data], agent: Agent | None) ->
     parts: list[tuple[Data, list[str]]] = []  # each computed flow with the changed functions on it
     for flow in entry:
         parts.append((flow, _stamp(flow, [s["id"] for s in flow["before"] + flow["now"]], changed)))
-    on_entry = {i for _, ids in parts for i in ids}
-    groups = _parts(delta, changed, on_entry)
-    groups += _together(delta, changed, on_entry | {i for _, ids in groups for i in ids}, groups)
+    # The parts are cut by the calls between changed functions, as they were before variables were read. A
+    # changed variable then joins the one part whose functions use it; the rest are one part of their own.
+    variables = sorted(q for q in changed if q in delta.var_changed)
+    funcs = {q: c for q, c in changed.items() if q not in delta.var_changed}
+    on_entry = {i for _, ids in parts for i in ids} - set(variables)
+
+    def cut(attach: dict[str, list[str]]) -> list[tuple[Data, list[str]]]:
+        found = _parts(delta, funcs, on_entry, changed, attach)
+        return found + _together(delta, funcs, on_entry | {i for _, ids in found for i in ids}, found, changed, attach)
+
+    groups = cut({})
+    if variables:
+        home = {i: n for n, (_, ids) in enumerate(groups) for i in ids}
+        attach: dict[str, list[str]] = defaultdict(list)
+        for v in variables:
+            users = {u for index in (delta.b, delta.h) for u in index.used_by.get(v, ()) if u in home}
+            if len({home[u] for u in users}) == 1:
+                for u in users:
+                    attach[u].append(v)
+        if attach:
+            groups = cut(attach)
     parts.sort(key=lambda p: (-p[0]["changed"], p[0]["label"]))
     groups.sort(key=lambda p: (-p[0]["changed"], p[0]["label"]))
+    placed = {i for _, ids in groups for i in ids}
+    if rest := [v for v in variables if v not in placed]:
+        groups.append(_variables(delta, rest, changed, placed | on_entry))
     parts += groups
     flows: list[Data] = []
     on_agent: set[str] = set()
@@ -187,8 +209,12 @@ def _stamp(flow: Data, ids: Iterable[str], changed: dict[str, Change]) -> list[s
     return mine
 
 
-def _parts(delta: Delta, changed: dict[str, Change], on_entry: set[str]) -> list[tuple[Data, list[str]]]:
+def _parts(
+    delta: Delta, changed: dict[str, Change], on_entry: set[str], every: dict[str, Change], attach: dict[str, list[str]]
+) -> list[tuple[Data, list[str]]]:
     """The parts of the change no entry flow reaches: a starting function and the changed code below it.
+    `changed` is the changed functions; `every` has the changed variables too, and `attach` names, for a
+    function, the changed variables that are drawn in its part.
 
     A root is a changed function that no changed function calls (in a cycle with no root, its lowest id).
     A changed function below several roots is shared: it joins none of their parts, and the same rule is
@@ -214,7 +240,7 @@ def _parts(delta: Delta, changed: dict[str, Change], on_entry: set[str]) -> list
         for k in tree[i] - {i}:
             above[k].add(i)
     whole = [sorted(n for k in tree[i] for n in members[k]) for i in range(len(cuts))]
-    parts = [_group(delta, group, changed) for group in whole]
+    parts = [_group(delta, _with(group, attach), every) for group in whole]
     _name(parts)
     callers: dict[str, set[str]] = defaultdict(set)
     for n, cs in edge.items():
@@ -266,16 +292,43 @@ def _reach(edge: dict[str, set[str]], start: str, level: list[str]) -> set[str]:
     return seen
 
 
-def _group(delta: Delta, members: list[str], changed: dict[str, Change]) -> tuple[Data, list[str]]:
-    """One group as a flow: every member once, in run order from the members no other member calls."""
-    inside = set(members)
+def _with(group: list[str], attach: dict[str, list[str]]) -> list[str]:
+    """The group with the changed variables that are drawn in it."""
+    return group + sorted({v for q in group for v in attach.get(q, ())} - set(group)) if attach else group
 
-    def roots(index: Index) -> list[str]:  # on each side by itself: a call reversed by the change moves the root
-        called = {c for q in members for c in index.calls.get(q, ()) if c in inside and c != q}
-        return [q for q in members if q not in called and q in index.defs] or members[:1]
 
-    start_before, start_now = roots(delta.b), roots(delta.h)
-    starts = start_now if any(q in delta.h.defs for q in members) else start_before
+def _variables(
+    delta: Delta, variables: list[str], changed: dict[str, Change], placed: set[str]
+) -> tuple[Data, list[str]]:
+    """The changed variables that are in no other part, as one part. With each come the first USERS_DRAWN
+    functions that use it and are drawn nowhere else: most were not edited, so a changed value shows the code
+    it reaches. The page names every user of a variable; this is what the map draws."""
+    users: set[str] = set()
+    inside = set(variables)
+    for v in variables:
+        for index in (delta.b, delta.h):
+            users.update([u for u in delta.users(index, v) if u not in placed and u not in inside][:USERS_DRAWN])
+    flow, mine = _group(delta, variables, changed, sorted(users))
+    one = f"{naming.leaf(changed[variables[0]].module)}: {variables[0].partition(':')[2]}"
+    flow["label"] = flow["title"] = one if len(variables) == 1 else "Variables"
+    flow["together"] = "variables"
+    return flow, mine
+
+
+def _group(
+    delta: Delta, members: list[str], changed: dict[str, Change], users: Sequence[str] = ()
+) -> tuple[Data, list[str]]:
+    """One group as a flow: every member once, in run order from the members no other member calls. `users`
+    are functions that only use a changed variable of the group: steps too, each above its variable."""
+    inside = {*members, *users}
+
+    def roots(index: Index, among: list[str]) -> list[str]:  # on each side by itself: a reversed call moves the root
+        called = {c for q in among for _, c in delta.below(index, q) if c in inside and c != q}
+        return [q for q in among if q not in called and q in index.defs] or among[:1]
+
+    start_before, start_now = roots(delta.b, [*users, *members]), roots(delta.h, [*users, *members])
+    # the part is named by what changed, not by a function that only uses it
+    starts = roots(delta.h, members) if any(q in delta.h.defs for q in members) else roots(delta.b, members)
     before = _walk(delta, delta.b, delta.h, inside, start_before)
     now = _walk(delta, delta.h, delta.b, inside, start_now)
     state = "added" if not before else "removed" if not now else "touched"
@@ -305,7 +358,7 @@ def _walk(delta: Delta, index: Index, other: Index, inside: set[str], starts: li
             out.append(delta._step(index, other, qual, depth, guessed, named))
             kids = [
                 (c, depth + 1, (qual, c) in index.guessed, (qual, c) in index.refs)
-                for _, c in sorted(set(index.ordered.get(qual, ())))
+                for _, c in delta.below(index, qual)
                 if c in inside and c not in seen
             ]
             stack.extend(reversed(kids))
@@ -313,7 +366,12 @@ def _walk(delta: Delta, index: Index, other: Index, inside: set[str], starts: li
 
 
 def _together(
-    delta: Delta, changed: dict[str, Change], taken: set[str], named: list[tuple[Data, list[str]]]
+    delta: Delta,
+    changed: dict[str, Change],
+    taken: set[str],
+    named: list[tuple[Data, list[str]]],
+    every: dict[str, Change],
+    attach: dict[str, list[str]],
 ) -> list[tuple[Data, list[str]]]:
     """Changed functions on no part, no call between them, grouped by the module they are in.
 
@@ -336,7 +394,7 @@ def _together(
             members = [ids]
         for group in members:
             if len(group) > 1:
-                flow, mine = _group(delta, group, changed)
+                flow, mine = _group(delta, _with(group, attach), every)
                 flow["together"] = kind
                 out.append((flow, mine))
     _name(out, [flow["label"] for flow, _ in named])

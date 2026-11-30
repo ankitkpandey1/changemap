@@ -26,6 +26,14 @@ more than one module offers is never followed. A method call `x.f()` goes:
 
 Calls are linked within one language, except where a reader names another on purpose: a star import,
 a `route` call, a `module` call.
+
+A variable (`Func.var`) is kept beside the functions, under its own name. A "use" of a name is linked to a
+variable the same way a call is linked to a function, but only when it is certain: the module's own variable,
+one it imports by name (through the modules that re-export it), the only one its star imports make visible,
+a variable of the module named (`settings.RATE`), a field of the class named or of its parents
+(`Limits.MAX`, `self.MAX`), or a field of an object whose class the code states (`order.MAX`).
+What is found goes to `reads` and `used_by`, never to `calls`, and is not counted:
+a name that is no variable of the project is most often a library's.
 """
 
 from __future__ import annotations
@@ -38,7 +46,7 @@ from functools import lru_cache
 from typing import Any
 
 from changemap import readers
-from changemap.readers.base import ANY_METHOD, MODULE, UNKNOWN, Call, Func, Record
+from changemap.readers.base import ANY_METHOD, FIELD, MODULE, UNKNOWN, Call, Func, Record
 
 ANY_METHODS = {ANY_METHOD, "ALL", "ROUTE", "*"}
 MAX_DEPTH = 8  # parents followed, re-exports, and the steps of a written chain
@@ -81,7 +89,10 @@ class Index:
         self.defs: dict[str, Func] = {}  # "module:Class.method" -> function
         self.by_module: dict[str, list[str]] = defaultdict(list)
         self.entries: dict[str, tuple[str, str]] = {}  # qual -> (kind, label)
-        self.consts: dict[str, dict[str, str]] = {}  # module -> its named values
+        self.consts: dict[str, dict[str, str]] = {}  # module -> named values, where the reader lists no variables
+        self.reads: dict[str, set[str]] = defaultdict(set)  # a function or variable -> the variables it uses
+        self.read_order: dict[str, list[tuple[int, str]]] = defaultdict(list)  # the same, in written order
+        self.used_by: dict[str, set[str]] = defaultdict(set)  # a variable -> the functions and variables that use it
         self.calls: dict[str, set[str]] = defaultdict(set)
         self.ordered: dict[str, list[tuple[int, str]]] = defaultdict(list)  # callees in written order
         self.guessed: set[tuple[str, str]] = set()  # (caller, callee) linked by method name only
@@ -96,6 +107,8 @@ class Index:
         self._emits: list[tuple[str, str, int]] = []
         self._local: set[str] = set()  # "module:qual" of the functions only their own module can call
         self._named: dict[str, str] = {}  # "module:name" -> qual; a class's constructor is found by the class name
+        self._vars: dict[str, str] = {}  # "module:NAME" or "module:Class.NAME" -> the variable's qual
+        self._var_where: dict[str, list[str]] = defaultdict(list)  # a top-level variable -> modules that have it
         self._where: dict[str, list[str]] = defaultdict(list)  # name -> modules that offer it
         self._classes: dict[str, list[str]] = defaultdict(list)  # class -> modules that declare it
         self._classes_in: dict[str, list[str]] = defaultdict(list)  # module -> the classes it declares
@@ -152,13 +165,15 @@ class Index:
         self._builtins[mod] = reader.builtins if reader else frozenset()
         self._exact[mod] = reader.exact_types if reader else False
         self._by_class[mod] = reader.named_receivers if reader else True
-        self.consts[mod] = record.consts
         self._imports[mod] = record.imports
+        self.consts[mod] = record.consts
         self._members[mod] = record.members
         self._bases[mod] = record.bases
         for cls in {*record.members, *record.bases}:
             self._declare(mod, cls)
         for func in record.funcs:
+            if func.var:
+                continue
             qual = f"{mod}:{func.qual}"
             self.defs[qual] = func
             self.by_module[mod].append(qual)
@@ -175,6 +190,20 @@ class Index:
                 if key and f"{mod}:{key}" not in self._named:
                     self._named[f"{mod}:{key}"] = f"{mod}:{func.qual}"
                     self._where[key].append(mod)
+        for func in record.funcs:  # a variable; where a function has the same name, the name means the function
+            qual = f"{mod}:{func.qual}"
+            if not func.var or qual in self.defs:
+                continue
+            self.defs[qual] = func
+            self.by_module[mod].append(qual)
+            if func.local:
+                self._local.add(qual)
+            plain = func.qual.removesuffix(FIELD)
+            self._vars[f"{mod}:{plain}"] = qual
+            if func.cls:  # also by the last name of its class, as methods are
+                self._vars.setdefault(f"{mod}:{func.cls.rsplit('.', 1)[-1]}.{plain.rsplit('.', 1)[-1]}", qual)
+            else:
+                self._var_where[plain].append(mod)
         self._emits += [(f"{mod}:{q}", event, line) for q, event, line in record.emits]
         self._registered += [(mod, kind, label, call) for kind, label, call in record.routes]
 
@@ -557,7 +586,7 @@ class Index:
         methods = self._by_method
         for qual, func in self.defs.items():
             name = qual.split(":")[1]
-            if "." in name and not name.endswith("__") and not func.ctor:
+            if "." in name and not name.endswith("__") and not func.ctor and not func.var:
                 methods[(self._lang[qual.split(":")[0]], name.rsplit(".", 1)[1])].append(qual)
         for mod, kind, label, call in self._registered:  # a route named away from its handler
             found = self._target(mod, None, {}, call)
@@ -569,11 +598,23 @@ class Index:
                 self._routes[(ANY_METHOD if method in ANY_METHODS else method, _route_path(path))].append(qual)
         certain: set[tuple[str, str]] = set()
         same: dict[tuple[Any, ...], tuple[str | None, bool] | None] = {}  # a call read twice in a module is found twice
+        uses: dict[tuple[Any, ...], str | None] = {}
         for qual, func in self.defs.items():
             mod = qual.split(":")[0]
             followed = guessed = missed = refs = 0
             types = tuple(func.types.items()) if func.types else ()
             for call in func.calls:
+                if call.kind == "use":
+                    root = (call.base or "").split(".")[0]
+                    used = (mod, func.cls if root == "self" else None, call.name, call.base, func.types.get(root))
+                    if used not in uses:
+                        uses[used] = self._use(mod, func.cls, func.types, call)
+                    if (variable := uses[used]) and variable != qual:
+                        if variable not in self.reads[qual]:
+                            self.read_order[qual].append((call.line, variable))
+                        self.reads[qual].add(variable)
+                        self.used_by[variable].add(qual)
+                    continue
                 key = (mod, func.cls, types, call.kind, call.name, call.base)
                 if key in same:
                     found = same[key]
@@ -628,6 +669,85 @@ class Index:
                 func = named[0] if named else None
             return (func, False) if func and not self.defs[func].ctor else None
         return self._resolve(mod, cls, types, call) if call.kind == "attr" else None
+
+    def _use(self, mod: str, cls: str | None, types: dict[str, str], call: Call) -> str | None:
+        """The variable a use names, when that is certain; else None."""
+        name, base = call.name, call.base
+        imports = self._imports[mod]
+        if base is None:
+            if (found := self._vars.get(f"{mod}:{name}")) is not None:
+                return found
+            if imported := imports.get(name):
+                module, _, member = imported.rpartition(":")
+                return self._var_in(self._modules(module, mod), member or name) if member else None
+            return self._var_offered(mod, name)
+        if base == "self":
+            return self._field(mod, cls, name) if cls else None
+        if base in imports:
+            module, _, member = imports[base].rpartition(":")
+            where = self._modules(self._join(module, member) if member else module, mod)
+            if where:  # `settings.RATE`: a variable of that module
+                return self._var_in(where, name)
+            if not self._modules(module, mod):
+                return None  # a library
+            if (variable := self._variable(mod, base)) is not None:  # `from pkg import limits`, an object
+                return self._field_of(self._typed(*variable), name)
+        if (found := self._field(mod, base, name)) is not None:
+            return found
+        root = base.split(".")[0]
+        if root == "self" or types.get(root, UNKNOWN) != UNKNOWN:  # `order.MAX`, `self.limits.MAX`
+            return self._field_of(self._chain(mod, cls, types, base), name)
+        return None
+
+    def _field_of(self, typed: Ty | None, name: str) -> str | None:
+        """The variable `name` of the class an object is of, when the code says its class and holds one object."""
+        if not typed or typed == LIBRARY or typed[2] or not typed[1]:
+            return None
+        return self._field(typed[0], typed[1], name)
+
+    def _var_in(self, modules: list[str], name: str, depth: int = 0) -> str | None:
+        """The variable `name` of one of these modules: its own, or one it passes on from another module."""
+        for mod in modules:
+            if (found := self._vars.get(f"{mod}:{name}")) is not None:
+                return found
+        if depth < MAX_DEPTH:
+            for mod in modules:
+                if again := self._imports[mod].get(name):
+                    module, _, member = again.rpartition(":")
+                    if member and (found := self._var_in(self._modules(module, mod), member, depth + 1)):
+                        return found
+                elif found := self._var_offered(mod, name):
+                    return found
+        return None
+
+    def _var_offered(self, mod: str, name: str) -> str | None:
+        """The one top-level variable `name` that `mod` sees through its star imports, as `_offered` finds functions."""
+        homes = self._var_where.get(name)
+        if not homes:
+            return None
+        closure = self._closure(mod)
+        sees = self._sees(mod)
+        found = {
+            qual
+            for m in homes
+            if (qual := self._vars[f"{m}:{name}"]) and (m in closure or (sees(m) and qual not in self._local))
+        }
+        return next(iter(found)) if len(found) == 1 else None
+
+    def _field(self, mod: str, cls: str, name: str, depth: int = 0) -> str | None:
+        """The variable `cls.name` as `mod` sees the class: where the class is, then its parents."""
+        homes = self._homes(mod, cls) or []
+        for m, c in homes:
+            if (found := self._vars.get(f"{m}:{c}.{name}")) is not None:
+                return found
+        if not homes:  # a class with nothing but fields is known only by them
+            return self._vars.get(f"{mod}:{cls}.{name}")
+        if depth < MAX_DEPTH:
+            for m, c in homes:
+                for parent in self._bases.get(m, {}).get(c, ()):
+                    if (found := self._field(m, parent, name, depth + 1)) is not None:
+                        return found
+        return None
 
     def _resolve(
         self, mod: str, cls: str | None, types: dict[str, str], call: Call, depth: int = 0

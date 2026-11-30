@@ -207,9 +207,9 @@ def test_outline_keeps_what_has_most_changed_lines_when_over_the_cap(
     )
     assert code == 0 and out.startswith("changemap outline") and "~pkg.alone:alone" in out
     assert err.strip().endswith("p.html")  # standard output holds the outline, so the page's path goes to the other
-    monkeypatch.setattr(outline, "CAP", 2300)
+    monkeypatch.setattr(outline, "CAP", 2534)
     cut = outline.render(json.loads(data.read_text(encoding="utf-8")))
-    assert len(cut.encode()) <= 2300
+    assert len(cut.encode()) <= 2534
     assert "pkg.b:mid" in cut and "pkg.alone:alone" not in cut  # one changed line against six: it goes first
     assert cut.splitlines()[-1].startswith("Left out to stay under") and "1 function(s) in no flow" in cut
 

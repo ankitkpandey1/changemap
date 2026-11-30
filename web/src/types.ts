@@ -54,6 +54,18 @@ export interface Fn {
   /** plan only: the name answers are kept under, and a digest of what the plan says here */
   key?: string;
   dig?: string;
+  /**
+   * a variable outside any function: a value of the module, or a field of a class. `before` and `now` are the
+   * first line it is written on. It is listed like a function, so everything that can be done with one works.
+   */
+  var?: boolean;
+  /** a variable: the functions (and variables) that use it on each side, as "module · function"; a long list is cut */
+  used_before?: string[];
+  used_now?: string[];
+  /** a variable: how many use it before and now, counted before the lists were cut */
+  users?: [number, number];
+  /** the changed variables this function (or variable) uses, on either side, as "module · variable"; also in `ch`/`cb` */
+  uses?: string[];
 }
 
 /** One line of a planned function: plain words, a call, or both. */
@@ -87,7 +99,8 @@ export interface Mod {
   file: string | null;
   status: Status;
   fns: Fn[];
-  consts: [string, string][];
+  /** new named values, from a reader that does not list variables yet */
+  consts?: [string, string][];
   /** the whole file on each side; null when the file is absent there */
   file_before?: string | null;
   file_now?: string | null;
@@ -113,6 +126,8 @@ export interface Link {
   guessed?: [string, string][];
   /** pairs, on either side, where the caller only names the callee and does not call it */
   refs?: [string, string][];
+  /** pairs, on either side, where a function uses a changed variable: the second name is the variable */
+  uses?: [string, string][];
   /** plan only: "now" is a link to add, "before" one to remove, "both" one that exists today */
   planned?: boolean;
   built?: Built;
@@ -294,6 +309,8 @@ export interface Step {
   r?: true;
   /** the agent says the step above calls this one; the script did not find the call */
   claimed?: true;
+  /** a changed variable, which the step above uses; it is not called */
+  v?: true;
 }
 
 /** What a flow that is a part of a plan also carries. */
@@ -311,7 +328,7 @@ export interface Flow extends PlanPart {
   /** a computed part's full name, "place: start and N more"; `label` is the short form */
   title?: string;
   /** a part of changed functions in one file or class that call no other changed function */
-  together?: "module" | "class";
+  together?: "module" | "class" | "variables";
   /** "route", "task", "event", "command", "main", ... */
   kind: string;
   state: "added" | "removed" | "moved" | "touched";
@@ -370,3 +387,7 @@ export const WORD: Record<Status | FnKind, string> = {
   sig: "signature changed",
   body: "code inside changed",
 };
+/** The same for a variable, which has a value and no code inside. */
+export const VAR_WORD: Record<FnKind, string> = { new: "new", gone: "deleted", sig: "value changed", body: "value changed" };
+/** What a changed function or variable is called in a tag. */
+export const changeWord = (f: { kind: FnKind; var?: boolean; docs_only?: boolean }, docs = "only comments changed") => (f.docs_only ? docs : f.var ? VAR_WORD[f.kind] : WORD[f.kind]);

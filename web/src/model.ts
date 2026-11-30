@@ -1,6 +1,6 @@
 import { BY_PART, isPartBox } from "./lens";
 import { partArrows, partName, partRep, partsTree } from "./parts";
-import type { Built, Data, FnKind, Link, Mod, Mode, Status } from "./types";
+import type { Built, Data, Fn, FnKind, Link, Mod, Mode, Status } from "./types";
 
 /**
  * Ids on the map: a package is "p:name", a module keeps its data id, a class is "c:module:Class"
@@ -33,6 +33,8 @@ export interface Call {
   guess: boolean;
   /** the caller only names the callee (a table, a callback); it does not call it there */
   ref: boolean;
+  /** `fb` is a changed variable, and `fa` uses it: reads it or writes it. No call is made. */
+  use?: boolean;
   /** by part: the functions that are not edited, which the call runs through */
   via?: string[];
   /** the plan claims this call or link; a link between two files that names no functions has `fa` and `fb` "" */
@@ -53,10 +55,11 @@ export function allCalls(data: Data): Call[] {
   const out: Call[] = [];
   // on a plan that is not yet built, every call is the plan's claim
   const claim = !!data.plan && !data.built;
-  const add = (a: string, b: string, before: string[][], now: string[][], guessed: string[][] = [], refs: string[][] = [], from?: Link) => {
+  const add = (a: string, b: string, before: string[][], now: string[][], guessed: string[][] = [], refs: string[][] = [], uses: string[][] = [], from?: Link) => {
     const key = (p: string[]) => p.join("\u0000");
     const named = new Set(guessed.map(key));
     const refd = new Set(refs.map(key));
+    const used = new Set(uses.map(key));
     const was = new Set(before.map(key));
     const is = new Set(now.map(key));
     for (const k of new Set([...was, ...is])) {
@@ -69,6 +72,7 @@ export function allCalls(data: Data): Call[] {
         when: was.has(k) && is.has(k) ? "both" : is.has(k) ? "now" : "before",
         guess: named.has(k),
         ref: refd.has(k),
+        ...(used.has(k) ? { use: true } : {}),
         planned: claim || from?.planned,
         built: from?.built,
         unplanned: from?.unplanned,
@@ -77,7 +81,7 @@ export function allCalls(data: Data): Call[] {
   };
   for (const e of Object.values(data.edges)) {
     if (e.planned && !e.before.length && !e.now.length) out.push({ a: e.a, fa: WHOLE, b: e.b, fb: WHOLE, when: e.when, guess: false, ref: false, planned: true, built: e.built });
-    else add(e.a, e.b, e.before, e.now, e.guessed, e.refs, e);
+    else add(e.a, e.b, e.before, e.now, e.guessed, e.refs, e.uses, e);
   }
   // calls that stay inside one module are only recorded on the changed functions
   for (const [id, m] of Object.entries(data.mods)) {
@@ -87,13 +91,23 @@ export function allCalls(data: Data): Call[] {
         .filter(([mod]) => mod === m.name)
         .map(([, callee]) => [fn, callee]);
     const named = m.fns.flatMap((f) => inside(f.guessed ?? [], f.name));
+    // a changed variable says who uses it: that is how a function of this module that was not edited is known to
+    const users = (side: "used_before" | "used_now") =>
+      m.fns.flatMap((v) =>
+        (v[side] ?? [])
+          .map((u) => u.split(" · "))
+          .filter(([mod]) => mod === m.name)
+          .map(([, user]) => [user, v.name]),
+      );
+    const [was, is] = [users("used_before"), users("used_now")];
     add(
       id,
       id,
-      m.fns.flatMap((f) => inside(f.cb, f.name)),
-      m.fns.flatMap((f) => inside(f.ch, f.name)),
+      [...m.fns.flatMap((f) => inside(f.cb, f.name)), ...was],
+      [...m.fns.flatMap((f) => inside(f.ch, f.name)), ...is],
       named,
       m.fns.flatMap((f) => inside(f.refs ?? [], f.name)),
+      [...m.fns.flatMap((f) => inside(f.uses ?? [], f.name)), ...was, ...is],
     );
   }
   callCache.set(data, out);
@@ -106,6 +120,48 @@ export interface FnBox {
   docs: boolean;
   /** position in the module's list of changed functions, or -1 when the function was not edited */
   index: number;
+  /** a variable, not a function */
+  var?: boolean;
+}
+
+const varCache = new WeakMap<Data, Map<string, Fn>>();
+/** The changed variable of this name in a module, or null: a function, or nothing the change lists. */
+export function varOf(data: Data, mod: string, name: string): Fn | null {
+  let all = varCache.get(data);
+  if (!all) {
+    all = new Map();
+    for (const [id, m] of Object.entries(data.mods)) for (const f of m.fns) if (f.var) all.set(`${id}\u0000${f.name}`, f);
+    varCache.set(data, all);
+  }
+  return all.get(`${mod}\u0000${name}`) ?? null;
+}
+/** Whether the change lists any variable: only then do the words on the page speak of them. */
+export function hasVars(data: Data) {
+  varOf(data, "", "");
+  return varCache.get(data)!.size > 0;
+}
+
+/** What is written after the name on the line a variable is set on: "= 0.2", ": int = 5", ": str". Long text is cut. */
+function written(f: Fn, line: string | null, cut = 26): string {
+  if (!line) return "";
+  const own = f.name.slice(f.name.lastIndexOf(".") + 1);
+  const at = line.indexOf(own);
+  const rest = (at < 0 ? line : line.slice(at + own.length)).trim();
+  return rest.length > cut ? rest.slice(0, cut - 1) + "…" : rest;
+}
+/** Only the value, when the line has one: what follows the first "=" that is not part of "==" or "=>". */
+function valueIn(text: string): string | null {
+  const m = /(?<![=!<>:+\-*/%&|^])=(?![=>])\s*(.+)$/.exec(text);
+  return m ? m[1] : null;
+}
+/** A variable's change in a few words, for its box: "0.2 → 0.25", "= 30", "was "EUR"". */
+export function valueOf(f: Fn): string {
+  const [was, is] = [written(f, f.before), written(f, f.now)];
+  if (f.kind === "new") return is;
+  if (f.kind === "gone") return `was ${valueIn(was) ?? was}`;
+  const [a, b] = [valueIn(was), valueIn(is)];
+  // the value is the same and something else on the line changed (its type, say): show the lines as written
+  return a !== null && b !== null && a !== b ? `${a} → ${b}` : `${was} → ${is}`;
 }
 
 const fnCache = new WeakMap<Data, Map<string, FnBox[]>>();
@@ -123,7 +179,7 @@ export function fnsOf(data: Data, id: string): FnBox[] {
 
 function collectFns(data: Data, id: string): FnBox[] {
   const m = data.mods[id];
-  const out: FnBox[] = m.fns.map((f, index) => ({ name: f.name, kind: f.kind, docs: !!f.docs_only, index }));
+  const out: FnBox[] = m.fns.map((f, index) => ({ name: f.name, kind: f.kind, docs: !!f.docs_only, index, ...(f.var ? { var: true } : {}) }));
   const have = new Set(out.map((f) => f.name));
   const add = (mod: string | null, fn: string) => {
     if (mod !== id || fn === WHOLE || have.has(fn)) return;
@@ -206,10 +262,17 @@ export function quiet(m: Mod) {
   return m.status === "changed" && m.fns.length > 0 && m.fns.every((f) => f.docs_only);
 }
 
+/** How many changed things, said by kind: "3 functions", "2 variables", "3 functions and 2 variables". */
+export function things(fns: number, vars: number, word = ""): string {
+  const say = (k: number, one: string) => `${k.toLocaleString()} ${word}${k === 1 ? one : one + "s"}`;
+  return [fns || !vars ? say(fns, "function") : "", vars ? say(vars, "variable") : ""].filter(Boolean).join(" and ");
+}
+
 export function tally(mods: Mod[]) {
-  const c = { added: 0, removed: 0, changed: 0, docs: 0 };
+  const c = { added: 0, removed: 0, changed: 0, docs: 0, vars: 0 };
   for (const m of mods)
     for (const f of m.fns) {
+      if (f.var && !f.docs_only) c.vars++;
       if (f.docs_only) c.docs++;
       else if (f.kind === "new") c.added++;
       else if (f.kind === "gone") c.removed++;
@@ -284,8 +347,10 @@ export interface VNode {
   id: string;
   kind: "part" | "pkg" | "mod" | "cls" | "fn";
   label: string;
-  /** a function box says which module it is in, when it is drawn without its module */
+  /** a function box says which module it is in, when it is drawn without its module; a variable box says its value */
   sub?: string;
+  /** a variable, not a function */
+  var?: boolean;
   open: boolean;
   children: VNode[];
   /** by part: a smaller part, drawn as a compact card in the grid below the layered picture */
@@ -309,7 +374,14 @@ export function tree(data: Data, open: Set<string>): VNode[] {
   const inside = (id: string): VNode[] => {
     const classes = classesOf(data, id);
     const out: VNode[] = [];
-    const fn = (f: FnBox, short: boolean): VNode => ({ id: fnId(id, f.name), kind: "fn", label: short ? methodOf(f.name) : f.name, open: false, children: [] });
+    const fn = (f: FnBox, short: boolean): VNode => ({
+      id: fnId(id, f.name),
+      kind: "fn",
+      label: short ? methodOf(f.name) : f.name,
+      open: false,
+      children: [],
+      ...(f.var ? { var: true, sub: valueOf(data.mods[id].fns[f.index]) } : {}),
+    });
     for (const f of fnsOf(data, id)) {
       const c = classes.has(classOf(f.name) ?? "") ? classOf(f.name)! : null;
       if (!c) out.push(fn(f, false));
@@ -366,6 +438,8 @@ export interface Arrow {
   guessed: number;
   /** how many of the calls are only references */
   refs: number;
+  /** how many of them are uses of a variable, which are no calls */
+  uses: number;
   /** both ends are functions or classes of one module */
   inner: boolean;
   /** how many of the calls are links of the plan */
@@ -407,12 +481,29 @@ function rollUp(data: Data, open: Set<string>, mode: Mode): Arrow[] {
     // a module that is not drawn stands for its package, which holds the boxes that are
     if (s === t || holds(data, s, t) || holds(data, t, s)) continue;
     const id = `${s}>${t}`;
-    const a = out.get(id) ?? { id, s, t, added: 0, gone: 0, kept: 0, guessed: 0, refs: 0, planned: 0, yes: 0, no: 0, extra: 0, inner: homeOf(s) !== null && homeOf(s) === homeOf(t), calls: [] };
+    const a = out.get(id) ?? {
+      id,
+      s,
+      t,
+      added: 0,
+      gone: 0,
+      kept: 0,
+      guessed: 0,
+      refs: 0,
+      uses: 0,
+      planned: 0,
+      yes: 0,
+      no: 0,
+      extra: 0,
+      inner: homeOf(s) !== null && homeOf(s) === homeOf(t),
+      calls: [],
+    };
     if (c.when === "now") a.added++;
     else if (c.when === "before") a.gone++;
     else a.kept++;
     if (c.guess) a.guessed++;
     if (c.ref) a.refs++;
+    if (c.use) a.uses++;
     if (c.planned) a.planned++;
     if (c.unplanned) a.extra++;
     else if (c.built === "yes") a.yes++;

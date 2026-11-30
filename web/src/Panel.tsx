@@ -9,10 +9,10 @@ import { ClsView, ModView } from "./ModPanel";
 import { AuthorWords, OtherFiles } from "./Extras";
 import { AgentProblems, LooseView, PartsList } from "./PartsPanel";
 import { Counts, Crumbs, MarksContext, ModRow, Paged, ROOT, RefTag, Row, n, whenWord, type Props } from "./common";
-import { BIG_PKG, boxName, drawnIn, ranked, clsId, fnId, packages, pkgId, pkgLine, tally, type Arrow } from "./model";
+import { BIG_PKG, boxName, drawnIn, hasVars, ranked, clsId, fnId, packages, pkgId, pkgLine, tally, things, type Arrow } from "./model";
 import { fnOfView } from "./nav";
 import { partsOf } from "./parts";
-import { WORD, type Data, type Flow, type Mod, type View } from "./types";
+import { WORD, changeWord, type Data, type Flow, type Mod, type View } from "./types";
 
 /** What a flag on the current view points at. */
 function target(data: Data, view: View, arrow: Arrow | null): { key: string; title: string; where: string; flow?: { title: string; step: number } } | null {
@@ -25,7 +25,7 @@ function target(data: Data, view: View, arrow: Arrow | null): { key: string; tit
     const line = f.hline ?? f.bline;
     return {
       key: fnId(at.id, f.name),
-      title: `Function \`${f.name}\` in \`${m.name}\` (${f.docs_only ? "only comments changed" : WORD[f.kind]})`,
+      title: `${f.var ? "Variable" : "Function"} \`${f.name}\` in \`${m.name}\` (${changeWord(f)})`,
       where: m.file ? `${m.file}${line ? ":" + line : ""}` : "",
       flow: { title: data.flows![view.index].label, step: view.stop.n },
     };
@@ -45,7 +45,7 @@ function target(data: Data, view: View, arrow: Arrow | null): { key: string; tit
       const line = f.hline ?? f.bline;
       return {
         key: fnId(view.id, f.name),
-        title: `Function \`${f.name}\` in \`${m.name}\` (${f.docs_only ? "only comments changed" : WORD[f.kind]})`,
+        title: `${f.var ? "Variable" : "Function"} \`${f.name}\` in \`${m.name}\` (${changeWord(f)})`,
         where: m.file ? `${m.file}${line ? ":" + line : ""}` : "",
       };
     }
@@ -274,9 +274,15 @@ function Overview({ data, go, lens }: Props) {
       )}
       <AuthorWords data={data} />
       <p className="headline">
-        <b>{h.fns.toLocaleString()}</b> {h.fns === 1 ? "function" : "functions"} changed in <b>{h.mods.toLocaleString()}</b> {h.mods === 1 ? "module" : "modules"}:{" "}
-        <span className="c-add">+{h.added.toLocaleString()} new</span>, <span className="c-chg">~{h.changed.toLocaleString()} edited</span>,{" "}
-        <span className="c-del">−{h.removed.toLocaleString()} removed</span>
+        <b>{(h.fns - h.vars).toLocaleString()}</b> {h.fns - h.vars === 1 ? "function" : "functions"}
+        {h.vars > 0 && (
+          <>
+            {" "}
+            and <b>{h.vars.toLocaleString()}</b> {h.vars === 1 ? "variable" : "variables"}
+          </>
+        )}{" "}
+        changed in <b>{h.mods.toLocaleString()}</b> {h.mods === 1 ? "module" : "modules"}: <span className="c-add">+{h.added.toLocaleString()} new</span>,{" "}
+        <span className="c-chg">~{h.changed.toLocaleString()} edited</span>, <span className="c-del">−{h.removed.toLocaleString()} removed</span>
         {h.lines ? (
           <>
             {" "}
@@ -297,9 +303,9 @@ function Overview({ data, go, lens }: Props) {
             <>
               <h3>The change in {parts!.list.filter((p) => p.by !== "loose").length === 1 ? "one part" : `${parts!.list.filter((p) => p.by !== "loose").length.toLocaleString()} parts`}</h3>
               <p className="mut small">
-                {parts!.total.toLocaleString()} functions · {parts!.list.filter((p) => p.by !== "loose").length.toLocaleString()} parts · {(parts!.total - parts!.inParts).toLocaleString()} on their
-                own. {parts!.inParts.toLocaleString()} of them are in a part: changed functions that call each other. The map draws the first parts, and the smaller ones in a grid below. Click one to
-                open it.
+                {things(parts!.total - h.vars, h.vars)} · {parts!.list.filter((p) => p.by !== "loose").length.toLocaleString()} parts · {(parts!.total - parts!.inParts).toLocaleString()} on their own.{" "}
+                {parts!.inParts.toLocaleString()} of them are in a part: changed functions that call each other{h.vars > 0 ? ", with the variables they use" : ""}. The map draws the first parts, and
+                the smaller ones in a grid below. Click one to open it.
               </p>
             </>
           )}
@@ -440,6 +446,8 @@ function LinkView({ data, arrow, go }: Props) {
   };
   const order = { now: 0, before: 1, both: 2 };
   const allRefs = arrow.refs > 0 && arrow.refs === arrow.calls.length;
+  const allUses = arrow.uses > 0 && arrow.uses === arrow.calls.length;
+  const [one, link] = allRefs ? ["reference", "refers to"] : allUses ? ["use", "uses"] : ["call", "calls"];
   return (
     <>
       <Crumbs
@@ -450,17 +458,14 @@ function LinkView({ data, arrow, go }: Props) {
         ]}
       />
       <h2>
-        <code>{name(arrow.s)}</code> <ArrowRight size={16} aria-label={allRefs ? "refers to" : "calls"} /> <code>{name(arrow.t)}</code>
+        <code>{name(arrow.s)}</code> <ArrowRight size={16} aria-label={link} /> <code>{name(arrow.t)}</code>
       </h2>
-      <p className="sum">
-        {[arrow.added && n(arrow.added, allRefs ? "new reference" : "new call"), arrow.gone && `${n(arrow.gone, allRefs ? "reference" : "call")} removed`, arrow.kept && `${arrow.kept} as before`]
-          .filter(Boolean)
-          .join("; ")}
-        .
-      </p>
+      <p className="sum">{[arrow.added && n(arrow.added, `new ${one}`), arrow.gone && `${n(arrow.gone, one)} removed`, arrow.kept && `${arrow.kept} as before`].filter(Boolean).join("; ")}.</p>
       {allRefs && <p className="mut small">This arrow only refers to its target: the code names it, for example in a table or as a callback, and does not call it there.</p>}
       {!allRefs && arrow.refs > 0 && <p className="mut small">{n(arrow.refs, "of these is", "of these are")} only a reference, not a call.</p>}
-      <h3>{allRefs ? "The references" : "The calls"} · click a name to see its code</h3>
+      {allUses && <p className="mut small">Nothing is called along this arrow: the functions on its left read or write the changed variables on its right.</p>}
+      {!allUses && arrow.uses > 0 && <p className="mut small">{n(arrow.uses, "of these is", "of these are")} a use of a changed variable, not a call.</p>}
+      <h3>{allRefs ? "The references" : allUses ? "The uses" : "The calls"} · click a name to see its code</h3>
       {[...arrow.calls]
         .sort((x, y) => order[x.when] - order[y.when])
         .map((c, i) => (
@@ -468,7 +473,7 @@ function LinkView({ data, arrow, go }: Props) {
             <button className="linkish" onClick={() => go(fn(c.a, c.fa))}>
               <code>{c.fa}</code>
             </button>
-            <ArrowRight size={14} aria-label={c.ref ? "refers to" : "calls"} />
+            <ArrowRight size={14} aria-label={c.ref ? "refers to" : c.use ? "uses" : "calls"} />
             <button className="linkish" onClick={() => go(fn(c.b, c.fb))}>
               <code>{c.fb}</code>
             </button>
@@ -522,7 +527,7 @@ function SearchView({ data, view, go }: Props & { view: { kind: "search"; q: str
           {rest(mods.length - shownMods.length)}
         </button>
       )}
-      {fns.length > 0 && <h3>{data.plan && !data.built ? "Functions in the plan" : "Functions that changed"}</h3>}
+      {fns.length > 0 && <h3>{data.plan && !data.built ? "Functions in the plan" : hasVars(data) ? "Functions and variables that changed" : "Functions that changed"}</h3>}
       {fns.length > shown.length && (
         <p className="mut small">
           {shown.length} of {fns.length.toLocaleString()} functions.

@@ -3,7 +3,23 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import type { Mode } from "./types";
 
 /** What the colours and lines mean, on one line that can be folded away. */
-export function Legend({ plan, mode, live, refs, round = 0, asking = false }: { plan: boolean; mode: Mode; live: boolean; refs: boolean; round?: number; asking?: boolean }) {
+export function Legend({
+  plan,
+  mode,
+  live,
+  refs,
+  vars = false,
+  round = 0,
+  asking = false,
+}: {
+  plan: boolean;
+  mode: Mode;
+  live: boolean;
+  refs: boolean;
+  vars?: boolean;
+  round?: number;
+  asking?: boolean;
+}) {
   const [shut, setShut] = useState(() => {
     try {
       const saved = localStorage.getItem("changemap:legend");
@@ -100,10 +116,16 @@ export function Legend({ plan, mode, live, refs, round = 0, asking = false }: { 
             <i className="d-other" />
             not edited
           </span>
-          <span title="On a box: functions added (+), deleted (−) or changed (~)">
+          <span title={`On a box: functions${vars ? " and variables" : ""} added (+), deleted (−) or changed (~)`}>
             <b>+ − ~</b>
-            functions added, deleted, changed
+            {vars ? "added, deleted, changed" : "functions added, deleted, changed"}
           </span>
+          {vars && (
+            <span title="A value outside a function: a module value, a constant, a class field or an enum member. Its box shows the old and the new value.">
+              <i className="d-var" />
+              variable
+            </span>
+          )}
           <span>
             <i className="ln l-now" />
             new call
@@ -120,6 +142,14 @@ export function Legend({ plan, mode, live, refs, round = 0, asking = false }: { 
             <span>
               <i className="ln l-ref" />
               refers to, does not call
+            </span>
+          )}
+          {vars && (
+            <span title="A function reads or writes the variable the arrow points at. Nothing is called.">
+              <svg className="use-key" width="26" height="10" viewBox="0 0 26 10" aria-hidden="true">
+                <path d="M1 5H24M19 1L24 5L19 9" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
+              uses a variable
             </span>
           )}
         </>

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Crumbs, CallList, FnRow, ROOT, Tabs, Tag, n, type Props } from "./common";
 import { FileDiff } from "./FnPanel";
 import { FLOW_MAX } from "./layout";
-import { allCalls, classesOf, fnsOf, fnTally } from "./model";
+import { allCalls, classesOf, fnsOf, fnTally, things } from "./model";
 import { WORD, type Data, type Fn, type View } from "./types";
 
 function summary(data: Data, id: string) {
@@ -10,19 +10,24 @@ function summary(data: Data, id: string) {
   const out: string[] = [];
   const real = m.fns.filter((f) => !f.docs_only);
   const docs = m.fns.length - real.length;
-  const by = (k: string) => real.filter((f) => f.kind === k).length;
-  if (m.status === "new") out.push(`New file with ${n(m.fns.length, "function")}`);
-  else if (m.status === "gone") out.push(`File deleted, with its ${n(m.fns.length, "function")}`);
+  const vars = real.filter((f) => f.var);
+  const by = (k: string) => real.filter((f) => !f.var && f.kind === k).length;
+  const v = (k: string) => vars.filter((f) => f.kind === k).length;
+  if (m.status === "new") out.push(`New file with ${things(m.fns.length - vars.length, vars.length)}`);
+  else if (m.status === "gone") out.push(`File deleted, with its ${things(m.fns.length - vars.length, vars.length)}`);
   else {
     if (by("new")) out.push(`${n(by("new"), "function")} added`);
     if (by("gone")) out.push(`${n(by("gone"), "function")} removed`);
     if (by("sig")) out.push(`${n(by("sig"), "signature")} changed`);
     if (by("body")) out.push(`${n(by("body"), "function")} edited inside`);
     if (docs) out.push(`${n(docs, "function")} with only comments changed`);
+    if (v("new")) out.push(`${n(v("new"), "variable")} added`);
+    if (v("gone")) out.push(`${n(v("gone"), "variable")} deleted`);
+    if (v("body") + v("sig")) out.push(`${n(v("body") + v("sig"), "variable")} changed`);
   }
   const calls = allCalls(data).filter((c) => c.b === id && c.a !== id);
-  const added = calls.filter((c) => c.when === "now").length;
-  const gone = calls.filter((c) => c.when === "before").length;
+  const added = calls.filter((c) => !c.use && c.when === "now").length;
+  const gone = calls.filter((c) => !c.use && c.when === "before").length;
   if (added) out.push(`${n(added, "new caller")}`);
   if (gone) out.push(`${n(gone, "caller")} removed`);
   return out.join("; ") || "Not edited";
@@ -72,7 +77,9 @@ export function ClsView({ data, view, go }: Props & { view: { kind: "cls"; id: s
       <InsideNote data={data} id={view.id} />
       {real.length > 0 && (
         <>
-          <h3>Methods that changed · {ordered(real, (f) => m.fns[f.index]).how} · click one to see its code</h3>
+          <h3>
+            {real.some((f) => f.var) ? "Methods and fields" : "Methods"} that changed · {ordered(real, (f) => m.fns[f.index]).how} · click one to see its code
+          </h3>
           {ordered(real, (f) => m.fns[f.index]).list.map((f) => (
             <FnRow key={f.index} data={data} id={view.id} index={f.index} go={go} />
           ))}
@@ -89,6 +96,8 @@ export function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: s
   const real = m.fns.map((f, i) => [f, i] as const).filter(([f]) => !f.docs_only);
   const docs = m.fns.map((f, i) => [f, i] as const).filter(([f]) => f.docs_only);
   const calls = allCalls(data);
+  const into = calls.filter((c) => c.b === view.id && c.a !== view.id);
+  const out = calls.filter((c) => c.a === view.id && c.b !== view.id);
   return (
     <>
       <Crumbs go={go} items={[[ROOT, { kind: "overview" }], ...(m.group ? [[m.group, { kind: "pkg", group: m.group }] as [string, View]] : []), [m.leaf, null]]} />
@@ -116,7 +125,10 @@ export function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: s
         <>
           {real.length > 0 && (
             <>
-              <h3>Functions that changed · {ordered(real, ([f]) => f).how} · click one to see its code</h3>
+              <h3>
+                {real.every(([f]) => f.var) ? "Variables" : real.some(([f]) => f.var) ? "Functions and variables" : "Functions"} that changed · {ordered(real, ([f]) => f).how} · click one to see its
+                code
+              </h3>
               {ordered(real, ([f]) => f).list.map(([, i]) => (
                 <FnRow key={i} data={data} id={view.id} index={i} go={go} />
               ))}
@@ -130,10 +142,10 @@ export function ModView({ data, view, go }: Props & { view: { kind: "mod"; id: s
               ))}
             </details>
           )}
-          <h3>Is called by</h3>
-          <CallList data={data} calls={calls.filter((c) => c.b === view.id && c.a !== view.id)} side="a" go={go} own />
-          <h3>Calls</h3>
-          <CallList data={data} calls={calls.filter((c) => c.a === view.id && c.b !== view.id)} side="b" go={go} own />
+          <h3>{into.some((c) => c.use) ? (into.every((c) => c.use) ? "Is used by" : "Is called or used by") : "Is called by"}</h3>
+          <CallList data={data} calls={into} side="a" go={go} own />
+          <h3>{out.some((c) => c.use) ? "Calls or uses" : "Calls"}</h3>
+          <CallList data={data} calls={out} side="b" go={go} own />
         </>
       )}
     </>

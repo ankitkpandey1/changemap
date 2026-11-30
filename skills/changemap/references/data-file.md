@@ -36,7 +36,8 @@ before you rely on them.
 
 Each module: `name`, `module` (its full name, as function ids use it), `leaf` (its last part), `group` (its package, `null` for a package box),
 `file` (its path, `null` for a package box), `status` (`new`, `gone`, `changed`, `other` = a
-package box of modules not edited), `consts` (new named values), `file_before` and `file_now`
+package box of modules not edited), `consts` (new named values, for languages whose variables
+are not read; empty for Python), `file_before` and `file_now`
 (the whole file on each side, `null` when absent; not present on `other` boxes), and `fns`.
 
 Each function in `fns`:
@@ -57,12 +58,26 @@ Each function in `fns`:
 - `missed`: calls inside it the script could not follow, as written in the code.
 - `guessed`: callees linked by method name only.
 - `refs`: functions it names without calling (a callback, an entry of a table).
+- `uses`: the changed variables it reads or writes, as `"module · NAME"` text. Not calls.
+
+A changed variable is an item of `fns` too, with `var: true` (Python only):
+
+- `name`: `RATE`, or `Class.FIELD` for a class field or an enum member. `kind`: `new`, `gone`,
+  or `body` (its value or annotation changed).
+- `before`, `now`: the first line that sets it on each side (cut at 80 letters), `null` when
+  absent: `"TAX_RATE = 0.2"`, `"TAX_RATE = 0.25"`. The line and span fields are as for a function.
+- `used_before`, `used_now`: the functions that read or write it on each side, as
+  `"module · function"` text, at most 200 of them. A function of a file that was not edited is
+  listed too.
+- `users`: `[count before, count now]`, exact even when the lists are cut.
 
 ## Links (`edges`)
 
 `a`, `b`: module ids. `when`: `before`, `now` or `both`. `first`: no call existed between these
 two packages before. `before`, `now`: the caller and callee function pairs on each side.
 `guessed`: pairs linked by method name only. `refs`: pairs where the caller only names the callee.
+`uses`: pairs that are no call: the first is a function, the second a changed variable it reads
+or writes. Such a pair is also in `before` or `now`, on the side where the use exists.
 
 ## Flows (`flows`)
 
@@ -86,11 +101,14 @@ method). Three kinds sit in one list, in this order:
    module with over 60 of them) into a part `report: 14 separate edits`, which has `together`: `"module"` or
    `"class"`: the same file, and they do not call each other. A function alone in its module is in no
    part: see `loose`.
+   A changed variable is a step of the one part whose functions use it, placed under the first step that
+   uses it. The variables that no part, or more than one part, uses are one part labelled `Variables`
+   with `together`: `"variables"`: each user of a variable, edited or not, then the variable.
 
 Each flow has `label`, `kind`, (on a part, `title`: the label and `and N more`), `state` (`added`, `removed`, `moved`, `touched`) and ordered
 `before` and `now` step lists. Fields:
 
-- `changed`: how many changed functions are on the flow. `lines`: `[added, removed]` over them.
+- `changed`: how many changed functions and variables are on the flow. `lines`: `[added, removed]` over them.
   `spans`: the module names they are in, most changed lines first.
 - `shared`: only on a part that other parts call: how many parts call into it. `uses`: labels of the shared
   parts this part calls (draw part to shared arrows from these). `parts`: labels of the parts a big part was
@@ -106,7 +124,8 @@ Each flow has `label`, `kind`, (on a part, `title`: the label and `and N more`),
 
 A step has `id`, `mod`, `fn`, `d` (depth in the call tree, 0 is the entry point; an agent flow is
 flat, all 0), `st` (`same`, `changed`, `only`) and `g` (true when reached through a call matched
-by name only), `r` (true when it is only named, not called). `claimed` (true) is on a step of an
+by name only), `r` (true when it is only named, not called), `v` (true when the step is a changed
+variable that the step above it reads or writes; nothing is called). `claimed` (true) is on a step of an
 agent flow when the step before it has no call to it in the code: the agent said so, the code
 does not show it. Step order is the order calls are written in the code. It does not follow
 branches or loops. Entry flows list at most 16 steps and go 4 calls deep; a group lists all its

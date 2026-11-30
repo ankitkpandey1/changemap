@@ -3,6 +3,7 @@ import { Bot, Layers, PackageOpen } from "lucide-react";
 import { Crumbs, FnRow, Paged, ROOT, Row, n, type Props } from "./common";
 import { NO_AGENT } from "./lens";
 import { builtWords, fnById, partArrows, partsOf, type Part } from "./parts";
+import { things } from "./model";
 import { FlowRow } from "./FlowPanel";
 import type { Data, View } from "./types";
 
@@ -16,9 +17,13 @@ export function PartLinks({ data, lens, id, mode, go }: Pick<Props, "data" | "le
   const parts = partsOf(data, lens.agent);
   if (!parts) return null;
   const arrows = partArrows(data, new Set(lens.agent ? [] : [NO_AGENT]), mode);
-  const side = (out: boolean) => {
+  // a use of a changed variable is not a call: the two are said apart
+  const side = (out: boolean, use = false) => {
     const by = new Map<string, number>();
-    for (const a of arrows) if ((out ? a.s : a.t) === id) by.set(out ? a.t : a.s, (by.get(out ? a.t : a.s) ?? 0) + a.calls.length);
+    for (const a of arrows) {
+      const k = a.calls.filter((c) => !!c.use === use).length;
+      if ((out ? a.s : a.t) === id && k) by.set(out ? a.t : a.s, (by.get(out ? a.t : a.s) ?? 0) + k);
+    }
     return [...by]
       .flatMap(([pid, calls]) => {
         const p = parts.list.find((x) => x.id === pid);
@@ -28,7 +33,9 @@ export function PartLinks({ data, lens, id, mode, go }: Pick<Props, "data" | "le
   };
   const rows = [
     ["Calls", side(true)],
+    ["Uses variables of", side(true, true)],
     ["Called by", side(false)],
+    ["Its variables are used by", side(false, true)],
   ] as const;
   if (!rows.some(([, l]) => l.length)) return null;
   return (
@@ -41,7 +48,7 @@ export function PartLinks({ data, lens, id, mode, go }: Pick<Props, "data" | "le
               {list.map(({ p, calls }, i) => (
                 <span key={p.id}>
                   {i > 0 && ", "}
-                  <button type="button" className="call-link" onClick={() => go(partView(p))} title={`${calls} call${calls === 1 ? "" : "s"}`}>
+                  <button type="button" className="call-link" onClick={() => go(partView(p))} title={`${calls} ${word.includes("ariables") ? "use" : "call"}${calls === 1 ? "" : "s"}`}>
                     {p.title}
                   </button>
                 </span>
@@ -87,7 +94,7 @@ export function PartCard({ p, go }: { p: Part; go: Props["go"] }) {
           </span>
         ) : (
           <span className="mut small">
-            {plural(k, "function")}
+            {things(k - p.vars, p.vars)}
             {p.lines ? ` · +${p.lines[0].toLocaleString()} −${p.lines[1].toLocaleString()} lines` : ""}
             {p.by === "agent" ? " · written by the agent, not checked" : ""}
           </span>

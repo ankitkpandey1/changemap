@@ -10,7 +10,7 @@ import { Legend } from "./Legend";
 import { KeyHelp } from "./KeyHelp";
 import { LiveLine } from "./LiveLine";
 import { MapView, type Badge } from "./MapView";
-import { arrows, clsId, fnId, fnsOf, isCls, isFn, isPkg, parseCls, parseFn, pkgId, rep, reveal } from "./model";
+import { arrows, clsId, fnId, fnsOf, hasVars, isCls, isFn, isPkg, parseCls, parseFn, pkgId, rep, reveal } from "./model";
 import { defaultPins, flowSteps, fnOfView, focusOf, fromHash, likelyOpens, needs, stepFrom, stopsOf, toHash, type Loc } from "./nav";
 import { Panel } from "./Panel";
 import { SendBar } from "./PlanSummary";
@@ -448,6 +448,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   // The map has the whole width until something is clicked; details then open beside it.
   const side = v.kind !== "overview" || !!loc.panel;
   const modes = data.plan && data.built ? [...PLAN_MODES, ["built", "Plan against built"] as [Mode, string]] : plan ? PLAN_MODES : MODES;
+  const vars = useMemo(() => hasVars(data), [data]);
   const hasRefs = useMemo(() => !!data.reader?.refs || Object.values(data.edges).some((e) => e.refs?.length), [data]);
   const empty = !!data.notice && !Object.keys(data.mods).length;
 
@@ -528,8 +529,8 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
             <input
               ref={search}
               type="search"
-              placeholder={data.plan ? "Find" : "Find a module or function"}
-              aria-label="Find a module or function"
+              placeholder={data.plan ? "Find" : vars ? "Find a function or variable" : "Find a module or function"}
+              aria-label={vars ? "Find a module, function or variable" : "Find a module or function"}
               value={q}
               onChange={(e) => go({ mode: loc.mode, view: e.target.value ? { kind: "search", q: e.target.value } : { kind: "overview" } })}
               onKeyDown={(e) => {
@@ -659,7 +660,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
               {lay && lay.plain.size > 0 && <span className="map-note">{lay.plain.size.toLocaleString()} more arrows show when you point at a box or click it</span>}
             </div>
           </div>
-          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} refs={hasRefs} round={answers && Object.keys(answers.round.fresh).length ? answers.round.n : 0} asking={asking} />
+          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} refs={hasRefs} vars={vars} round={answers && Object.keys(answers.round.fresh).length ? answers.round.n : 0} asking={asking} />
         </section>
         {side && <Grip width={panelW} set={(w, keep) => (keep ? (drag(null), keepWidth(w)) : drag(w))} />}
         {side && (

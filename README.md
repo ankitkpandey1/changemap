@@ -96,6 +96,9 @@ exact lines only where you choose.
   what goes. New is green, deleted red, changed amber. Each colour also has its word.
 - **A diff for one function.** Click a function: its lines changed, with line numbers, plus
   tabs for Before, Now and the whole file. Click an arrow: the calls behind it.
+- **Variables.** A constant, a module value or a class field that was added, changed or deleted
+  is a box too, with its old and new value, and an arrow from every function that reads or
+  writes it, also from functions the change did not edit. Python only for now.
 - **How it runs.** Routes, background tasks, event listeners and commands are listed as ordered
   steps, before and now, side by side. Choose one and its path is numbered on the map.
 - **Noise folded away.** Tests are left out. Functions where only comments changed are drawn
@@ -176,7 +179,7 @@ wheels.
 
 | Language | Files | Reads | Entry points it finds |
 |---|---|---|---|
-| Python | `.py` | functions, methods, imports (star imports too), constants, types from annotations and `x = Class()` | HTTP route decorators with a path (FastAPI, Flask, Litestar style), `task` and `shared_task`, `listener("name")` event handlers, `emit` calls |
+| Python | `.py` | functions, methods, imports (star imports too), variables outside functions and who uses them, types from annotations and `x = Class()` | HTTP route decorators with a path (FastAPI, Flask, Litestar style), `task` and `shared_task`, `listener("name")` event handlers, `emit` calls |
 | TypeScript, JavaScript | `.ts .tsx .mts .cts .js .jsx .mjs .cjs` | functions, arrow functions, classes and constructors, React components, ES and CommonJS imports, `export *`, `this` calls | Express, Fastify, Hono and Koa style routes (handlers in other files too), NestJS decorators (routes, `@OnEvent`, `@Cron`), Next.js `app/**/route.ts` and `pages/api` files, event handlers, `cron.schedule`, `new Worker` |
 | Java | `.java` | classes, interfaces, enums, records, overloads, fields, constructors, parent classes and interfaces, classes of the same package | Spring and JAX-RS routes, `@EventListener`, Kafka, Rabbit and JMS listeners, `@Scheduled`, `@Async`, `main` |
 | Rust | `.rs` | functions, `impl` and trait methods, inline modules, `use` paths and glob imports, `mod x;` | `.route(...)` registrations (handler in another file too), route attributes such as `#[get("/x")]`, `#[tauri::command]`, `main` |

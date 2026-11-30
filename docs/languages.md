@@ -9,12 +9,15 @@ In every language: tests, generated and vendored code are left out, and a functi
 ignores comments and layout. How calls are linked is the same for all of them: see
 [`how-it-works.md`](how-it-works.md).
 
+Changed variables are read in Python only. For the other languages this is not built yet: they
+list new named values, as before.
+
 ## Python
 
 Files: `.py`.
 
 - Reads functions, methods, classes, imports (relative ones are resolved from the file's place,
-  and standard library modules are never taken for project files), named constants, and what
+  and standard library modules are never taken for project files), variables, and what
   each name holds: annotated parameters, `x = Class()`, `self.attr` set in `__init__` or
   annotated in the class, module-level variables, dataclass and NamedTuple fields, `with`
   targets, `for` targets over a typed list, and a name checked with `isinstance`. A function's
@@ -29,8 +32,21 @@ Files: `.py`.
   `if args.command == "name":` that calls `f`); the commands that `[project.scripts]` of the
   `pyproject.toml` at the root names (`name = "module:function"`); `if __name__ == "__main__":`.
   `emit("name")` calls are recorded as emitted events.
-- Module-level code is one function, `<module>`.
+- Variables: a name set outside every function, at the top of the file (also inside an `if`,
+  `try` or `with` there) or in a class body, with or without a value (`x: int`). Module values,
+  constants, class fields, dataclass fields and enum members are all such names. A name set
+  twice is one variable; `A, B = 1, 2` is two, and both count as changed when the line changes.
+  `__all__` and `__slots__` are not listed. A function uses a variable when it reads or writes:
+  the plain name (its own file's, or imported by name), `module.NAME`, `Class.NAME`, `self.NAME`
+  and `cls.NAME`, and a field of an object the code types (`order.MAX` where `order` is an
+  annotated parameter, `order = Order()`, `self.limits = limits or Limits()`, or an object the
+  file makes at its top). A use is never counted as a call.
+- Module-level code is one function, `<module>`. The lines that set a variable are the
+  variable's own change, not a change of `<module>`.
 - Left out as tests: `tests/`, `test_*` and `conftest` files.
+- Misses for variables: `self.x = ...` inside a method is not a variable; a field read through
+  an object nothing types, or through a module's object (`conf.opts.name`), is not followed; a
+  name read with `getattr` or from `globals()` is not seen.
 - Misses: calls on untyped values, dynamic attributes and managers, and the prefix of a router
   or `include()` that lives in another file (a file is read on its own). Only the root
   `pyproject.toml` is read for commands.

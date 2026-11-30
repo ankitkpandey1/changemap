@@ -95,7 +95,10 @@ export function arrowWords(a: Arrow) {
   // a plan's arrow has no counts to say; the room is kept for the mark of your answer
   if (a.planned) return "\u2713";
   if (a.s.startsWith("f:") || a.t.startsWith("f:")) return "";
-  return [a.added && `${a.added} new`, a.gone && `${a.gone} gone`].filter(Boolean).join(" · ");
+  // an arrow that is only uses of variables says so: nothing is called along it
+  const use = a.uses > 0 && a.uses === a.calls.length ? (a.added + a.gone === 1 ? " use" : " uses") : "";
+  const words = [a.added && `${a.added} new`, a.gone && `${a.gone} gone`].filter(Boolean).join(" · ");
+  return words && use ? `${words}${use}` : words;
 }
 
 const MONO = () => getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace";
