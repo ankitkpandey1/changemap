@@ -115,7 +115,9 @@ exact lines only where you choose.
   grey and counted.
 - **Flags.** Flag any box, arrow or flow and write a note. Copy the notes or download them as
   Markdown to give to the author or to an AI agent. They stay in your browser.
-- **Side by side.** A function's diff shows in one column or side by side. Code that moved
+- **Side by side.** A function's diff shows in one column or side by side, with the code
+  coloured (comments, strings, keywords), a bar at the left of each added or removed line and
+  a strong mark on the words that changed in it. Code that moved
   inside a function is tagged "moved to line N". A line that only starts further in or out (a
   block put under a new `try:` or `if`) is shown once and marked, not as one line removed and
   one added, so the lines that are really new stand out. A call that can be followed is blue.

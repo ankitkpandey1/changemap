@@ -6,11 +6,24 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Drag the corner of a box on the map to make it larger or smaller. A larger box shows its
+  whole name. The button that puts moved boxes back puts sizes back too.
+- Code is coloured: comments, strings, keywords, numbers and the name after `def` or `class`,
+  for Python, TypeScript and JavaScript, Java, Rust, C and C++. No new dependency: the page
+  reads the code with a small tokenizer of its own.
+
 ### Changed
+- In a diff, an added or removed line has a bar at its left edge and a lighter tint, and the
+  words that changed in it have a stronger mark. A long line that wraps keeps its indent.
 - An opened part reads top to bottom: its steps stand one under the other in run order, a step
   set in under the step that calls it, with a short line between the two. The other calls
   inside the part are drawn at its right edge when a step is picked or pointed at. Boxes in a
   part are no longer grouped by module. Separate edits stand in two columns.
+- A step's calls from and into other parts are no longer drawn as lines across the map. The
+  step says the count ("← 15 parts", "→ 2 parts"), in green or red when all of them are new or
+  removed. When the step is picked, the cards of those parts say "calls this step" or "this
+  step calls it". The calls themselves are listed in the panel, as before.
 - In Before and in Now an opened part holds the steps of that side only, closed up.
 - A function's panel starts with its code. One line above the code counts its calls, uses,
   callers, flows and tests; each count goes to its list, which now stands below the code.

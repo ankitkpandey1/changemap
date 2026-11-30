@@ -28,7 +28,7 @@ export function FileDiff({ m, f }: { m: Mod; f?: Fn }) {
   const before = m.file_before ?? null;
   const now = m.file_now ?? null;
   if (before === null && now === null) return <p className="mut">The file is not in the page.</p>;
-  if (before === null || now === null) return <Code text={(now ?? before)!} kind={now === null ? "del" : "add"} />;
+  if (before === null || now === null) return <Code text={(now ?? before)!} kind={now === null ? "del" : "add"} file={m.file ?? undefined} />;
   const there = (side: Side) => (f && fnSource(m, f, side) != null ? startLine(m, f, side) : null);
   return <Diff before={before} now={now} scrollA={there("before")} scrollB={there("now")} path={m.file ?? ""} />;
 }
@@ -57,7 +57,7 @@ export function FnCode({ m, f, mode = "change" }: { m: Mod; f: Fn; mode?: Props[
         {mode === "before" && isNew && <p className="mut small">Not in the code before: this was added. Below is the code as it is now.</p>}
         {mode === "now" && !isNew && <p className="mut small">Not in the code now: this was deleted. Below is the code as it was.</p>}
         <Tabs items={items.filter(([k]) => k === "diff" || k === "file")} value={tab === "file" ? "file" : "diff"} onChange={setTab} />
-        {tab === "file" ? <FileDiff m={m} f={f} /> : <Code text={text} kind={isNew ? "add" : "del"} start={isNew ? startNow : startBefore} />}
+        {tab === "file" ? <FileDiff m={m} f={f} /> : <Code text={text} kind={isNew ? "add" : "del"} start={isNew ? startNow : startBefore} file={m.file ?? undefined} />}
       </>
     );
   }
@@ -69,7 +69,7 @@ export function FnCode({ m, f, mode = "change" }: { m: Mod; f: Fn; mode?: Props[
       ) : tab === "file" ? (
         <FileDiff m={m} f={f} />
       ) : (
-        <Code text={tab === "before" ? before : now} kind="same" start={tab === "before" ? startBefore : startNow} />
+        <Code text={tab === "before" ? before : now} kind="same" start={tab === "before" ? startBefore : startNow} file={m.file ?? undefined} />
       )}
     </>
   );

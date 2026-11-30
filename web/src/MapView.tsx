@@ -18,6 +18,7 @@ import {
 } from "@xyflow/react";
 import { Bot, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CirclePlus, CircleX, Eye, Flag, Undo2, Variable } from "lucide-react";
 import { absolute, arrowWords, BEND, elbow, HEAD, type Placed, type Pt } from "./layout";
+import { n as count } from "./common";
 import { BY_PART, LOOSE, NO_AGENT } from "./lens";
 import { builtWords, partsOf } from "./parts";
 import { partDone } from "./nav";
@@ -93,6 +94,10 @@ type BoxData = {
   next?: boolean;
   /** the next step of the flow being walked: it says so */
   nextStep?: boolean;
+  /** a step of an open part: how many other parts call it, how many it calls, and whether those calls are all new or all removed */
+  outside?: { from: number; to: number; tone: "now" | "before" | "" };
+  /** a part's card, while a step is picked: this part calls the step, or the step calls into it */
+  link?: "calls" | "called";
   seen: boolean;
   flagged: boolean;
   badge?: Badge;
@@ -184,11 +189,11 @@ function Bar({ d }: { d: BoxData }) {
 }
 
 /** A box is moved by dragging it; an open box by its title row. The map hands this down to every box. */
-const Drag = createContext<{ move: (id: string, dx: number, dy: number) => void; end: () => void } | null>(null);
+const Drag = createContext<{ move: (id: string, dx: number, dy: number) => void; size: (id: string, dx: number, dy: number) => void; end: () => void } | null>(null);
 /** The pointer travels this far before a press is a drag and not a click. */
 const DRAG_AFTER = 5;
 
-function useDrag(id: string) {
+function useDrag(id: string, what: "move" | "size" = "move") {
   const ctx = useContext(Drag);
   const flow = useReactFlow();
   return (e: ReactPointerEvent) => {
@@ -201,7 +206,7 @@ function useDrag(id: string) {
       if (!on) document.body.classList.add("dragging-box");
       on = true;
       const zoom = flow.getZoom() || 1;
-      ctx.move(id, (ev.clientX - x0) / zoom, (ev.clientY - y0) / zoom);
+      ctx[what](id, (ev.clientX - x0) / zoom, (ev.clientY - y0) / zoom);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -218,6 +223,20 @@ function useDrag(id: string) {
 
 function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
   const grab = useDrag(id);
+  const stretch = useDrag(id, "size");
+  // the corner that makes a box larger or smaller: a long name is read in full in a wider box
+  const grip = (
+    <span
+      className="grip nopan nodrag"
+      title="Drag to make this box larger or smaller"
+      aria-hidden="true"
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        stretch(e);
+      }}
+      onClick={(e) => e.stopPropagation()}
+    />
+  );
   const cls = `k-${d.kind} st-${d.status}${d.dim ? " dim" : ""}${d.picked ? " picked" : ""}${d.next ? " next" : ""}${d.dashed ? " dashed" : ""}${d.verdict === "reject" ? " rej" : ""}${d.built ? ` b-${d.built}` : ""}`;
   const handles = (
     <>
@@ -238,6 +257,7 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
           <span className="shell-line">{d.line}</span>
         </div>
         {badge}
+        {grip}
       </div>
     );
   if (d.kind === "part" && d.part!.small) {
@@ -257,6 +277,7 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
           </span>
           <Counts d={d} />
         </span>
+        {grip}
       </div>
     );
   }
@@ -294,6 +315,8 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
         {!c.built && <Bar d={d} />}
         {c.more && <span className="mut small">{c.more}</span>}
         {badge}
+        {d.link && <span className="next-tag link-tag">{d.link === "calls" ? "calls this step" : "this step calls it"}</span>}
+        {grip}
       </div>
     );
   }
@@ -311,11 +334,32 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
         <Marks d={d} />
         <Counts d={d} />
       </span>
-      {d.sub && <span className="box-line">{d.sub}</span>}
+      {(d.sub || d.outside) && (
+        <span className="box-line with-out">
+          <span className="box-sub">{d.sub}</span>
+          {d.outside && (
+            <span
+              className={`outside o-${d.outside.tone}`}
+              title={[
+                d.outside.from && `Called from ${count(d.outside.from, "other part")}`,
+                d.outside.to && `Calls into ${count(d.outside.to, "other part")}`,
+                "No line is drawn for these. Click the step: the calls are listed in the panel, and the parts are marked on the map.",
+              ]
+                .filter(Boolean)
+                .join(". ")}
+            >
+              {d.outside.from > 0 && `← ${count(d.outside.from, "part")}`}
+              {d.outside.from > 0 && d.outside.to > 0 && " · "}
+              {d.outside.to > 0 && `→ ${count(d.outside.to, "part")}`}
+            </span>
+          )}
+        </span>
+      )}
       {(d.kind === "pkg" || d.kind === "cls") && <span className="box-line">{d.line}</span>}
       {(d.kind === "pkg" || d.kind === "cls") && <Bar d={d} />}
       {badge}
       {d.nextStep && <span className="next-tag">next</span>}
+      {grip}
     </div>
   );
 }
@@ -457,9 +501,13 @@ function nextLine(a: Rect, b: Rect): Pt[] {
 
 /** The size of an arrowhead for a line this thick. The head is drawn in units of the line, so a thick line gets a smaller number and the same head. */
 const head = (width: number) => 16 * Math.min(1, 2.2 / width);
-const NOT_MOVED = new Map<string, Pt>();
-/** Boxes the reader dragged, by layout: going back to a picture finds them where they were left. */
-const movedIn = new WeakMap<Placed, Map<string, Pt>>();
+/** Where the reader left a box, and its size when they changed that too. */
+type Kept = Pt & { w?: number; h?: number };
+const NOT_MOVED = new Map<string, Kept>();
+/** Boxes the reader dragged or resized, by layout: going back to a picture finds them as they were left. */
+const movedIn = new WeakMap<Placed, Map<string, Kept>>();
+/** The smallest a box can be made. */
+const [MIN_W, MIN_H] = [120, 34];
 
 /** The box nearest to `from` on the side an arrow key points to: boxes straight ahead win over boxes far to the side. */
 function boxToward(from: HTMLElement, key: string): HTMLElement | null {
@@ -581,22 +629,40 @@ export function MapView({
     setMoved(movedIn.get(layout) ?? NOT_MOVED);
   }
   const [dragging, setDragging] = useState(false);
-  const dragFrom = useRef<{ id: string; at: Pt } | null>(null);
+  const dragFrom = useRef<{ id: string; at: Kept; how: "move" | "size" } | null>(null);
   const dragged = useRef(false);
   const drag = useMemo(
     () => ({
       move: (id: string, dx: number, dy: number) => {
         const b = layout.boxes[id];
         if (!b) return;
-        if (dragFrom.current?.id !== id) {
-          dragFrom.current = { id, at: movedIn.get(layout)?.get(id) ?? { x: b.x, y: b.y } };
+        if (dragFrom.current?.id !== id || dragFrom.current.how !== "move") {
+          dragFrom.current = { id, at: movedIn.get(layout)?.get(id) ?? { x: b.x, y: b.y }, how: "move" };
           setDragging(true);
         }
+        const kept = dragFrom.current.at;
+        const [w, h] = [kept.w ?? b.w, kept.h ?? b.h];
         let [x, y] = [dragFrom.current.at.x + dx, dragFrom.current.at.y + dy];
         // a box inside an open one stays inside it
         const par = b.parent ? layout.boxes[b.parent] : null;
-        if (par) [x, y] = [Math.max(6, Math.min(x, par.w - b.w - 6)), Math.max(HEAD + 2, Math.min(y, par.h - b.h - 6))];
-        const next = new Map(movedIn.get(layout) ?? NOT_MOVED).set(id, { x, y });
+        if (par) [x, y] = [Math.max(6, Math.min(x, par.w - w - 6)), Math.max(HEAD + 2, Math.min(y, par.h - h - 6))];
+        const next = new Map(movedIn.get(layout) ?? NOT_MOVED).set(id, { ...kept, x, y });
+        movedIn.set(layout, next);
+        setMoved(next);
+      },
+      size: (id: string, dx: number, dy: number) => {
+        const b = layout.boxes[id];
+        if (!b) return;
+        if (dragFrom.current?.id !== id || dragFrom.current.how !== "size") {
+          dragFrom.current = { id, at: movedIn.get(layout)?.get(id) ?? { x: b.x, y: b.y }, how: "size" };
+          setDragging(true);
+        }
+        const kept = dragFrom.current.at;
+        let [w, h] = [Math.max(MIN_W, (kept.w ?? b.w) + dx), Math.max(MIN_H, (kept.h ?? b.h) + dy)];
+        // a box inside an open one stays inside it
+        const par = b.parent ? layout.boxes[b.parent] : null;
+        if (par) [w, h] = [Math.min(w, Math.max(MIN_W, par.w - kept.x - 6)), Math.min(h, Math.max(MIN_H, par.h - kept.y - 6))];
+        const next = new Map(movedIn.get(layout) ?? NOT_MOVED).set(id, { x: kept.x, y: kept.y, w, h });
         movedIn.set(layout, next);
         setMoved(next);
       },
@@ -614,7 +680,7 @@ export function MapView({
   const boxes = useMemo(() => {
     if (!moved.size) return base;
     const at = { ...layout.boxes };
-    for (const [id, p] of moved) if (at[id]) at[id] = { ...at[id], x: p.x, y: p.y };
+    for (const [id, p] of moved) if (at[id]) at[id] = { ...at[id], x: p.x, y: p.y, w: p.w ?? at[id].w, h: p.h ?? at[id].h };
     return absolute(at);
   }, [layout, base, moved]);
   // an arrow that only says "this was already there" is drawn for the box under the pointer, so a big picture stays readable;
@@ -650,6 +716,28 @@ export function MapView({
     }
     return { next, from };
   }, [data, open, mode, picked]);
+
+  // by part, a step says how many other parts call it and how many it calls: no line has to cross the map to say so
+  const outside = useMemo(() => {
+    const out = new Map<string, { from: Set<string>; to: Set<string>; tones: Set<string> }>();
+    if (!partsLens) return out;
+    const at = (id: string) => out.get(id) ?? out.set(id, { from: new Set(), to: new Set(), tones: new Set() }).get(id)!;
+    for (const a of arrows(data, open, mode)) {
+      if (!layout.boxes[a.s] || !layout.boxes[a.t]) continue;
+      const [x, y] = [topOf(layout, a.s), topOf(layout, a.t)];
+      if (x === y) continue;
+      const tone = a.added && a.gone ? "" : a.added ? "now" : a.gone ? "before" : "";
+      if (a.t !== y) {
+        at(a.t).from.add(x);
+        at(a.t).tones.add(tone);
+      }
+      if (a.s !== x) {
+        at(a.s).to.add(y);
+        at(a.s).tones.add(tone);
+      }
+    }
+    return out;
+  }, [data, open, mode, layout, partsLens]);
 
   const headings = useMemo(
     () =>
@@ -843,6 +931,11 @@ export function MapView({
           picked: picked === n.id,
           next: around.next.has(n.id),
           nextStep: nextStep === n.id,
+          outside:
+            n.kind === "fn" && outside.has(n.id)
+              ? { from: outside.get(n.id)!.from.size, to: outside.get(n.id)!.to.size, tone: outside.get(n.id)!.tones.size === 1 ? ([...outside.get(n.id)!.tones][0] as "now" | "before" | "") : "" }
+              : undefined,
+          link: partsLens && n.kind === "part" && !n.open ? (around.from.has(n.id) ? "calls" : around.next.has(n.id) ? "called" : undefined) : undefined,
           seen: seen.has(n.id),
           flagged: flagged.has(n.id),
           badge: badges.get(n.id),
@@ -863,10 +956,27 @@ export function MapView({
     };
     tree(data, open).forEach((n) => add(n));
     return { nodes, lit, hidden, counts: new Map(nodes.map((n) => [n.id, n.data.added + n.data.removed + n.data.changed])) };
-  }, [data, layout, open, mode, focus, picked, badges, seen, flagged, plan, verdicts, fresh, around, partsLens, hotTop, neighbours, nextStep]);
+  }, [data, layout, open, mode, focus, picked, badges, seen, flagged, plan, verdicts, fresh, around, partsLens, hotTop, neighbours, nextStep, outside]);
   // a box that was moved lies on top of the boxes it was dropped on; an open box keeps its place under what it holds
   const shown = useMemo(
-    () => [...(moved.size ? nodes.map((n) => (moved.has(n.id) ? { ...n, position: moved.get(n.id)!, ...(layout.open.has(n.id) ? {} : { zIndex: (n.zIndex ?? 0) + 2 }) } : n)) : nodes), ...headings],
+    () => [
+      ...(moved.size
+        ? nodes.map((n) => {
+            const p = moved.get(n.id);
+            if (!p) return n;
+            return {
+              ...n,
+              position: { x: p.x, y: p.y },
+              width: p.w ?? n.width,
+              height: p.h ?? n.height,
+              // a box made larger shows its whole name, on as many lines as it has room for
+              className: p.w !== undefined ? "sized" : undefined,
+              ...(layout.open.has(n.id) ? {} : { zIndex: (n.zIndex ?? 0) + 2 }),
+            };
+          })
+        : nodes),
+      ...headings,
+    ],
     [nodes, headings, moved, layout],
   );
 
@@ -880,24 +990,8 @@ export function MapView({
       .filter((a) => a.s === picked && around.next.has(a.t) && boxes[a.t])
       .sort((a, b) => boxes[a.t].y + boxes[a.t].h / 2 - (boxes[b.t].y + boxes[b.t].h / 2));
     const gap = 14;
-    // calls that leave this part end in a short stub that says where they go, stacked under the box
+    // calls that leave this part get no line: the step says how many parts it calls, and those parts are marked
     const stays = mine.filter((a) => layout.boxes[a.t].parent === layout.boxes[picked!].parent);
-    const leaves = mine.filter((a) => !stays.includes(a));
-    leaves.slice(0, 6).forEach((a, k) => {
-      const name = boxName(data, a.t).split(" and ")[0].slice(0, 26);
-      const x = from.x + 8 + k * 10;
-      const y = from.y + from.h + 14 + k * 20;
-      out.set(a.id, {
-        pts: [
-          { x, y: from.y + from.h },
-          { x, y },
-          { x: x - 14, y },
-        ],
-        label: `→ ${name}`,
-        at: { x: x - 20 - ((name.length + 2) * 6.2) / 2, y },
-        stub: true,
-      });
-    });
     const ports = stays.map((_, i) => from.y + (from.h * (i + 1)) / (stays.length + 1));
     const sx = from.x + from.w;
     stays.forEach((a, i) => {
@@ -929,7 +1023,10 @@ export function MapView({
     const between = (a: ReturnType<typeof arrows>[number]) => topOf(layout, a.s) !== topOf(layout, a.t);
     const drawn = (a: ReturnType<typeof arrows>[number]): boolean =>
       partsLens && between(a)
-        ? lit0(a) || picked === a.id || (rest.has(a.id) && topOf(layout, a.s) !== LOOSE && topOf(layout, a.t) !== LOOSE)
+        ? // a line from a step to another part crosses the whole map: the step says the count and the parts are marked instead
+          (lit0(a) && !hotBox!.startsWith("f:")) ||
+          picked === a.id ||
+          (rest.has(a.id) && !a.s.startsWith("f:") && !a.t.startsWith("f:") && topOf(layout, a.s) !== LOOSE && topOf(layout, a.t) !== LOOSE)
         : (!layout.plain.has(a.id) && (!calm || a.added > 0 || a.gone > 0 || a.uses > 0)) ||
           picked === a.id ||
           (a.s === picked && around.next.has(a.t)) ||
@@ -990,8 +1087,10 @@ export function MapView({
       if (!r) return null;
       if (!moved.size) return { pts: r.points, round: r.round, label: r.label };
       const [ds, dt] = [shift(a.s), shift(a.t)];
-      if (!ds.x && !ds.y && !dt.x && !dt.y) return { pts: r.points, round: r.round, label: r.label };
-      if (Math.abs(ds.x - dt.x) < 0.5 && Math.abs(ds.y - dt.y) < 0.5)
+      // an arrow to a box whose size was changed is drawn again, to the edge the box has now
+      const sized = [a.s, a.t].some((id) => moved.get(id)?.w !== undefined);
+      if (!sized && !ds.x && !ds.y && !dt.x && !dt.y) return { pts: r.points, round: r.round, label: r.label };
+      if (!sized && Math.abs(ds.x - dt.x) < 0.5 && Math.abs(ds.y - dt.y) < 0.5)
         return { pts: r.points.map((q) => ({ x: q.x + ds.x, y: q.y + ds.y })), round: r.round, label: r.label && { x: r.label.x + ds.x, y: r.label.y + ds.y } };
       const pts = elbow(boxes[a.s], boxes[a.t]);
       return { pts, round: 10, label: r.label && middle(pts) };
@@ -1202,7 +1301,7 @@ export function MapView({
           else onArrow(el.dataset.id!);
         }}
         onEdgeClick={(_, e) => !e.id.startsWith("order:") && onArrow(e.id)}
-        onPaneClick={onNothing}
+        onPaneClick={() => !dragged.current && onNothing()}
       >
         <Background gap={24} size={1} color="var(--dots)" />
         <Controls showInteractive={false} position="top-right">
@@ -1212,8 +1311,8 @@ export function MapView({
                 movedIn.delete(layout);
                 setMoved(NOT_MOVED);
               }}
-              title="Put the boxes back where the page drew them"
-              aria-label="Put the boxes back where the page drew them"
+              title="Put the boxes back where the page drew them, at the size it drew them"
+              aria-label="Put the boxes back where the page drew them, at the size it drew them"
             >
               <Undo2 size={14} aria-hidden="true" />
             </ControlButton>

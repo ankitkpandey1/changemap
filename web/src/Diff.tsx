@@ -1,8 +1,9 @@
 import { Linked } from "./links";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Maximize2, WrapText, X } from "lucide-react";
 import { useStored } from "./flags";
+import { highlight, type Highlight, type Span } from "./syntax";
 
 /**
  * `from` is a run of removed lines that reappears elsewhere, `to` is where it reappears. `dent` is a line that
@@ -290,30 +291,98 @@ function items(lines: Line[], free: boolean, blocks: boolean): Item[] {
 
 const SIGN: Record<Kind, string> = { add: "+", del: "−", same: " ", from: "»", to: "»", dent: "⇥" };
 
-function Text({ l, narrow }: { l: Line; narrow?: boolean }) {
+/** The colour of each side's text, and the real number of its first line. */
+interface Tokens {
+  a: Highlight | null;
+  b: Highlight | null;
+  startA: number;
+  startB: number;
+}
+const Coloured = createContext<Tokens | null>(null);
+
+/** How far in a line starts, in characters: a tab goes to the next multiple of 8. */
+function indentOf(text: string): number {
+  let n = 0;
+  for (const c of text) {
+    if (c === " ") n++;
+    else if (c === "\t") n += 8 - (n % 8);
+    else break;
+  }
+  return n;
+}
+
+/** One line cut at every edge of a colour range and of the changed-word mark. */
+function pieces(text: string, mark: [number, number] | undefined, spans: readonly Span[]) {
+  // a function's name is joined with the bracket after it, so the link on a call still finds `name(`
+  const ranges = spans.map(([s, e, c]) => [s, c === "fn" && text[e] === "(" ? e + 1 : e, c] as const);
+  const cuts = new Set([0, text.length]);
+  if (mark) [mark[0], mark[1]].forEach((k) => cuts.add(k));
+  for (const [s, e] of ranges) [s, e].forEach((k) => cuts.add(k));
+  const at = [...cuts].filter((k) => k >= 0 && k <= text.length).sort((x, y) => x - y);
+  const out: { text: string; cls?: string; mark: boolean }[] = [];
+  let r = 0;
+  for (let k = 0; k + 1 < at.length; k++) {
+    const [s, e] = [at[k], at[k + 1]];
+    while (r < ranges.length && ranges[r][1] <= s) r++;
+    const cls = r < ranges.length && ranges[r][0] <= s ? ranges[r][2] : undefined;
+    out.push({ text: text.slice(s, e), cls, mark: !!mark && s >= mark[0] && e <= mark[1] });
+  }
+  return out;
+}
+
+/** The text of one line of code: colour ranges, the changed-word mark and the links on calls, all in one pass. */
+function Source({ text, mark, spans }: { text: string; mark?: [number, number]; spans?: readonly Span[] }) {
+  const style = { "--ind": indentOf(text) } as React.CSSProperties;
+  const m = mark && mark[0] !== mark[1] ? mark : undefined;
+  if (!spans?.length && !m)
+    return (
+      <span className="ln-text" style={style}>
+        <Linked text={text || " "} />
+      </span>
+    );
+  const nodes: React.ReactNode[] = [];
+  let run: React.ReactNode[] = [];
+  const flush = (key: number) => {
+    if (run.length) nodes.push(<mark key={key}>{run}</mark>);
+    run = [];
+  };
+  pieces(text, m, spans ?? []).forEach((p, k) => {
+    const inner = <Linked text={p.text} />;
+    const node = p.cls ? (
+      <span key={k} className={`sx sx-${p.cls}`}>
+        {inner}
+      </span>
+    ) : (
+      <Fragment key={k}>{inner}</Fragment>
+    );
+    if (p.mark) run.push(node);
+    else {
+      flush(-k - 1);
+      nodes.push(node);
+    }
+  });
+  flush(-1000000);
+  return (
+    <span className="ln-text" style={style}>
+      {nodes}
+    </span>
+  );
+}
+
+function Text({ l, narrow, side }: { l: Line; narrow?: boolean; side: "a" | "b" }) {
   const tag = l.move ? (
     <span className="mv-tag">{l.kind === "from" ? `moved to line ${l.move.at}` : `moved from line ${l.move.at}`}</span>
   ) : l.dent && !narrow ? (
     <span className="mv-tag dent-tag">{l.dent === 1 ? "same line, only the indent changed" : `${l.dent} lines the same, only the indent changed`}</span>
   ) : null;
-  if (!l.mark || l.mark[0] === l.mark[1])
-    return (
-      <>
-        <span className="ln-text">
-          <Linked text={l.text || " "} />
-        </span>
-        {tag}
-      </>
-    );
-  const [s, e] = l.mark;
+  const tokens = useContext(Coloured);
+  const n = l[side];
+  const spans = tokens && n !== null ? tokens[side]?.at(n - (side === "a" ? tokens.startA : tokens.startB), l.text) : undefined;
   return (
-    <span className="ln-text">
-      <Linked text={l.text.slice(0, s)} />
-      <mark>
-        <Linked text={l.text.slice(s, e)} />
-      </mark>
-      <Linked text={l.text.slice(e)} />
-    </span>
+    <>
+      <Source text={l.text} mark={l.mark} spans={spans} />
+      {tag}
+    </>
   );
 }
 
@@ -323,7 +392,7 @@ function Row({ l, first }: { l: Line; first: boolean }) {
       <span className="ln-no">{l.a ?? ""}</span>
       <span className="ln-no">{l.b ?? ""}</span>
       <span className="ln-sign">{SIGN[l.kind]}</span>
-      <Text l={l} />
+      <Text l={l} side={l.b !== null ? "b" : "a"} />
     </div>
   );
 }
@@ -336,7 +405,7 @@ function Half({ l, side, first }: { l: Line | null; side: "a" | "b"; first: bool
       <span className="ln-no">{l[side] ?? ""}</span>
       <span className="ln-sign">{SIGN[l.kind]}</span>
       {/* half the width: the count above the code says how many lines only moved in or out */}
-      <Text l={l} narrow />
+      <Text l={l} side={side} narrow />
     </div>
   );
 }
@@ -428,6 +497,8 @@ interface DiffProps {
   scrollB?: number | null;
   /** the file's path, to tell whether indentation can change the meaning; unknown counts as it can */
   path?: string;
+  /** the file's name, to colour the code by its language; the path is used when this is missing */
+  file?: string;
   /** drawn in the full-width view; it has no button to open itself again */
   large?: boolean;
 }
@@ -478,9 +549,13 @@ export function Large({ onClose, children }: { onClose: () => void; children: Re
 }
 
 export function Diff(props: DiffProps) {
-  const { before, now, startBefore = 1, startNow = 1, scrollA = null, scrollB = null, large = false, path = "" } = props;
+  const { before, now, startBefore = 1, startNow = 1, scrollA = null, scrollB = null, large = false, path = "", file } = props;
   const lines = useMemo(() => diffLines(before, now, startBefore, startNow), [before, now, startBefore, startNow]);
   const free = FREE_INDENT.test(path);
+  const tokens = useMemo<Tokens>(
+    () => ({ a: highlight(before, file ?? path), b: highlight(now, file ?? path), startA: startBefore, startB: startNow }),
+    [before, now, file, path, startBefore, startNow],
+  );
   const blocks = BLOCK.test(before) || BLOCK.test(now);
   const list = useMemo(() => items(lines, free, blocks), [lines, free, blocks]);
   const first = useMemo(() => {
@@ -531,7 +606,7 @@ export function Diff(props: DiffProps) {
     return [list.slice(0, at), list.slice(at).reduce((n, x) => n + of(x).length, 0)] as const;
   }, [list, budget, first]);
   return (
-    <>
+    <Coloured.Provider value={tokens}>
       <div className="diff-bar">
         <p className="mut diff-count">
           <span className="c-add">+{count("add") + dented}</span> <span className="c-del">−{count("del") + dented}</span> lines{moved > 0 && <span className="c-mv"> · {moved} moved</span>}
@@ -583,12 +658,13 @@ export function Diff(props: DiffProps) {
           <Diff {...props} large />
         </Large>
       )}
-    </>
+    </Coloured.Provider>
   );
 }
 
-export function Code({ text, kind, start = 1 }: { text: string; kind: "same" | "add" | "del"; start?: number }) {
+export function Code({ text, kind, start = 1, file }: { text: string; kind: "same" | "add" | "del"; start?: number; file?: string }) {
   const lines = useMemo(() => text.split("\n"), [text]);
+  const colour = useMemo(() => highlight(text, file), [text, file]);
   const [limit, setLimit] = useState(DRAWN);
   const cols = useMemo(
     () =>
@@ -603,9 +679,7 @@ export function Code({ text, kind, start = 1 }: { text: string; kind: "same" | "
       {lines.slice(0, limit).map((t, i) => (
         <div key={i} className={`dl dl-${kind}`}>
           <span className="ln-no">{start + i}</span>
-          <span className="ln-text">
-            <Linked text={t || " "} />
-          </span>
+          <Source text={t} spans={colour?.at(i, t)} />
         </div>
       ))}
       {lines.length > limit && (

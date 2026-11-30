@@ -373,7 +373,7 @@ function PlanFn({ p, id, index, flow }: { p: P; id: string; index: number; flow?
       {today != null ? (
         <>
           <h3>{f.kind === "gone" ? `The code the plan deletes` : `The code today`}</h3>
-          <Code text={today} kind={f.kind === "gone" ? "del" : "same"} start={startLine(m, f, "before")} />
+          <Code text={today} kind={f.kind === "gone" ? "del" : "same"} start={startLine(m, f, "before")} file={m.file ?? undefined} />
         </>
       ) : (
         <p className="mut small">No code yet: nothing is written until you approve the plan.</p>
@@ -412,7 +412,7 @@ function PlanMod({ p, id }: { p: P; id: string }) {
         />
       )}
       {tab === "file" && today != null ? (
-        <Code text={today} kind="same" />
+        <Code text={today} kind="same" file={m.file ?? undefined} />
       ) : (
         <>
           <h3>{m.fns.length > 0 && m.fns.every((f) => f.var) ? "Planned variables" : m.fns.some((f) => f.var) ? "Planned functions and variables" : "Planned functions"}</h3>

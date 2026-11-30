@@ -1199,6 +1199,95 @@ button.dl-fold {
 .dl-del mark {
   background: var(--word-del);
 }
+/* diff: colour and wrapping */
+:root {
+  --sx-kw: #6b3fa0;
+  --sx-str: #1f5aa6;
+  --sx-num: #4b4fa3;
+  --sx-fn: #1d4f91;
+  --sx-com: #5d6773;
+  --mk-add: 34%;
+  --mk-del: 30%;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --sx-kw: #bd8ffb;
+    --sx-str: #74b0f8;
+    --sx-num: #9ea2fb;
+    --sx-fn: #86b8fa;
+    --sx-com: #8a94a2;
+    --mk-add: 42%;
+    --mk-del: 40%;
+  }
+}
+:root[data-theme="dark"] {
+  --sx-kw: #bd8ffb;
+  --sx-str: #74b0f8;
+  --sx-num: #9ea2fb;
+  --sx-fn: #86b8fa;
+  --sx-com: #8a94a2;
+  --mk-add: 42%;
+  --mk-del: 40%;
+}
+/* an added or removed row is a light tint with a solid bar at its edge; the changed words are clearly stronger */
+.dl-add {
+  background: color-mix(in srgb, var(--green-bg) 50%, var(--bg));
+  box-shadow: inset 3px 0 0 var(--green);
+}
+.dl-del {
+  background: color-mix(in srgb, var(--red-bg) 50%, var(--bg));
+  box-shadow: inset 3px 0 0 var(--red);
+}
+.dl-add mark {
+  background: color-mix(in srgb, var(--green) var(--mk-add), var(--bg));
+}
+.dl-del mark {
+  background: color-mix(in srgb, var(--red) var(--mk-del), var(--bg));
+}
+/* syntax colour: blue, violet and grey, never the green, red or amber of a change */
+.sx-kw {
+  color: var(--sx-kw);
+}
+.sx-str {
+  color: var(--sx-str);
+}
+.sx-num {
+  color: var(--sx-num);
+}
+.sx-fn {
+  color: var(--sx-fn);
+  font-weight: 600;
+}
+.sx-com {
+  color: var(--sx-com);
+  font-style: italic;
+}
+/* inside a changed word the colour leans towards the plain text, so it reads on the stronger mark */
+.dl mark .sx-kw {
+  color: color-mix(in srgb, var(--sx-kw) 40%, var(--ink));
+}
+.dl mark .sx-str {
+  color: color-mix(in srgb, var(--sx-str) 40%, var(--ink));
+}
+.dl mark .sx-num {
+  color: color-mix(in srgb, var(--sx-num) 40%, var(--ink));
+}
+.dl mark .sx-fn {
+  color: color-mix(in srgb, var(--sx-fn) 40%, var(--ink));
+}
+.dl mark .sx-com {
+  color: color-mix(in srgb, var(--sx-com) 30%, var(--ink));
+}
+/* a wrapped line hangs at its own indent plus two characters; the text itself is unchanged */
+.diff-wrap .ln-text {
+  --hang: min(calc((var(--ind, 0) + 2) * 1ch), 48ch);
+  padding-left: var(--hang);
+  text-indent: calc(-1 * var(--hang));
+}
+.diff-wrap .ln-text button,
+.diff-wrap .ln-text .call-step {
+  text-indent: 0;
+}
 .walk {
   display: flex;
   align-items: center;
@@ -2929,4 +3018,66 @@ header .send-bar .btn {
 .map-note {
   flex: 0 1 auto;
   min-width: 230px;
+}
+
+/* a step's calls from and into other parts: a count on the step, no line across the map */
+.box-line.with-out {
+  display: flex;
+  gap: 8px;
+  overflow: visible;
+}
+.box-sub {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.outside {
+  flex: none;
+  font: 500 11px/16px var(--sans, system-ui);
+  color: var(--mut);
+}
+.picked .outside {
+  font-weight: 700;
+}
+.outside.o-now {
+  color: var(--green);
+}
+.outside.o-before {
+  color: var(--red);
+}
+.link-tag {
+  background: var(--ink);
+  white-space: nowrap;
+}
+
+/* the corner of a box that makes it larger or smaller */
+.grip {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 0 0 8px 0;
+  cursor: nwse-resize;
+  opacity: 0;
+  background: linear-gradient(135deg, transparent 0 50%, var(--mut) 50% 58%, transparent 58% 70%, var(--mut) 70% 78%, transparent 78%);
+  z-index: 3;
+}
+.box:hover > .grip,
+.shell:hover > .grip,
+.dragging-box .grip {
+  opacity: 0.75;
+}
+.react-flow__node.sized .box-name,
+.react-flow__node.sized .box-line,
+.react-flow__node.sized .box-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.react-flow__node.sized .box {
+  justify-content: flex-start;
+}
+.react-flow__node.sized .box-top {
+  align-items: flex-start;
 }

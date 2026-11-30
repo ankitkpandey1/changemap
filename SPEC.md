@@ -196,6 +196,10 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   steps of the part is drawn at the right edge of the part when one of the two is picked or
   pointed at. Steps with no call between them (the separate edits) stand in two columns, more
   for a very long list. Boxes are not grouped by module here: the module is the small line in each box.
+  A call between a step and another part gets no line: the step says how many other parts call
+  it and how many it calls ("← 15 parts · → 2 parts", green or red when every one of those calls
+  is new or removed), and when the step is picked the cards of those parts say so. The calls
+  are listed in the panel.
 - **A very large change stays readable.** The map draws the 24 biggest parts in reading
   order and the 150 biggest of the smaller parts under them, and says how many there are. The
   others are reached by search and by folder. Lists in the panel show a screen and grow on
@@ -226,7 +230,13 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   under the name. One line above it counts what is around the function (Calls, Uses, Called by,
   Flows, Tests); each count goes to its list, and the lists stand below the code. A call is
   listed once. When the function was reached on a flow, its calls are in the order they run and
-  a name goes to its step on that flow. A removed run of three or more
+  a name goes to its step on that flow. The code is coloured by a small reader of our own
+  (comments, strings, keywords, numbers, the name after `def` or `class`) for Python,
+  TypeScript and JavaScript, Java, Rust, C and C++; other files are plain, and so is a text of
+  more than 400,000 characters. The colours are blue, violet and grey, so green, red and amber
+  keep their one meaning. An added or removed line has a bar at its left edge and a light
+  tint; the words that changed inside it have a strong mark. A long line that wraps goes on
+  at its own indent, two characters in. A removed run of three or more
   lines that is added again elsewhere is tagged as moved. A line that stays where it was and only
   starts further in or out is shown once, marked as indent only. `j` and `k`, and the Previous and Next buttons,
   walk through the changes in the reading order of the parts.
@@ -276,6 +286,10 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   inside an open box stays inside it. A button on the map puts the boxes back. A moved box
   keeps its place until the picture is drawn again (a box is opened or closed), and is found
   there again on Back.
+- **Drag the corner of a box** (bottom right, shown when the pointer is on the box) to make it
+  larger or smaller. A box made larger shows its whole name on as many lines as it has room
+  for. Its arrows are drawn again to its new edge. The same button puts the size back. This is
+  kept as a moved box is: in the page only, until the picture is drawn again.
 - **Inside an open module** of up to 120 boxes, the functions are laid out by the calls between
   them: callers at the left, what they call at the right, with every arrow drawn, and the
   functions no call joins in columns beside them. A longer module is a list in columns; the
