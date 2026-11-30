@@ -247,6 +247,8 @@ Still missing or limited:
   is not built yet; those still list only new named values. In Python a value set as
   `self.x = ...` inside a method is not a variable of the map, and a use is followed only where
   the code says what an object is: a field read through an object nothing types is not seen.
+- For a planned variable, plan against built says whether the variable was built. It does not
+  say whether the functions the plan lists under `used_by` really use it in the built code.
 
 - Very large changes were measured once, on a made-up repository, in one browser. On it the
   command still takes about nine and a half minutes and 1.4 GB of memory, and the page is one
