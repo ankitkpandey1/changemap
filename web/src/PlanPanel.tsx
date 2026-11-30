@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, ChevronRight, CircleCheck, CircleHelp, CirclePlus, CircleX, Replace } from "lucide-react";
 import { SAID, WORD as ANSWER_WORD, callKey, type Answers } from "./answers";
 import { Built, Crumbs, ModRow, Row, Tabs, Tag, n, trail, type Props } from "./common";
-import { StopBar, Walk } from "./FnPanel";
+import { TourBar } from "./FnPanel";
 import { kindWord, Label } from "./FlowPanel";
 import { Body } from "./Panel";
 import { Code } from "./Diff";
@@ -342,7 +342,7 @@ function PlanFn({ p, id, index, flow }: { p: P; id: string; index: number; flow?
             : [["The plan", { kind: "overview" } as View], ...trail(data, lens, id, f.name).slice(1)]
         }
       />
-      {flow ? <StopBar data={data} flow={flow.index} stop={flow.stop} mode={mode} go={go} /> : <Walk data={data} view={{ id, index }} go={go} />}
+      <TourBar data={data} agent={lens.agent} view={flow ? { kind: "flow", index: flow.index, stop: flow.stop } : { kind: "fn", id, index }} mode={mode} go={go} />
       <h2>
         <code>{f.var ? f.name : sig}</code>
       </h2>

@@ -37,6 +37,8 @@ export interface PartFn {
 /** One box of the picture by part: changed functions that belong together. */
 export interface Part {
   id: string;
+  /** its place in the one order the whole change is read in, from 1; 0 for the separate edits, which are read in their place and have no number */
+  n: number;
   /** the flow it is made from; null for the separate edits */
   flow: number | null;
   title: string;
@@ -88,6 +90,8 @@ export interface Parts {
   covered: number[];
   /** small computed groups that are drawn with the separate edits, so the picture keeps to a readable number of boxes */
   folded: number[];
+  /** the smaller parts the map draws; a very large change has more of them than it can draw */
+  smallDrawn: Set<string>;
   /** every changed function worth reading */
   total: number;
   /** how many of them are in a part */
@@ -191,12 +195,13 @@ function build(data: Data, withAgent: boolean): Parts | null {
     }
   };
   const judged = !!data.plan && !!data.built;
-  const make = (p: Omit<Part, "added" | "removed" | "changed" | "vars" | "mods" | "drawn" | "lines" | "built">, lines: Part["lines"]): Part => {
+  const make = (p: Omit<Part, "n" | "added" | "removed" | "changed" | "vars" | "mods" | "drawn" | "lines" | "built">, lines: Part["lines"]): Part => {
     const real = p.fns.filter((f) => f.index >= 0 && !f.docs);
     const fn = (f: PartFn) => data.mods[f.mod].fns[f.index];
     const sum = real.reduce((t, f) => [t[0] + (data.mods[f.mod].fns[f.index].lines?.[0] ?? 0), t[1] + (data.mods[f.mod].fns[f.index].lines?.[1] ?? 0)], [0, 0]) as [number, number];
     return {
       ...p,
+      n: 0,
       added: real.filter((f) => f.kind === "new").length,
       removed: real.filter((f) => f.kind === "gone").length,
       changed: real.filter((f) => f.kind === "sig" || f.kind === "body").length,
@@ -316,11 +321,95 @@ function build(data: Data, withAgent: boolean): Parts | null {
         ? `Changed functions that no other changed function calls. ${run} of them are run from an entry point.`
         : "Changed functions that no other changed function calls.";
     for (const x of loose) home.set(key(x.mod, x.name), sepLines);
-    // the separate edits come before the parts the agent says to skim, which are last
-    const skimmed = list.findIndex((x) => x.skim);
-    list.splice(skimmed < 0 ? list.length : skimmed, 0, sepLines);
+    list.push(sepLines);
   }
-  return { list, home, agent: hasAgent, covered, folded, total, inParts: total - loose.length };
+  const parts: Parts = { list, home, agent: hasAgent, covered, folded, smallDrawn: new Set(), total, inParts: total - loose.length };
+  readingOrder(data, parts);
+  return parts;
+}
+
+/**
+ * The one order the whole change is read in. The parts an agent wrote keep the order it gave them. Of the computed
+ * parts, one that calls another comes before it; among those that can come next, one started by an entry point is
+ * first, then the one with most changed lines. After a part comes a part it calls, when there is one. Then the
+ * smaller parts as the map draws them, folder by folder, the separate edits, and last what the agent says to skim.
+ */
+function readingOrder(data: Data, parts: Parts) {
+  const list = parts.list;
+  const at = new Map(list.map((p, i) => [p, i]));
+  const main = list.filter((p) => !p.small && p.by !== "loose" && !p.skim);
+  const computed = main.filter((p) => p.by === "computed");
+  const mine = new Set(computed);
+  // how many calls go each way between two computed parts
+  const weight = new Map<Part, Map<Part, number>>();
+  for (const h of hopsOf(data, parts)) {
+    const [a, b] = [parts.home.get(key(h.a, h.fa)), parts.home.get(key(h.b, h.fb))];
+    if (!a || !b || a === b || !mine.has(a) || !mine.has(b)) continue;
+    const to = weight.get(a) ?? weight.set(a, new Map()).get(a)!;
+    to.set(b, (to.get(b) ?? 0) + 1);
+  }
+  // one direction for each pair: the way most of its calls go
+  const callees = new Map<Part, [Part, number][]>();
+  const waiting = new Map<Part, number>(computed.map((p) => [p, 0]));
+  for (const [a, to] of weight)
+    for (const [b, w] of to) {
+      const back = weight.get(b)?.get(a) ?? 0;
+      if (w < back || (w === back && at.get(a)! > at.get(b)!)) continue;
+      (callees.get(a) ?? callees.set(a, []).get(a)!).push([b, w + back]);
+      waiting.set(b, waiting.get(b)! + 1);
+    }
+  const order: Part[] = [];
+  const placed = new Set<Part>();
+  const run = (start: Part) => {
+    const stack = [start];
+    while (stack.length) {
+      const p = stack.pop()!;
+      if (placed.has(p) || (p !== start && waiting.get(p)! > 0)) continue;
+      placed.add(p);
+      order.push(p);
+      const next = [...(callees.get(p) ?? [])].sort((x, y) => y[1] - x[1] || at.get(x[0])! - at.get(y[0])!);
+      for (const [c] of next) waiting.set(c, waiting.get(c)! - 1);
+      // the part it calls most is read right after it
+      for (const [c] of next.reverse()) stack.push(c);
+    }
+  };
+  const ranked = [...computed].sort((p, q) => Number(!p.entries.length) - Number(!q.entries.length) || at.get(p)! - at.get(q)!);
+  // parts joined by calls are read together, so the line between two neighbours is a call as often as it can be
+  const root = new Map<Part, Part>(computed.map((p) => [p, p]));
+  const find = (p: Part): Part => {
+    while (root.get(p) !== p) p = root.get(p)!;
+    return p;
+  };
+  for (const [a, to] of callees) for (const [b] of to) root.set(find(a), find(b));
+  const groups = new Map<Part, Part[]>();
+  for (const p of ranked) (groups.get(find(p)) ?? groups.set(find(p), []).get(find(p))!).push(p);
+  for (const group of groups.values()) {
+    for (const p of group) if (!placed.has(p) && !waiting.get(p)) run(p);
+    // parts that call each other in a ring have no first one: the best placed of them starts
+    for (const p of group) if (!placed.has(p)) run(p);
+  }
+
+  // the smaller parts in the order of their grid on the map: the folder with most of them first
+  const smalls = list.filter((p) => p.small && !p.skim);
+  const drawn = new Set(
+    smalls.length > SMALL_DRAWN
+      ? [...smalls]
+          .sort((a, b) => b.fns.length - a.fns.length)
+          .slice(0, SMALL_DRAWN)
+          .map((p) => p.id)
+      : smalls.map((p) => p.id),
+  );
+  const folder = new Map(smalls.map((p) => [p, folderOf(data, p.mods) ?? "other"]));
+  const count = new Map<string, number>();
+  for (const p of smalls) if (drawn.has(p.id)) count.set(folder.get(p)!, (count.get(folder.get(p)!) ?? 0) + 1);
+  const byFolder = (p: Part, q: Part) => (count.get(folder.get(q)!) ?? 0) - (count.get(folder.get(p)!) ?? 0) || folder.get(p)!.localeCompare(folder.get(q)!) || at.get(p)! - at.get(q)!;
+  const small = [...smalls.filter((p) => drawn.has(p.id)).sort(byFolder), ...smalls.filter((p) => !drawn.has(p.id)).sort(byFolder)];
+
+  parts.smallDrawn = drawn;
+  parts.list = [...main.filter((p) => p.by === "agent"), ...order, ...small, ...list.filter((p) => p.by === "loose"), ...list.filter((p) => p.skim)];
+  // the separate edits are no part: they have a place in the order and no number
+  let n = 0;
+  for (const p of parts.list) p.n = p.by === "loose" ? 0 : ++n;
 }
 
 /** A box on the map in words. */
@@ -385,15 +474,7 @@ function smallsOf(data: Data, parts: NonNullable<ReturnType<typeof partsOf>>) {
     const smalls = parts.list.filter((p) => p.small);
     const folders = new Map<string, number>();
     if (smalls.length > SMALL_DRAWN) for (const p of smalls) folders.set(folderOf(data, p.mods) ?? "other", (folders.get(folderOf(data, p.mods) ?? "other") ?? 0) + 1);
-    const drawn = new Set(
-      smalls.length > SMALL_DRAWN
-        ? [...smalls]
-            .sort((a, b) => b.fns.length - a.fns.length)
-            .slice(0, SMALL_DRAWN)
-            .map((p) => p.id)
-        : smalls.map((p) => p.id),
-    );
-    got = { drawn, total: smalls.length, folders };
+    got = { drawn: parts.smallDrawn, total: smalls.length, folders };
     smallCache.set(parts, got);
   }
   return got;

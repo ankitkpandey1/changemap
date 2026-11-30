@@ -9,6 +9,7 @@ export function Legend({
   live,
   refs,
   vars = false,
+  byPart = false,
   round = 0,
   asking = false,
 }: {
@@ -17,6 +18,8 @@ export function Legend({
   live: boolean;
   refs: boolean;
   vars?: boolean;
+  /** the picture by part of a change with more than one part: a dotted line joins a part to the one read after it */
+  byPart?: boolean;
   round?: number;
   asking?: boolean;
 }) {
@@ -142,6 +145,12 @@ export function Legend({
             <span>
               <i className="ln l-ref" />
               refers to, does not call
+            </span>
+          )}
+          {byPart && (
+            <span title="By part: a dotted line joins a part to the part read after it where the code shows no call between the two. It is the reading order, not a call.">
+              <i className="ln l-order" />
+              read next, no call
             </span>
           )}
           {vars && (

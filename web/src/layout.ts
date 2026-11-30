@@ -36,8 +36,10 @@ export interface Placed {
   open: Set<string>;
   /** arrows of a crowded picture that are not the strongest of either box: routed here without the layout engine, and drawn only with a box under the pointer or the picked box */
   plain: Set<string>;
-  /** by part: the arrows between parts that are drawn at rest, the strongest two of each part; the others come with the box under the pointer */
+  /** by part: the arrows between parts that are drawn at rest, those between a part and the part read after it; the others come with the box under the pointer */
   rest?: Set<string>;
+  /** by part: each part and the part read after it, in reading order */
+  path?: [string, string][];
   /** by part: words set above the smaller parts and above each folder of them */
   headings?: { x: number; y: number; w: number; text: string; level: 1 | 2 }[];
 }
@@ -97,6 +99,11 @@ export function arrowWords(a: Arrow) {
   if (a.s.startsWith("f:") || a.t.startsWith("f:")) return "";
   // an arrow that is only uses of variables says so: nothing is called along it
   const words = [a.added && `${a.added} new`, a.gone && `${a.gone} gone`].filter(Boolean).join(" · ");
+  // between two parts a line with nothing new or gone says how many calls it stands for
+  if (!words && a.s.startsWith("part:") && a.t.startsWith("part:")) {
+    const k = a.calls.length;
+    return a.uses === k ? `${k} ${k === 1 ? "use" : "uses"}` : `${k} ${k === 1 ? "call" : "calls"}`;
+  }
   if (!words || !a.uses || a.uses !== a.calls.length) return words;
   // "8 new uses", "1 use gone"; with both, the word goes first so that it reads for both counts
   if (a.added && a.gone) return `uses: ${words}`;
@@ -503,8 +510,6 @@ const PART_W = 290;
 /** The card of a smaller part. */
 const SMALL_W = 236;
 const SMALL_H = 62;
-/** The heaviest calls of each part that are drawn at rest and shape the layers. */
-const BACKBONE = 1;
 const pairKey = (s?: string, t?: string) => (!s || !t ? "" : s < t ? `${s}>${t}` : `${t}>${s}`);
 const PART_H = 112;
 
@@ -545,118 +550,40 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
   };
   top.forEach((n) => walk(n, n.id));
 
-  // one edge for each pair of parts, pointing the way most of its calls go; the separate edits are not part of the calls
-  const pairs = new Map<string, { a: string; b: string; w: number; fwd: number }>();
-  for (const l of every) {
-    const [s, t] = [home.get(l.s), home.get(l.t)];
-    if (!s || !t || s === t || s === LOOSE || t === LOOSE || isSmall.has(s) || isSmall.has(t)) continue;
-    const [a, b] = s < t ? [s, t] : [t, s];
-    const p = pairs.get(`${a}>${b}`) ?? { a, b, w: 0, fwd: 0 };
-    p.w += l.calls.length;
-    if (s === a) p.fwd += l.calls.length;
-    pairs.set(`${a}>${b}`, p);
-  }
-  // the layout follows the strongest calls only, the two heaviest of each part; fewer lines make shallower, calmer layers
-  const kept = new Map<string, number>();
-  const backbone = new Set<string>();
-  for (const [id, p] of [...pairs].sort(([, p], [, q]) => q.w - p.w || (p.a + p.b).localeCompare(q.a + q.b))) {
-    if ((kept.get(p.a) ?? 0) >= BACKBONE && (kept.get(p.b) ?? 0) >= BACKBONE) continue;
-    kept.set(p.a, (kept.get(p.a) ?? 0) + 1);
-    kept.set(p.b, (kept.get(p.b) ?? 0) + 1);
-    backbone.add(id);
-  }
-  const linked = new Set([...pairs].filter(([id]) => backbone.has(id)).flatMap(([, p]) => [p.a, p.b]));
-  const wired = top.filter((n) => linked.has(n.id));
-  const alone = top.filter((n) => !linked.has(n.id) && n.id !== LOOSE && !isSmall.has(n.id));
+  // The parts stand in the order the change is read in: rows of three, left to right, then the row below.
+  // Three across fits beside the open panel on a laptop at a size that can be read; four ran under the panel.
+  // An open part takes the room it needs.
+  const main = top.filter((n) => n.id !== LOOSE && !isSmall.has(n.id));
   const rest = top.find((n) => n.id === LOOSE);
-
   const at = new Map<string, Pt>();
-  const bends = new Map<string, { from: string; pts: Pt[] }>();
-  // each group of parts that call each other is laid out alone: callers at the left, what they share at the right
-  const root = new Map<string, string>(wired.map((n) => [n.id, n.id]));
-  const find = (x: string): string => (root.get(x) === x ? x : find(root.get(x)!));
-  for (const [id, p] of pairs) if (backbone.has(id)) root.set(find(p.a), find(p.b));
-  const groups = [...new Set(wired.map((n) => find(n.id)))].map((r) => wired.filter((n) => find(n.id) === r));
-  const laids = await Promise.all(
-    groups.map(
-      (g) =>
-        engine(spare).layout({
-          id: "root",
-          layoutOptions: {
-            "elk.algorithm": "layered",
-            "elk.direction": "RIGHT",
-            "elk.edgeRouting": "POLYLINE",
-            "elk.json.edgeCoords": "ROOT",
-            "elk.layered.spacing.nodeNodeBetweenLayers": "110",
-            "elk.layered.spacing.edgeNodeBetweenLayers": "30",
-            "elk.spacing.nodeNode": "28",
-            "elk.spacing.edgeNode": "24",
-            "elk.layered.cycleBreaking.strategy": "GREEDY",
-            "elk.layered.layering.strategy": "NETWORK_SIMPLEX",
-            "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
-            "elk.layered.thoroughness": "30",
-            "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
-            "elk.layered.nodePlacement.favorStraightEdges": "true",
-          },
-          children: g.map((n) => ({ id: n.id, ...dims(n) })),
-          edges: [...pairs]
-            .filter(([id, p]) => backbone.has(id) && find(p.a) === find(g[0].id))
-            .map(([, p]) => p)
-            .map((p) => ({ id: `${p.a}>${p.b}`, ...(p.fwd * 2 >= p.w ? { sources: [p.a], targets: [p.b] } : { sources: [p.b], targets: [p.a] }) })),
-        }) as unknown as Promise<Laid>,
-    ),
-  );
   const GAP = 56;
-  // the group that holds the first part comes first, as the panel lists them: the biggest part of a change, the first part of a plan.
-  // Then rows up to a width that makes the picture screen-shaped
-  const rank = new Map(top.map((n, i) => [n.id, i]));
-  const lead = (l: Laid) => Math.min(...(l.children ?? []).map((c) => rank.get(c.id) ?? top.length));
-  laids.sort((p, q) => lead(p) - lead(q));
-  const area = laids.reduce((t, l) => t + (l.width + GAP) * (l.height + GAP), 0);
-  const maxW = Math.max(...laids.map((l) => l.width), Math.sqrt(area * 1.6));
-  let [x, y, rowH, right] = [0, 0, 0, 0];
-  for (const l of laids) {
-    if (x > 0 && x + l.width > maxW) [x, y, rowH] = [0, y + rowH + GAP, 0];
-    for (const c of l.children ?? []) at.set(c.id, { x: c.x + x, y: c.y + y });
-    for (const e of l.edges ?? []) {
-      const sec = e.sections?.[0];
-      if (sec) bends.set(e.id, { from: (e as { sources?: string[] }).sources?.[0] ?? "", pts: (sec.bendPoints ?? []).map((q) => ({ x: q.x + x, y: q.y + y })) });
-    }
-    right = Math.max(right, x + l.width);
-    x += l.width + GAP;
-    rowH = Math.max(rowH, l.height);
-  }
-  const bottom = laids.length ? y + rowH : 0;
-
-  // the rest in rows as wide as the layered part, or as a screen when that is narrow
-  // three across fits beside the open panel on a laptop at a size that can be read; four ran under the panel
-  const wide = Math.max(right, 3 * (PART_W + GAP));
-  [x, y, rowH] = [0, wired.length ? bottom + 70 : 0, 0];
-  const row = (n: VNode) => {
+  // between two cards of a row there is room for the words on the line that joins them
+  const GAP_X = 104;
+  const wide = 3 * PART_W + 2 * GAP_X;
+  const rowOf = new Map<string, number>();
+  let [x, y, rowH, rows] = [0, 0, 0, 0];
+  const row = (n: VNode, gap = GAP_X) => {
     const d = dims(n);
-    if (x > 0 && x + d.width > wide) [x, y, rowH] = [0, y + rowH + GAP, 0];
+    if (x > 0 && x + d.width > wide) [x, y, rowH, rows] = [0, y + rowH + GAP, 0, rows + 1];
     at.set(n.id, { x, y });
-    x += d.width + GAP;
+    rowOf.set(n.id, rows);
+    x += d.width + gap;
     rowH = Math.max(rowH, d.height);
   };
-  alone.sort((p, q) => dims(q).width * dims(q).height - dims(p).width * dims(p).height).forEach(row);
-  // the parts come biggest first: the block that holds the first of them is drawn at the top, so the eye lands on it
-  const head = top.find((n) => n.id !== LOOSE && !isSmall.has(n.id));
-  if (wired.length && alone.length && head && !linked.has(head.id)) {
-    const start = bottom + 70;
-    const down = y + rowH - start + 70;
-    for (const n of alone) at.set(n.id, { x: at.get(n.id)!.x, y: at.get(n.id)!.y - start });
-    for (const n of wired) at.set(n.id, { x: at.get(n.id)!.x, y: at.get(n.id)!.y + down });
-    for (const b of bends.values()) b.pts = b.pts.map((q) => ({ x: q.x, y: q.y + down }));
-    y = down + bottom - rowH;
-  }
+  main.forEach((n) => row(n));
+  // where each row of parts ends, for the lines that run in the gap under it
+  const rowEnd = new Map<number, number>();
+  for (const n of main) rowEnd.set(rowOf.get(n.id)!, Math.max(rowEnd.get(rowOf.get(n.id)!) ?? 0, at.get(n.id)!.y + dims(n).height));
+  // each part and the one read after it
+  const path = main.slice(1).map((n, i): [string, string] => [main[i].id, n.id]);
+  const next = new Set(path.map(([p, q]) => pairKey(p, q)));
   // the smaller parts: a compact grid under the picture, a heading for the lot and one for each folder, the most changed folder first
   const headings: NonNullable<Placed["headings"]> = [];
   if (smalls.length) {
     const folders = new Map<string, VNode[]>();
     for (const n of smalls) (folders.get(n.folder ?? "other") ?? folders.set(n.folder ?? "other", []).get(n.folder ?? "other")!).push(n);
     const order = [...folders].sort((p, q) => q[1].length - p[1].length || p[0].localeCompare(q[0]));
-    y += alone.length || wired.length ? rowH + 90 : 0;
+    y += main.length ? rowH + 90 : 0;
     const all = smalls.find((n) => n.smallTotal)?.smallTotal ?? smalls.length;
     headings.push({
       x: 0,
@@ -681,7 +608,7 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
     y -= 22;
   }
   if (rest) {
-    [x, y] = [0, y + (alone.length || smalls.length ? (smalls.length ? 60 : rowH + 70) : 0)];
+    [x, y] = [0, y + (main.length || smalls.length ? (smalls.length ? 60 : rowH + 70) : 0)];
     row(rest);
   }
 
@@ -704,14 +631,17 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
   const where = absolute(boxes);
 
   // the arrows between parts: ports along the side of a box, in the order of where the other end is
-  type Plan = { a: Arrow; s: Side; t: Side; fwd: boolean };
+  type Plan = { a: Arrow; s: Side; t: Side; fwd: boolean; gutter?: number };
   const plans: Plan[] = [];
   for (const a of every) {
     if (routes[a.id] || !where[a.s] || !where[a.t]) continue;
     const [rs, rt] = [where[a.s], where[a.t]];
     const [hs, ht] = [home.get(a.s), home.get(a.t)];
     const wide = hs !== LOOSE && ht !== LOOSE;
-    if (wide && rs.x + rs.w + 20 <= rt.x) plans.push({ a, s: "r", t: "l", fwd: true });
+    // a part and the one read after it, a row apart: the line runs through the gap between the two rows
+    const wrap = !!hs && !!ht && next.has(pairKey(hs, ht)) && rowOf.get(hs) !== rowOf.get(ht) && hs === a.s && ht === a.t;
+    if (wrap) plans.push(rt.y > rs.y ? { a, s: "b", t: "t", fwd: false, gutter: rt.y - GAP / 2 } : { a, s: "t", t: "b", fwd: false, gutter: rs.y - GAP / 2 });
+    else if (wide && rs.x + rs.w + 20 <= rt.x) plans.push({ a, s: "r", t: "l", fwd: true });
     else if (rt.x + rt.w + 20 <= rs.x) plans.push({ a, s: "l", t: "r", fwd: false });
     else if (rt.y + rt.h / 2 >= rs.y + rs.h / 2) plans.push({ a, s: "b", t: "t", fwd: false });
     else plans.push({ a, s: "t", t: "b", fwd: false });
@@ -743,31 +673,68 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
     leaf,
     plans.filter((p) => home.get(p.a.s) !== p.a.s || home.get(p.a.t) !== p.a.t).map((p) => ({ id: p.a.id, s: p.a.s, t: p.a.t })),
   );
+  // between two parts that are not read one after the other the arrow goes round the cards between them; it is drawn with the pointer on a card
+  const cards = Object.fromEntries(main.filter((n) => !n.open && where[n.id]).map((n) => [n.id, where[n.id]]));
+  const far = routeAround(
+    cards,
+    plans.filter((p) => !p.gutter && cards[p.a.s] && cards[p.a.t] && !(next.has(pairKey(p.a.s, p.a.t)) && rowOf.get(p.a.s) === rowOf.get(p.a.t))).map((p) => ({ id: p.a.id, s: p.a.s, t: p.a.t })),
+  );
+  // Between two cards that stand far apart the arrow keeps to the gaps: out below its card, along the gap between two
+  // rows to the left edge of the picture, down or up that edge, and in through the gap above the card it goes to.
+  // It crosses no card, and it is drawn only with the pointer on one of its two cards.
+  const shut = new Set(top.filter((n) => !n.open).map((n) => n.id));
+  const gapOf = (id: string): [number, number] => {
+    const r = where[id];
+    if (isSmall.has(id)) return [r.y - 7, r.y + r.h + 7];
+    if (id === LOOSE) return [r.y - 20, r.y + r.h + 20];
+    return [r.y - GAP / 2, (rowEnd.get(rowOf.get(id) ?? -1) ?? r.y + r.h) + GAP / 2];
+  };
+  let lanes = 0;
+  const edge = (s: Rect, t: Rect, sid: string, tid: string): Pt[] => {
+    const hx = -20 - (lanes++ % 6) * 5;
+    const out: Pt[] =
+      s.x < 1
+        ? [
+            { x: s.x, y: s.y + s.h / 2 },
+            { x: hx, y: s.y + s.h / 2 },
+          ]
+        : [
+            { x: s.x + s.w / 2, y: s.y + s.h },
+            { x: s.x + s.w / 2, y: gapOf(sid)[1] },
+            { x: hx, y: gapOf(sid)[1] },
+          ];
+    const into: Pt[] =
+      t.x < 1
+        ? [
+            { x: hx, y: t.y + t.h / 2 },
+            { x: t.x, y: t.y + t.h / 2 },
+          ]
+        : [
+            { x: hx, y: gapOf(tid)[0] },
+            { x: t.x + t.w / 2, y: gapOf(tid)[0] },
+            { x: t.x + t.w / 2, y: t.y },
+          ];
+    return [...out, ...into];
+  };
   for (const plan of plans) {
     const [p0, p1] = [port(plan, "s"), port(plan, "t")];
+    const [rs, rt] = [where[plan.a.s], where[plan.a.t]];
+    // two cards side by side in one row need no way round
+    const beside = Math.abs(rs.y + rs.h / 2 - rt.y - rt.h / 2) < Math.max(rs.h, rt.h) / 2 && Math.max(rs.x, rt.x) - Math.min(rs.x + rs.w, rt.x + rt.w) < GAP_X + 30;
     let pts: Pt[];
-    const pair = (() => {
-      const [s, t] = [home.get(plan.a.s)!, home.get(plan.a.t)!];
-      const [a, b] = s < t ? [s, t] : [t, s];
-      return bends.get(`${a}>${b}`);
-    })();
+    let kept = false;
     if (inner.has(plan.a.id)) pts = inner.get(plan.a.id)!;
-    else if (plan.fwd) {
-      // the bends the layout engine found run clear of the boxes between; they are read from the source to the target
-      const mid = pair ? (pair.from === home.get(plan.a.s) ? pair.pts : [...pair.pts].reverse()) : [];
-      pts = [p0, { x: p0.x + 26, y: p0.y }, ...mid, { x: p1.x - 26, y: p1.y }, p1];
-      if (!mid.length) {
-        const mx = (p0.x + p1.x) / 2;
-        pts = [p0, { x: mx, y: p0.y }, { x: mx, y: p1.y }, p1];
-      }
-    } else if (plan.s === "l" || plan.s === "r") {
+    else if (far.has(plan.a.id)) pts = far.get(plan.a.id)!;
+    else if (plan.gutter === undefined && shut.has(plan.a.s) && shut.has(plan.a.t) && !beside) [pts, kept] = [edge(rs, rt, plan.a.s, plan.a.t), true];
+    else if (plan.gutter !== undefined) pts = [p0, { x: p0.x, y: plan.gutter }, { x: p1.x, y: plan.gutter }, p1];
+    else if (plan.s === "l" || plan.s === "r") {
       const mx = (p0.x + p1.x) / 2;
       pts = [p0, { x: mx, y: p0.y }, { x: mx, y: p1.y }, p1];
     } else {
       const my = (p0.y + p1.y) / 2;
       pts = [p0, { x: p0.x, y: my }, { x: p1.x, y: my }, p1];
     }
-    const route: Route = { points: pts, round: inner.has(plan.a.id) ? 10 : 40 };
+    const route: Route = { points: pts, round: inner.has(plan.a.id) || far.has(plan.a.id) || kept ? 10 : plan.gutter !== undefined ? 14 : 40 };
     const words = arrowWords(plan.a);
     if (words) {
       const w = labelWidth(words);
@@ -785,8 +752,9 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
     }
     routes[plan.a.id] = route;
   }
-  const restIds = new Set(every.filter((a) => routes[a.id] && backbone.has(pairKey(home.get(a.s), home.get(a.t))) && home.get(a.s) !== home.get(a.t)).map((a) => a.id));
-  return { boxes, routes, open, plain, rest: restIds, headings };
+  // at rest the picture shows one line: from each part to the part read after it
+  const restIds = new Set(every.filter((a) => routes[a.id] && next.has(pairKey(home.get(a.s), home.get(a.t)))).map((a) => a.id));
+  return { boxes, routes, open, plain, rest: restIds, headings, path };
 }
 
 /** Every box with its place on the whole map, not inside its parent. */

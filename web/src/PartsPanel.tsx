@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Bot, Layers, PackageOpen } from "lucide-react";
+import { Bot, Check, PackageOpen, Play } from "lucide-react";
 import { Crumbs, FnRow, Paged, ROOT, Row, n, type Props } from "./common";
 import { NO_AGENT } from "./lens";
 import { builtWords, fnById, partArrows, partsOf, type Part } from "./parts";
 import { things } from "./model";
 import { FlowRow } from "./FlowPanel";
+import { partDone, tourLeft } from "./nav";
 import type { Data, View } from "./types";
 
 /** Where a part is opened: its flow, or the separate edits. */
@@ -72,17 +73,20 @@ export function PartCounts({ p }: { p: Pick<Part, "added" | "changed" | "removed
 }
 
 /** One part in a list, with the same title and numbers as its box on the map. */
-export function PartCard({ p, go }: { p: Part; go: Props["go"] }) {
+export function PartCard({ p, done, go }: { p: Part; done?: boolean; go: Props["go"] }) {
   const k = p.fns.filter((f) => f.index >= 0 && !f.docs).length;
   return (
     <button className="card part-card" onClick={() => go(partView(p))}>
-      {p.by === "agent" ? (
-        <Bot size={15} aria-label={p.built ? "from the plan" : "written by the agent, not checked"} />
-      ) : p.by === "loose" ? (
-        <PackageOpen size={15} aria-hidden="true" />
-      ) : (
-        <Layers size={15} aria-hidden="true" />
-      )}
+      {done ? (
+        <span className="part-n done" role="img" aria-label={p.n ? `Part ${p.n}, gone through` : "Gone through"} title="You opened every change here">
+          <Check size={12} strokeWidth={3} aria-hidden="true" />
+        </span>
+      ) : p.n ? (
+        <span className="part-n" title={`Part ${p.n} in reading order`}>
+          {p.n.toLocaleString()}
+        </span>
+      ) : null}
+      {p.by === "agent" ? <Bot size={15} aria-label={p.built ? "from the plan" : "written by the agent, not checked"} /> : p.by === "loose" ? <PackageOpen size={15} aria-hidden="true" /> : null}
       <span className="card-main">
         <b>{p.title}</b>
         {p.starts && <span className="mut small one-line">{p.starts}</span>}
@@ -106,28 +110,49 @@ export function PartCard({ p, go }: { p: Part; go: Props["go"] }) {
 }
 
 /** The parts, in the order the map draws them. The ones the agent says are mechanical are folded at the bottom. */
-export function PartsList({ data, agent, go }: { data: Data; agent: boolean; go: Props["go"] }) {
+export function PartsList({ data, agent, seen, mode, go }: { data: Data; agent: boolean; seen: Set<string>; mode: Props["mode"]; go: Props["go"] }) {
   const parts = partsOf(data, agent);
   const [extra, setExtra] = useState(0);
   if (!parts) return null;
+  // a plan is answered, not ticked
+  const ticks = !(data.plan && !data.built);
+  const done = new Set(ticks ? parts.list.filter((p) => partDone(p, seen)) : []);
+  const numbered = parts.list.filter((p) => p.n > 0);
+  const left = ticks ? tourLeft(data, agent, seen, mode) : null;
+  const [from, first] = [left?.part, left?.view];
+  const all = parts.list.every((p) => done.has(p));
   const main = parts.list.filter((p) => !p.skim);
   const skim = parts.list.filter((p) => p.skim);
   // the map has every part; the list beside it starts with the first ones, so the panel is not screens long
-  const first = data.plan && !data.built ? 12 : 8;
+  const head = data.plan && !data.built ? 12 : 8;
   // a very large change has thousands of parts: the list grows a screenful or two at a time, never all at once
   const STEP = 50;
-  const shown = main.length <= first + 2 ? main : main.slice(0, first + extra);
-  const left = main.length - shown.length;
+  const shown = main.length <= head + 2 ? main : main.slice(0, head + extra);
+  const more = main.length - shown.length;
   return (
     <>
+      {ticks && (
+        <div className="tour-start">
+          {first ? (
+            <button className="btn primary" onClick={() => go(first)} title="Next (n) then goes through every change, part after part">
+              <Play size={13} aria-hidden="true" /> {!done.size ? "Start" : from!.n ? `Go on with part ${from!.n.toLocaleString()}` : "Go on with the separate edits"}
+            </button>
+          ) : null}
+          <span className="mut small">
+            {done.size
+              ? `${numbered.filter((p) => done.has(p)).length.toLocaleString()} of ${numbered.length.toLocaleString()} parts gone through${first ? "" : all ? ": every change was opened" : `. What is left is not in ${mode === "before" ? "Before" : "Now"}`}.`
+              : "Start at part 1; Next goes on to the part after, to the last change."}
+          </span>
+        </div>
+      )}
       <div className="cards">
         {shown.map((p) => (
-          <PartCard key={p.id} p={p} go={go} />
+          <PartCard key={p.id} p={p} done={done.has(p)} go={go} />
         ))}
       </div>
       {shown.length < main.length && (
         <button className="more" onClick={() => setExtra(extra + STEP)}>
-          {left <= STEP ? `Show the other ${left} part${left === 1 ? "" : "s"}` : `Show ${STEP} more of the other ${left.toLocaleString()} parts`}
+          {more <= STEP ? `Show the other ${more} part${more === 1 ? "" : "s"}` : `Show ${STEP} more of the other ${more.toLocaleString()} parts`}
         </button>
       )}
       {skim.length > 0 && (
@@ -137,7 +162,7 @@ export function PartsList({ data, agent, go }: { data: Data; agent: boolean; go:
           </summary>
           <div className="cards">
             {skim.map((p) => (
-              <PartCard key={p.id} p={p} go={go} />
+              <PartCard key={p.id} p={p} done={done.has(p)} go={go} />
             ))}
           </div>
         </details>

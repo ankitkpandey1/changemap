@@ -1,6 +1,6 @@
 import { BY_PART, LOOSE, NO_AGENT, lensIds, type Lens } from "./lens";
 import { allCalls, classesOf, classOf, clsId, fnId, isFn, isPkg, isCls, packages, parseCls, parseFn, pkgId, rep, reveal } from "./model";
-import { fnById, partFor, partsOf } from "./parts";
+import { fnById, partFor, partsOf, type Part, type Parts } from "./parts";
 import { searchHits } from "./Panel";
 import { builtSets } from "./plan";
 import { decodeKey, encodeKey, idOf, stable } from "./watch";
@@ -306,6 +306,138 @@ export function stepFrom(data: Data, view: View, mode: Mode, dir: 1 | -1): View 
   const at = view.stop ? list.findIndex((w) => w.stop.side === view.stop!.side && w.stop.n === view.stop!.n) : -1;
   const to = at < 0 ? (dir > 0 ? 0 : list.length - 1) : at + dir;
   return list[to] ? { kind: "flow", index: view.index, stop: list[to].stop } : null;
+}
+
+/** One change in the order the whole change is read in, and the part that draws it. */
+export interface TourStop {
+  part: Part;
+  mod: string;
+  fn: string;
+  index: number;
+}
+
+interface Tour {
+  parts: Parts;
+  /** every change once, part after part */
+  stops: TourStop[];
+  /** where a change is in `stops`, by module id and name */
+  at: Map<string, number>;
+  /** where the changes of a part begin, and how many it has */
+  span: Map<Part, [number, number]>;
+  byFlow: Map<number, Part>;
+}
+
+const tours = new WeakMap<Parts, Tour>();
+
+/** The whole change as one walk: the parts in their reading order, and in each its own changes. Null when the data has no parts. */
+export function tourOf(data: Data, agent: boolean): Tour | null {
+  const parts = partsOf(data, agent);
+  if (!parts) return null;
+  let t = tours.get(parts);
+  if (!t) {
+    const stops: TourStop[] = [];
+    const span = new Map<Part, [number, number]>();
+    for (const p of parts.list) {
+      const own = p.fns.filter((f) => f.index >= 0 && !f.docs);
+      span.set(p, [stops.length, own.length]);
+      for (const f of own) stops.push({ part: p, mod: f.mod, fn: f.name, index: f.index });
+    }
+    t = { parts, stops, span, at: new Map(stops.map((s, i) => [`${s.mod}\0${s.fn}`, i])), byFlow: new Map(parts.list.flatMap((p) => (p.flow === null ? [] : [[p.flow, p] as [number, Part]]))) };
+    tours.set(parts, t);
+  }
+  return t;
+}
+
+/** True when the reader has opened every change of a part. */
+export function partDone(p: Part, seen: Set<string>): boolean {
+  const own = p.fns.filter((f) => f.index >= 0 && !f.docs);
+  return own.length > 0 && own.every((f) => seen.has(fnId(f.mod, f.name)));
+}
+
+/** The view that shows one change of the walk, on the side the mode shows; null when it is not there on that side. */
+function stopView(data: Data, s: TourStop, mode: Mode): View | null {
+  if (s.part.flow === null) {
+    const kind = data.mods[s.mod].fns[s.index].kind;
+    return (mode === "before" && kind === "new") || (mode === "now" && kind === "gone") ? null : { kind: "fn", id: s.mod, index: s.index };
+  }
+  const f = data.flows![s.part.flow];
+  const on = (side: "before" | "now"): Stop | null => {
+    const i = f[side].findIndex((x) => x.m === s.mod && x.fn === s.fn);
+    return i >= 0 ? { side, n: i + 1 } : null;
+  };
+  const stop = mode === "before" ? on("before") : mode === "now" ? on("now") : (on("now") ?? on("before"));
+  return stop ? { kind: "flow", index: s.part.flow, stop } : null;
+}
+
+/** The first change of the walk that the reader has not opened and that the mode shows, with its part. Null when none is left on this side. */
+export function tourLeft(data: Data, agent: boolean, seen: Set<string>, mode: Mode): { part: Part; view: View } | null {
+  const t = tourOf(data, agent);
+  for (const s of t?.stops ?? []) {
+    if (seen.has(fnId(s.mod, s.fn))) continue;
+    const view = stopView(data, s, mode);
+    if (view) return { part: s.part, view };
+  }
+  return null;
+}
+
+/** Where a view is in the walk: its part, and which change of all it is. */
+export function tourAt(data: Data, agent: boolean, view: View): { part: Part | null; parts: number; change: number | null; total: number } | null {
+  const t = tourOf(data, agent);
+  if (!t) return null;
+  const out = (part: Part | null, k: number | undefined) => ({ part, parts: t.parts.list.filter((p) => p.n > 0).length, change: k === undefined ? null : k + 1, total: t.stops.length });
+  if (view.kind === "fn") {
+    const k = t.at.get(`${view.id}\0${data.mods[view.id]?.fns[view.index]?.name}`);
+    return out(k === undefined ? null : t.stops[k].part, k);
+  }
+  if (view.kind === "loose") return out(t.parts.list.find((p) => p.flow === null) ?? null, undefined);
+  if (view.kind !== "flow") return null;
+  const part = t.byFlow.get(view.index) ?? null;
+  const step = view.stop ? data.flows![view.index][view.stop.side][view.stop.n - 1] : null;
+  const k = step?.m ? t.at.get(`${step.m}\0${step.fn}`) : undefined;
+  // a step that another part draws keeps its own number in the walk
+  return part || k !== undefined ? out(part, k) : null;
+}
+
+/**
+ * Where Next (1) or Previous (-1) goes from a view when the whole change is read in one go: the next change of the
+ * part, and after its last one the first change of the part after it. An entry flow, which is no part, is walked
+ * as before and ends at its last step. Null at either end of the change.
+ */
+export function tourStep(data: Data, agent: boolean, view: View, mode: Mode, dir: 1 | -1): View | null {
+  const t = tourOf(data, agent);
+  if (!t) return stepFrom(data, view, mode, dir);
+  // from the page of a part: Next is its first change, Previous the last change of the part before
+  const edge = (p: Part) => (dir > 0 ? t.span.get(p)![0] - 1 : t.span.get(p)![0]);
+  let i: number;
+  if (view.kind === "overview") {
+    if (dir < 0) return null;
+    i = -1;
+  } else if (view.kind === "loose") {
+    const p = t.parts.list.find((x) => x.flow === null);
+    if (!p) return null;
+    i = edge(p);
+  } else if (view.kind === "fn") {
+    const k = t.at.get(`${view.id}\0${data.mods[view.id]?.fns[view.index]?.name}`);
+    if (k === undefined) return null;
+    i = k;
+  } else if (view.kind === "flow") {
+    const part = t.byFlow.get(view.index);
+    const step = view.stop ? data.flows![view.index][view.stop.side][view.stop.n - 1] : null;
+    const k = step?.m ? t.at.get(`${step.m}\0${step.fn}`) : undefined;
+    if (part && !view.stop) i = edge(part);
+    else if (part && k !== undefined && t.stops[k].part === part) i = k;
+    else {
+      // a step that is not one of this part's own changes: the flow is walked as before, and at its end the walk goes on with the part after
+      const within = stepFrom(data, view, mode, dir);
+      if (within || !part) return within;
+      i = dir > 0 ? t.span.get(part)![0] + t.span.get(part)![1] - 1 : t.span.get(part)![0];
+    }
+  } else return null;
+  for (let j = i + dir; j >= 0 && j < t.stops.length; j += dir) {
+    const to = stopView(data, t.stops[j], mode);
+    if (to) return to;
+  }
+  return null;
 }
 
 /** The folder picture opens to the level where its boxes can be read: a lone package is opened, and so are small ones while there is room. */

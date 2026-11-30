@@ -16,10 +16,11 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { Bot, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CirclePlus, CircleX, Eye, Flag, Undo2, Variable } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CirclePlus, CircleX, Eye, Flag, Undo2, Variable } from "lucide-react";
 import { absolute, arrowWords, BEND, elbow, HEAD, type Placed, type Pt } from "./layout";
 import { BY_PART, LOOSE, NO_AGENT } from "./lens";
 import { builtWords, partsOf } from "./parts";
+import { partDone } from "./nav";
 import { arrows, boxName, classesOf, clsStatus, drawnIn, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, things, tree, valueOf, type VNode } from "./model";
 import type { Mark } from "./watch";
 import { WORD, type Data, type Mod, type Mode, type Status, type Verdict } from "./types";
@@ -55,7 +56,19 @@ export interface Badge {
 }
 
 /** What a part says about itself on the picture by part. */
-type PartCard = { agent: boolean; planned: boolean; skim: boolean; loose: boolean; small: boolean; count: string; lines: [number, number] | null; more: string; built?: string };
+type PartCard = {
+  n: number;
+  done: boolean;
+  agent: boolean;
+  planned: boolean;
+  skim: boolean;
+  loose: boolean;
+  small: boolean;
+  count: string;
+  lines: [number, number] | null;
+  more: string;
+  built?: string;
+};
 
 type BoxData = {
   kind: "part" | "pkg" | "mod" | "cls" | "fn";
@@ -114,6 +127,25 @@ function Marks({ d }: { d: BoxData }) {
       {d.flagged && <Flag size={13} className="flagged" aria-label="flagged" />}
       {d.mark && <i className={`fresh-dot ${d.mark}`} role="img" aria-label={MARK_SAY[d.mark]} title={MARK_SAY[d.mark]} />}
     </>
+  );
+}
+
+/** A part's place in the order the change is read in; a tick when every change of it was opened. */
+function PartNo({ c }: { c: PartCard }) {
+  if (!c.n && !c.done) return null;
+  return c.done ? (
+    <span
+      className="part-n done"
+      role="img"
+      aria-label={c.n ? `Part ${c.n}, gone through` : "Gone through"}
+      title={c.n ? `Part ${c.n}: you opened every change of it` : "You opened every change here"}
+    >
+      <Check size={12} strokeWidth={3} aria-hidden="true" />
+    </span>
+  ) : (
+    <span className="part-n" title={`Part ${c.n} in reading order`}>
+      {c.n.toLocaleString()}
+    </span>
   );
 }
 
@@ -214,6 +246,7 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
       <div className={`box nopan ${cls} small`} title={d.label} onPointerDown={grab}>
         {handles}
         <span className="box-top">
+          <PartNo c={c} />
           <span className="box-name part-name">{d.label}</span>
         </span>
         <span className="part-foot">
@@ -233,9 +266,9 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
       <div className={`box nopan ${cls}${c.skim ? " skim" : ""}${longFoot(d) ? " long-foot" : ""}`} title={d.label} onPointerDown={grab}>
         {handles}
         <span className="box-top">
-          <ChevronRight size={14} aria-hidden="true" className="chev" />
+          <PartNo c={c} />
           <span className="box-name part-name">{d.label}</span>
-          <Marks d={d} />
+          <Marks d={{ ...d, seen: false }} />
         </span>
         <span className="box-line">
           {c.agent && !c.planned && (
@@ -405,6 +438,21 @@ function middle(pts: Pt[]): Pt {
   let best = 0;
   for (let i = 1; i < pts.length - 1; i++) if (Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y) > Math.hypot(pts[best + 1].x - pts[best].x, pts[best + 1].y - pts[best].y)) best = i;
   return { x: (pts[best].x + pts[best + 1].x) / 2, y: (pts[best].y + pts[best + 1].y) / 2 };
+}
+
+/** The line from a part to the part read after it: straight across in a row, and through the gap above the next row. */
+function nextLine(a: Rect, b: Rect): Pt[] {
+  if (b.y >= a.y + a.h + 16 && b.x < a.x + a.w) {
+    const gy = b.y - Math.min(28, (b.y - a.y - a.h) / 2);
+    const [sx, tx] = [a.x + a.w / 2, b.x + b.w / 2];
+    return [
+      { x: sx, y: a.y + a.h },
+      { x: sx, y: gy },
+      { x: tx, y: gy },
+      { x: tx, y: b.y },
+    ];
+  }
+  return elbow(a, b);
 }
 
 /** The size of an arrowhead for a line this thick. The head is drawn in units of the line, so a thick line gets a smaller number and the same head. */
@@ -651,6 +699,9 @@ export function MapView({
           removed: p.removed,
           changed: p.changed,
           part: {
+            n: p.n,
+            // a plan is answered, not ticked: there the answers say what is left
+            done: !(plan && !data.built) && partDone(p, seen),
             agent: p.by === "agent",
             planned: plan && !data.built,
             skim: p.skim,
@@ -904,6 +955,31 @@ export function MapView({
         style: { stroke: "var(--claim)", strokeWidth: 2.4, strokeDasharray: "2 7", strokeLinecap: "round" },
         markerEnd: { type: MarkerType.ArrowClosed, color: "var(--claim)", width: 16, height: 16 },
       }));
+    // By part: where no call joins a part and the part read after it, a faint dotted line says only "this one is next".
+    const pk = (a: string, b: string) => (a < b ? `${a}>${b}` : `${b}>${a}`);
+    const joined = new Set(
+      partsLens && layout.path
+        ? arrows(data, open, mode)
+            .filter((a) => layout.routes[a.id] && rest.has(a.id) && boxes[a.s] && boxes[a.t])
+            .map((a) => pk(topOf(layout, a.s), topOf(layout, a.t)))
+        : [],
+    );
+    const order: Edge[] = (partsLens ? (layout.path ?? []) : [])
+      .filter(([a, b]) => boxes[a] && boxes[b] && !joined.has(pk(a, b)))
+      .map(([a, b]): Edge => ({
+        id: `order:${a}>${b}`,
+        ariaLabel: `${boxName(data, b)} is read after ${boxName(data, a)}. The code shows no call between them.`,
+        type: "route",
+        source: a,
+        target: b,
+        zIndex: 1,
+        selectable: false,
+        focusable: false,
+        data: { path: rounded(nextLine(boxes[a], boxes[b]), 14), color: "var(--mut)" },
+        className: "arrow a-order",
+        style: { stroke: "var(--mut)", strokeWidth: 1.6, strokeDasharray: "1 7", strokeLinecap: "round" },
+        markerEnd: { type: MarkerType.Arrow, color: "var(--mut)", width: 13, height: 13, strokeWidth: 1.4 },
+      }));
     // Where an arrow runs. One the layout placed keeps its line; when a box at an end of it was dragged, the line
     // moves with the boxes if both ends moved alike, else it is drawn again from one box to the other.
     const shift = (id: string) => (boxes[id] && base[id] ? { x: boxes[id].x - base[id].x, y: boxes[id].y - base[id].y } : { x: 0, y: 0 });
@@ -1009,6 +1085,7 @@ export function MapView({
           };
         }),
       ...claimed,
+      ...order,
     ];
   }, [data, layout, boxes, base, moved, open, mode, focus, picked, lit, inside, plan, arrowVerdicts, calm, hover, trail, claims, hidden, around, wayRoutes, partsLens, rest, hot]);
 
@@ -1122,7 +1199,7 @@ export function MapView({
           if (el.classList.contains("react-flow__node")) onBox(el.dataset.id!);
           else onArrow(el.dataset.id!);
         }}
-        onEdgeClick={(_, e) => onArrow(e.id)}
+        onEdgeClick={(_, e) => !e.id.startsWith("order:") && onArrow(e.id)}
         onPaneClick={onNothing}
       >
         <Background gap={24} size={1} color="var(--dots)" />

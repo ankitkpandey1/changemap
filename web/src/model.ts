@@ -545,11 +545,6 @@ export function reveal(data: Data, modId: string, fn: string | boolean): string[
   return [...(g ? [pkgId(g)] : []), ...(fn ? [modId] : []), ...(c && classesOf(data, modId).has(c) ? [clsId(modId, c)] : [])];
 }
 
-/** Every function worth reading, in the order Previous and Next walk through them. */
-export function changedFns(data: Data): { id: string; index: number }[] {
-  return Object.entries(data.mods).flatMap(([id, m]) => m.fns.flatMap((f, index) => (f.docs_only ? [] : [{ id, index }])));
-}
-
 /** What a closed package shows: the status that dominates inside it. */
 export function pkgStatus(mods: Mod[]): Status {
   const all = (s: Status) => mods.every((m) => m.status === s);

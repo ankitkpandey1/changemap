@@ -11,7 +11,7 @@ import { KeyHelp } from "./KeyHelp";
 import { LiveLine } from "./LiveLine";
 import { MapView, type Badge } from "./MapView";
 import { arrows, clsId, fnId, fnsOf, hasVars, isCls, isFn, isPkg, parseCls, parseFn, pkgId, rep, reveal } from "./model";
-import { defaultPins, flowSteps, fnOfView, focusOf, fromHash, likelyOpens, needs, stepFrom, stopsOf, toHash, type Loc } from "./nav";
+import { defaultPins, flowSteps, fnOfView, focusOf, fromHash, likelyOpens, needs, stopsOf, toHash, tourStep, type Loc } from "./nav";
 import { Panel } from "./Panel";
 import { SendBar } from "./PlanSummary";
 import { addFresh, carry, carryView, clearMark, decodeKey, encodeKey, marks, type Link, type Mark } from "./watch";
@@ -261,7 +261,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
         if (loc.view.kind !== "overview") go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
         else go({ mode: loc.mode, view: { kind: "overview" } });
       } else if ((e.key === "n" || e.key === "p") && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const to = stepFrom(data, loc.view, loc.mode, e.key === "n" ? 1 : -1);
+        const to = tourStep(data, lens.agent, loc.view, loc.mode, e.key === "n" ? 1 : -1);
         if (to) go({ mode: loc.mode, view: to, panel: true });
       } else if (asking && KEYS[e.key] && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey) {
         // the answer keys press the buttons of the open panel, so a key and a click do the same
@@ -438,11 +438,12 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   }, [data, drawn, v, loc.mode, picked]);
   // the box Next goes to, which says "next" on the map
   const nextStep = useMemo(() => {
-    const to = stepFrom(data, v, loc.mode, 1);
-    const step = v.kind === "flow" && v.stop && to?.kind === "flow" && to.stop ? data.flows![to.index][to.stop.side][to.stop.n - 1] : null;
-    const box = step?.m ? rep(data, drawn, step.m, step.fn) : NONE;
+    const to = (v.kind === "flow" && v.stop) || v.kind === "fn" ? tourStep(data, lens.agent, v, loc.mode, 1) : null;
+    const step = to?.kind === "flow" && to.stop ? data.flows![to.index][to.stop.side][to.stop.n - 1] : null;
+    const at = step?.m ? { mod: step.m, fn: step.fn } : to?.kind === "fn" ? { mod: to.id, fn: data.mods[to.id].fns[to.index].name } : null;
+    const box = at ? rep(data, drawn, at.mod, at.fn) : NONE;
     return box === NONE ? null : box;
-  }, [data, drawn, v, loc.mode]);
+  }, [data, drawn, v, loc.mode, lens.agent]);
   const short = (s: string) => s.slice(0, 7);
   const q = v.kind === "search" ? v.q : "";
   // The map has the whole width until something is clicked; details then open beside it.
@@ -660,7 +661,16 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
               {lay && lay.plain.size > 0 && <span className="map-note">{lay.plain.size.toLocaleString()} more arrows show when you point at a box or click it</span>}
             </div>
           </div>
-          <Legend plan={plan} mode={loc.mode} live={!!source.watch?.live} refs={hasRefs} vars={vars} round={answers && Object.keys(answers.round.fresh).length ? answers.round.n : 0} asking={asking} />
+          <Legend
+            plan={plan}
+            mode={loc.mode}
+            live={!!source.watch?.live}
+            refs={hasRefs}
+            vars={vars}
+            byPart={lens.parts && (partsOf(data, lens.agent)?.list.length ?? 0) > 1}
+            round={answers && Object.keys(answers.round.fresh).length ? answers.round.n : 0}
+            asking={asking}
+          />
         </section>
         {side && <Grip width={panelW} set={(w, keep) => (keep ? (drag(null), keepWidth(w)) : drag(w))} />}
         {side && (

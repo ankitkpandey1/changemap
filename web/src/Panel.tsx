@@ -231,7 +231,7 @@ function headline(mods: Mod[]) {
   return { ...c, lines: lines[0] || lines[1] ? lines : null, mods: mods.length, fns: c.added + c.removed + c.changed };
 }
 
-function Overview({ data, go, lens }: Props) {
+function Overview({ data, go, lens, seen, mode }: Props) {
   // against a plan only what the code has is counted: a planned thing that was not found is not a change
   const judged = !!data.plan && !!data.built;
   const mods = judged
@@ -304,12 +304,12 @@ function Overview({ data, go, lens }: Props) {
               <h3>The change in {parts!.list.filter((p) => p.by !== "loose").length === 1 ? "one part" : `${parts!.list.filter((p) => p.by !== "loose").length.toLocaleString()} parts`}</h3>
               <p className="mut small">
                 {things(parts!.total - h.vars, h.vars)} · {parts!.list.filter((p) => p.by !== "loose").length.toLocaleString()} parts · {(parts!.total - parts!.inParts).toLocaleString()} on their own.{" "}
-                {parts!.inParts.toLocaleString()} of them are in a part: changed functions that call each other{h.vars > 0 ? ", with the variables they use" : ""}. The map draws the first parts, and
-                the smaller ones in a grid below. Click one to open it.
+                {parts!.inParts.toLocaleString()} of them are in a part: changed functions that call each other{h.vars > 0 ? ", with the variables they use" : ""}. The map draws them in the order to
+                read them, a part before the parts it calls, and the smaller ones in a grid below. Click one to open it.
               </p>
             </>
           )}
-          <PartsList data={data} agent={lens.agent} go={go} />
+          <PartsList data={data} agent={lens.agent} seen={seen} mode={mode} go={go} />
           {!ownParts && <AgentProblems data={data} go={go} />}
         </>
       )}

@@ -5,8 +5,8 @@ import { CallList, Crumbs, Paged, ROOT, Row, Tabs, Tag, trail, whenWord, type Pr
 import { PlanSaid } from "./BuiltPanel";
 import { TestFiles } from "./Extras";
 import { CallLinks, rememberPlace, restorePlace, written, type CallLink } from "./links";
-import { allCalls, callHidden, changedFns, hasVars, varOf, type Call } from "./model";
-import { flowsAt, stepFrom, stopsOf } from "./nav";
+import { allCalls, callHidden, hasVars, varOf, type Call } from "./model";
+import { flowsAt, stopsOf, tourAt, tourStep } from "./nav";
 import { agentPrompt } from "./prompt";
 import { fnSource, startLine, type Side } from "./source";
 import { changeWord, type Data, type Fn, type Mod, type Stop, type View } from "./types";
@@ -75,43 +75,6 @@ export function FnCode({ m, f, mode = "change" }: { m: Mod; f: Fn; mode?: Props[
   );
 }
 
-/** Previous and Next walk through the changed functions in map order; j and k do the same. */
-export function Walk({ data, view, go }: { data: Data; view: { id: string; index: number }; go: Props["go"] }) {
-  const all = changedFns(data);
-  const at = all.findIndex((x) => x.id === view.id && x.index === view.index);
-  const step = (d: number) => {
-    const t = all[at + d];
-    if (t) go({ kind: "fn", id: t.id, index: t.index });
-  };
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if (document.querySelector('[aria-modal="true"]')) return;
-      const el = document.activeElement;
-      if (e.ctrlKey || e.metaKey || e.altKey || (el instanceof HTMLElement && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)))) return;
-      if (e.key === "j") step(1);
-      else if (e.key === "k") step(-1);
-    };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  });
-  if (at < 0) return null;
-  // with variables in the list it is a walk through changes, not only functions
-  const what = hasVars(data) ? "change" : "changed function";
-  return (
-    <div className="walk">
-      <button className="btn" disabled={at === 0} onClick={() => step(-1)} title={`Previous ${what} (k)`}>
-        <ChevronLeft size={14} aria-hidden="true" /> Previous
-      </button>
-      <span className="mut small">
-        {what[0].toUpperCase() + what.slice(1)} {at + 1} of {all.length}
-      </span>
-      <button className="btn" disabled={at === all.length - 1} onClick={() => step(1)} title={`Next ${what} (j)`}>
-        Next <ChevronRight size={14} aria-hidden="true" />
-      </button>
-    </div>
-  );
-}
-
 /** The signature as the language writes it. When it changed, the old one is shown above the new one. */
 export function Signature({ f, mode = "change" }: { f: Fn; mode?: Props["mode"] }) {
   const word = f.var ? "Written as" : "Signature";
@@ -141,23 +104,49 @@ export function Signature({ f, mode = "change" }: { f: Fn; mode?: Props["mode"] 
   );
 }
 
-/** Where in a flow the reader is: Previous and Next move along it, and the map moves with them. */
-export function StopBar({ data, flow, stop, mode, go }: { data: Data; flow: number; stop: Stop; mode: Props["mode"]; go: Props["go"] }) {
-  const list = stopsOf(data, flow, mode);
-  const at = list.findIndex((w) => w.stop.side === stop.side && w.stop.n === stop.n);
-  const view: View = { kind: "flow", index: flow, stop };
-  const [prev, next] = [stepFrom(data, view, mode, -1), stepFrom(data, view, mode, 1)];
-  const f = data.flows![flow];
+/**
+ * Where in the whole change the reader is. Previous and Next go through every change once, part after part: after
+ * the last change of a part comes the first of the next. An entry flow, which is no part, ends at its last step.
+ */
+export function TourBar({ data, agent, view, mode, go }: { data: Data; agent: boolean; view: View; mode: Props["mode"]; go: Props["go"] }) {
+  const [prev, next] = [tourStep(data, agent, view, mode, -1), tourStep(data, agent, view, mode, 1)];
+  const at = tourAt(data, agent, view);
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (document.querySelector('[aria-modal="true"]')) return;
+      const el = document.activeElement;
+      if (e.ctrlKey || e.metaKey || e.altKey || (el instanceof HTMLElement && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)))) return;
+      // j and k do what n and p do, which the page handles everywhere
+      if (e.key === "j" && next) go(next);
+      else if (e.key === "k" && prev) go(prev);
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  });
+  const what = data.plan && !data.built ? "planned change" : hasVars(data) ? "change" : "changed function";
+  const stop = view.kind === "flow" ? view.stop : undefined;
+  const f = view.kind === "flow" ? data.flows![view.index] : null;
+  const list = view.kind === "flow" ? stopsOf(data, view.index, mode) : [];
+  const k = stop ? list.findIndex((w) => w.stop.side === stop.side && w.stop.n === stop.n) : -1;
+  // a part says where it is among the parts and which change of all this is; an entry flow says where the step is in it
+  const where = at?.part
+    ? `${at.part.n ? `Part ${at.part.n.toLocaleString()} of ${at.parts.toLocaleString()}` : "Separate edits"}${at.change ? ` · ${what} ${at.change.toLocaleString()} of ${at.total.toLocaleString()}` : ""}`
+    : at?.change && !f
+      ? `${what[0].toUpperCase() + what.slice(1)} ${at.change.toLocaleString()} of ${at.total.toLocaleString()}`
+      : "";
+  const step = stop && f ? `Step ${stop.n} of ${f[stop.side].length}${!at?.part && k >= 0 && list.length !== f[stop.side].length ? ` · ${what} ${k + 1} of ${list.length}` : ""}` : "";
+  if (!where && !step) return null;
+  const ends = at?.part ? "the change" : "this flow";
   return (
-    <div className="walk" role="group" aria-label="Walk this flow">
-      <button className="btn" disabled={!prev} onClick={() => prev && go(prev)} title="Previous step (p)">
+    <div className="walk" role="group" aria-label="Walk through the change">
+      <button className="btn" disabled={!prev} onClick={() => prev && go(prev)} title={prev ? "Previous change (p)" : `This is the first change of ${ends}`}>
         <ChevronLeft size={14} aria-hidden="true" /> Previous
       </button>
-      <span className="mut small">
-        Step {stop.n} of {f[stop.side].length}
-        {at >= 0 && list.length !== f[stop.side].length ? ` · ${data.plan && !data.built ? "planned change" : hasVars(data) ? "change" : "changed function"} ${at + 1} of ${list.length}` : ""}
+      <span className="mut small walk-at">
+        {where && <span>{where}</span>}
+        {step && <span>{where ? step[0].toLowerCase() + step.slice(1) + " of this part" : step}</span>}
       </span>
-      <button className="btn" disabled={!next} onClick={() => next && go(next)} title="Next step (n)">
+      <button className="btn" disabled={!next} onClick={() => next && go(next)} title={next ? "Next change (n)" : `This is the last change of ${ends}`}>
         Next <ChevronRight size={14} aria-hidden="true" />
       </button>
     </div>
@@ -470,7 +459,7 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
             : trail(data, lens, view.id, f.name)
         }
       />
-      {flow ? <StopBar data={data} flow={flow.index} stop={flow.stop} mode={mode} go={go} /> : <Walk data={data} view={view} go={go} />}
+      <TourBar data={data} agent={lens.agent} view={flow ? { kind: "flow", index: flow.index, stop: flow.stop } : view} mode={mode} go={go} />
       <h2>
         {f.var && <Variable size={17} aria-hidden="true" className="var-mark" />} <code>{f.name}</code>
       </h2>
