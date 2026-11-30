@@ -1229,7 +1229,10 @@ export function MapView({
     const t = setTimeout(() => {
       const { width: W, height: H } = store.viewportStore.getState();
       if (!W || !H) return;
-      const room = { w: W - INSET.left - INSET.right, h: H - INSET.top - INSET.bottom };
+      // the buttons over the map take two rows when the note about more arrows does not fit beside them: the picture starts under them
+      const bar = document.querySelector(".map-top");
+      const topIn = Math.max(INSET.top, bar ? Math.round(bar.getBoundingClientRect().height) + 22 : 0);
+      const room = { w: W - INSET.left - INSET.right, h: H - topIn - INSET.bottom };
       const around = (ids: string[]): Rect | null => {
         const rs = ids.filter((id) => boxes[id] && !hidden.has(id)).map((id) => boxes[id]);
         if (!rs.length) return null;
@@ -1283,17 +1286,17 @@ export function MapView({
         if (zoom < READ || (trail && !near.length)) [zoom, corner] = [READ, true];
       }
       let x = INSET.left - r.x * zoom + (corner && !(partsLens && !focus && r.w * zoom < room.w - 48) ? 24 : (room.w - r.w * zoom) / 2);
-      let y = INSET.top - r.y * zoom + (corner || (partsLens && !focus) ? 24 : (room.h - r.h * zoom) / 2);
+      let y = topIn - r.y * zoom + (corner || (partsLens && !focus) ? 24 : (room.h - r.h * zoom) / 2);
       // what the view is about is never off screen: if the picture chosen above leaves it out, it is centred alone
       const pb = primary && !hidden.has(primary) ? boxes[primary] : null;
       if (pb) {
         const [sx, sy] = [x + pb.x * zoom, y + pb.y * zoom];
-        if (sx < INSET.left || sy < INSET.top || sx + pb.w * zoom > W - INSET.right || sy + pb.h * zoom > H - INSET.bottom) {
+        if (sx < INSET.left || sy < topIn || sx + pb.w * zoom > W - INSET.right || sy + pb.h * zoom > H - INSET.bottom) {
           zoom = Math.max(READ, Math.min(most, zoomFor(pb, most)));
           x = INSET.left - pb.x * zoom + (room.w - pb.w * zoom) / 2;
-          y = INSET.top - pb.y * zoom + (room.h - pb.h * zoom) / 2;
+          y = topIn - pb.y * zoom + (room.h - pb.h * zoom) / 2;
           // a box taller than the room keeps its top in view
-          if (pb.h * zoom > room.h) y = INSET.top - pb.y * zoom + 12;
+          if (pb.h * zoom > room.h) y = topIn - pb.y * zoom + 12;
         }
       }
       flow.setViewport({ x, y, zoom }, { duration: first.current || matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 350 });
