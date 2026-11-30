@@ -230,8 +230,12 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   stays open, because it is then the way to the rest. In a part's panel the parts it calls and
   is called by are one line of counts ("Called by 15 parts", "Calls 2 parts"); a click on a
   count lists the names under it, each with its number of calls. A single part is named in the line.
-- **The key says the colours.** What each kind of line means, and what a click and a drag do, is
-  behind "Lines and clicks" in the key; the page remembers the choice.
+- **The key says the colours**, and by part the dotted line "read next, no call", which no
+  colour explains. The other kinds of line, and what a click and a drag do, are behind "Lines
+  and clicks" in the key.
+- **A list opened once stays open.** The page remembers that the reader opened the list of
+  parts, the biggest changes or the rest of the key, and shows it open on the next visit to
+  that screen. In a part's panel the names under a count stay open from one part to the next.
 - **The details panel opens on a click and closes again** (the X, or `Esc`). It is secondary
   to the map; it never replaces the picture with a long list.
 - **Click a function**: its diff, per function, in one column or side by side (the reader

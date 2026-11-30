@@ -8,7 +8,7 @@ import { FnView } from "./FnPanel";
 import { ClsView, ModView } from "./ModPanel";
 import { AuthorWords, OtherFiles } from "./Extras";
 import { AgentProblems, LooseView, PartsList } from "./PartsPanel";
-import { Counts, Crumbs, Explain, MarksContext, ModRow, Paged, ROOT, RefTag, Row, n, whenWord, type Props } from "./common";
+import { Counts, Crumbs, Explain, Fold, MarksContext, ModRow, Paged, ROOT, RefTag, Row, n, whenWord, type Props } from "./common";
 import { BIG_PKG, boxName, drawnIn, hasVars, ranked, clsId, fnId, packages, pkgId, pkgLine, tally, type Arrow } from "./model";
 import { fnOfView } from "./nav";
 import { partsOf } from "./parts";
@@ -359,12 +359,11 @@ function Overview({ data, go, lens, seen, mode }: Props) {
 
       {!judged &&
         (showParts ? (
-          <details className="skipped fold">
-            <summary>Biggest changes by file · {big.length}</summary>
+          <Fold name="biggest" summary={<>Biggest changes by file · {big.length}</>}>
             {big.map((id) => (
               <ModRow key={id} data={data} id={id} go={go} />
             ))}
-          </details>
+          </Fold>
         ) : (
           <>
             <h3>Biggest changes</h3>

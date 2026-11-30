@@ -127,6 +127,38 @@ export function RefTag() {
  * A fact, with the words that say how to read it behind one click. The fact is always there; the explanation is
  * read once, when it is wanted, and not on every visit.
  */
+/** A list that is one click away. The page remembers whether the reader keeps it open, so it is opened once. */
+export function Fold({ name, open = false, className = "", summary, children }: { name: string; open?: boolean; className?: string; summary: ReactNode; children: ReactNode }) {
+  const [on, setOn] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`changemap:fold:${name}`);
+      if (saved) return saved === "open";
+    } catch {
+      /* no saved choice */
+    }
+    return open;
+  });
+  return (
+    <details
+      className={`skipped fold ${className}`}
+      open={on}
+      onToggle={(e) => {
+        const now = e.currentTarget.open;
+        if (now === on) return;
+        setOn(now);
+        try {
+          localStorage.setItem(`changemap:fold:${name}`, now ? "open" : "shut");
+        } catch {
+          /* the choice lasts for this visit only */
+        }
+      }}
+    >
+      <summary>{summary}</summary>
+      {on && children}
+    </details>
+  );
+}
+
 export function Explain({ fact, children }: { fact: ReactNode; children: ReactNode }) {
   const [on, setOn] = useState(false);
   return (

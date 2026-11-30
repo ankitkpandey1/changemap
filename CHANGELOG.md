@@ -38,8 +38,9 @@ All notable changes are listed here. The format follows
 - A part's panel says how many parts it calls and is called by in one line ("Called by 15
   parts"); a click on a count lists the names, each with its number of calls. It used to name
   every one in bold links.
-- The key shows the colours. The kinds of line, and what a click and a drag do, are behind
-  "Lines and clicks".
+- The key shows the colours and, by part, the dotted line "read next, no call". The other
+  kinds of line, and what a click and a drag do, are behind "Lines and clicks".
+- A list the reader opened stays open: the page remembers it.
 - Fewer words at rest. The words that say how to read the parts and the steps are behind
   "How to read this"; the counts stay in view. A step in a part's panel is two lines: its name,
   then its module, what happened to it and its marks. The card of edits in one file shows the

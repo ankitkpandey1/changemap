@@ -109,7 +109,7 @@ export function Legend({
               </span>
             </>
           )}
-          {more && byPart && (
+          {byPart && (
             <span title="By part: a dotted line joins a part to the part read after it where the plan names no call between the two. It is the reading order, not a call.">
               <i className="ln l-order" />
               read next, no call
@@ -177,7 +177,7 @@ export function Legend({
               refers to, does not call
             </span>
           )}
-          {more && byPart && (
+          {byPart && (
             <span title="By part: a dotted line joins a part to the part read after it where the code shows no call between the two. It is the reading order, not a call.">
               <i className="ln l-order" />
               read next, no call

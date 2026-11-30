@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Bot, Check, ChevronDown, ChevronRight, PackageOpen, Play } from "lucide-react";
-import { Crumbs, FnRow, Paged, ROOT, Row, n, type Props } from "./common";
+import { Crumbs, FnRow, Fold, Paged, ROOT, Row, n, type Props } from "./common";
 import { NO_AGENT } from "./lens";
 import { builtWords, fnById, partArrows, partsOf, type Part } from "./parts";
 import { things } from "./model";
@@ -16,8 +16,23 @@ const plural = (k: number, one: string) => n(k, one);
 /** "Calls: …" and "Called by: …" for a part: the parts it is linked to, one click each. The map draws only the strongest links at rest; every link is here. */
 export function PartLinks({ data, lens, id, mode, go }: Pick<Props, "data" | "lens" | "mode" | "go"> & { id: string }) {
   const parts = partsOf(data, lens.agent);
-  // the counts are one line; the names of one of them open under it
-  const [shown, setShown] = useState<string | null>(null);
+  // the counts are one line; the names of one of them open under it, and stay open from one part to the next for a reader who follows the callers
+  const [shown, setShownHere] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem("changemap:part-links");
+    } catch {
+      return null;
+    }
+  });
+  const setShown = (word: string | null) => {
+    setShownHere(word);
+    try {
+      if (word) sessionStorage.setItem("changemap:part-links", word);
+      else sessionStorage.removeItem("changemap:part-links");
+    } catch {
+      /* the choice lasts for this part only */
+    }
+  };
   if (!parts) return null;
   const arrows = partArrows(data, new Set(lens.agent ? [] : [NO_AGENT]), mode);
   // a use of a changed variable is not a call: the two are said apart
@@ -177,10 +192,15 @@ export function PartsList({ data, agent, seen, mode, go }: { data: Data; agent: 
         </div>
       )}
       {fold ? (
-        <details className="skipped fold parts-fold" open={narrow}>
-          <summary>
-            The parts as a list <span className="mut">· the map shows the same parts</span>
-          </summary>
+        <Fold
+          name="parts"
+          open={narrow}
+          summary={
+            <>
+              The parts as a list <span className="mut">· the map shows the same parts</span>
+            </>
+          }
+        >
           <div className="cards">
             {shown.map((p) => (
               <PartCard key={p.id} p={p} done={done.has(p)} go={go} />
@@ -191,7 +211,7 @@ export function PartsList({ data, agent, seen, mode, go }: { data: Data; agent: 
               {more <= STEP ? `Show the other ${more} part${more === 1 ? "" : "s"}` : `Show ${STEP} more of the other ${more.toLocaleString()} parts`}
             </button>
           )}
-        </details>
+        </Fold>
       ) : (
         <>
           <div className="cards">
