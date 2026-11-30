@@ -200,6 +200,15 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   it and how many it calls ("← 15 parts · → 2 parts", green or red when every one of those calls
   is new or removed), and when the step is picked the cards of those parts say so. The calls
   are listed in the panel.
+- **An entry point opens as one list.** A flow that is not a part of the change (a route, a
+  command, a task) is drawn alone on the map as a box of its own: its steps top to bottom in the
+  order they run, numbered and set in as in the panel beside it, the steps that were not edited
+  in their place and joined by a plain grey line. It used to open every part that holds one of
+  its steps. In Before and in Now it holds the steps of that side; a flow with no step on that
+  side is one card that says "Did not exist before the change." A step that was not edited
+  opens as its function or module and the list stays on the map. This holds in By folder too:
+  a flow opened there is shown by part until the reader is back at the whole picture, which is
+  drawn by folder again.
 - **A very large change stays readable.** The map draws the 24 biggest parts in reading
   order and the 150 biggest of the smaller parts under them, and says how many there are. The
   others are reached by search and by folder. Lists in the panel show a screen and grow on

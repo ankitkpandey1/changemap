@@ -166,7 +166,7 @@ is the product; if research shows a better form for some part, the builder may u
 - **Flow view.** Decision: an ordered list of steps, grouped by module, before and now side by
   side with added, removed and changed steps marked; the same path lights up on the map; each
   step opens its diff. On the map an opened part is that same list: its steps top to bottom in
-  run order, a step set in under the step that calls it. Call-path tools of this kind beat plain browsing in studies (Reacher,
+  run order, a step set in under the step that calls it. A flow that is no part (an entry point) is drawn as that list too, alone on the map, also when it is opened from By folder. Call-path tools of this kind beat plain browsing in studies (Reacher,
   Stacksplorer). No study compares this with a sequence diagram, so this is a judgement.
 - **Before and now.** Decision: one merged map with added, removed and changed drawn
   differently, plus the switch to either side (Gleicher's "explicit encoding").

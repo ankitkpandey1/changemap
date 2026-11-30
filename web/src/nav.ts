@@ -1,6 +1,6 @@
-import { BY_PART, LOOSE, NO_AGENT, lensIds, type Lens } from "./lens";
+import { BY_PART, LOOSE, NO_AGENT, lensIds, partBox, type Lens } from "./lens";
 import { allCalls, classesOf, classOf, clsId, fnId, isFn, isPkg, isCls, packages, parseCls, parseFn, pkgId, rep, reveal } from "./model";
-import { fnById, partFor, partsOf, type Part, type Parts } from "./parts";
+import { flowBoxOf, fnById, partFor, partsOf, type Part, type Parts } from "./parts";
 import { searchHits } from "./Panel";
 import { builtSets } from "./plan";
 import { decodeKey, encodeKey, idOf, stable } from "./watch";
@@ -150,6 +150,8 @@ function partNeeds(data: Data, view: View, lens: Lens): string[] {
       return homes([{ mod: view.id, fn: data.mods[view.id].fns[view.index].name }]);
     case "flow": {
       const f = data.flows![view.index];
+      // a flow that is not a part (an entry point) is drawn as a list of its own steps, not as every part that holds one of them
+      if (!parts.list.some((p) => p.flow === view.index)) return [partBox(view.index)];
       return homes([...f.now, ...f.before].flatMap((s) => (s.m && s.st !== "same" ? [{ mod: s.m, fn: s.fn }] : [])));
     }
     case "loose":
@@ -179,6 +181,13 @@ export function focusOf(data: Data, open: Set<string>, { view, mode }: Loc): Set
     for (const p of partsOf(data, !open.has(NO_AGENT))?.list ?? []) for (const f of p.fns) if (f.index >= 0 && hit(f.mod, f.name)) s.add(rep(data, open, f.mod, f.name));
     return s;
   };
+  // a flow drawn as a list of its own: a function or a module looked at from it lights its steps in the list
+  const list = by ? flowBoxOf(data, open) : null;
+  if (list && (view.kind === "fn" || view.kind === "mod")) {
+    const name = view.kind === "fn" ? data.mods[view.id].fns[view.index].name : null;
+    for (const f of list.fns) if (f.mod === view.id && (name === null || f.name === name)) s.add(fnId(f.mod, f.name));
+    if (s.size) return s;
+  }
   const box = (id: string) => rep(data, open, id, "\u0000");
   const modBox = (id: string) => {
     const b = box(id);

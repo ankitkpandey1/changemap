@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Bot, Flag, FolderTree, GitCompareArrows, Keyboar
 import { callKey, useAnswers } from "./answers";
 import { useFlags, useStored, storeKey } from "./flags";
 import { layout, peek, type Placed } from "./layout";
-import { LOOSE, NONE, ONLY_BEFORE, ONLY_NOW, isPartBox, lensIds, type Lens } from "./lens";
+import { LOOSE, NONE, ONLY_BEFORE, ONLY_NOW, isPartBox, lensIds, type Lens, partBox } from "./lens";
 import { partsOf, worthParts } from "./parts";
 import { Legend } from "./Legend";
 import { KeyHelp } from "./KeyHelp";
@@ -102,12 +102,16 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
   // by part or by folder: the page picks the one that shows the change best, until the reader picks
   const [chosen, choose] = useStored<"parts" | "folders" | null>("changemap:lens", null);
   const [agentOn, setAgentOn] = useStored<boolean>("changemap:agent", true);
-  const lens: Lens = useMemo(() => {
-    // the parts of a plan are the plan itself, so they cannot be hidden
-    const agent = asking || agentOn;
-    const has = !!partsOf(data, agent)?.list.some((p) => p.by !== "loose");
-    return { parts: has && (chosen ? chosen === "parts" : worthParts(data)), agent };
-  }, [data, asking, chosen, agentOn]);
+  // A flow is read as a list from top to bottom, and that list is drawn by part. A flow opened from By folder
+  // is shown by part until the reader is back at the whole picture, which is drawn as they chose.
+  const [flowAsList, setFlowAsList] = useState(false);
+  // the parts of a plan are the plan itself, so they cannot be hidden
+  const withAgent = asking || agentOn;
+  const hasParts = useMemo(() => !!partsOf(data, withAgent)?.list.some((p) => p.by !== "loose"), [data, withAgent]);
+  const byChoice = hasParts && (chosen ? chosen === "parts" : worthParts(data));
+  const listNow = loc.view.kind === "overview" ? false : flowAsList || (loc.view.kind === "flow" && hasParts && !byChoice && needs(data, loc.view, { parts: true, agent: withAgent }).length > 0);
+  if (listNow !== flowAsList) setFlowAsList(listNow);
+  const lens: Lens = useMemo(() => ({ parts: byChoice || (hasParts && listNow), agent: withAgent }), [byChoice, hasParts, listNow, withAgent]);
   const hasAgent = !asking && !!data.flows?.some((f) => f.by === "agent");
   const planParts = !!data.built && !!data.flows?.some((f) => f.planned);
   const canParts = !!partsOf(data, true)?.list.some((p) => p.by !== "loose");
@@ -126,7 +130,19 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
     setTrail((t) => addFresh(t, source));
   }
 
-  const need = [...needs(data, loc.view, lens)];
+  // A flow drawn as a list of its own stays on the map while the reader looks at a step of it that is not a stop:
+  // a function that was not edited opens as a function or a module, and the list it was clicked in does not go away.
+  const [listed, setListed] = useState<number | null>(null);
+  const view0 = loc.view;
+  const ownList = view0.kind === "flow" && lens.parts && !partsOf(data, lens.agent)?.list.some((p) => p.flow === view0.index) ? view0.index : null;
+  const onList = (i: number) => {
+    const steps = [...(data.flows?.[i]?.now ?? []), ...(data.flows?.[i]?.before ?? [])];
+    if (view0.kind === "mod") return steps.some((s) => s.m === view0.id);
+    return view0.kind === "fn" && steps.some((s) => s.m === view0.id && s.fn === data.mods[view0.id].fns[view0.index].name);
+  };
+  const keptList = ownList ?? (listed !== null && lens.parts && onList(listed) ? listed : null);
+  if (keptList !== listed) setListed(keptList);
+  const need = keptList !== null && ownList === null ? [partBox(keptList)] : [...needs(data, loc.view, lens)];
   // an open part is drawn from the steps of the side that is shown
   const oneSide = lens.parts && (loc.mode === "before" || loc.mode === "now") && need.some(isPartBox) ? [loc.mode === "before" ? ONLY_BEFORE : ONLY_NOW] : [];
   const openKey = [...new Set([...(lens.parts ? [] : pinned), ...need, ...lensIds(lens), ...oneSide])].sort().join(" ");

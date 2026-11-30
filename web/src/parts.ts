@@ -148,6 +148,58 @@ export function partsOf(data: Data, withAgent = true): Parts | null {
   return (hit[at] = build(data, withAgent));
 }
 
+/** The functions and variables of some steps, each once, in the order the steps name them. */
+function fnsOf(mods: Data["mods"], steps: Flow["now"], into: PartFn[], have: Set<string>) {
+  for (const s of steps) {
+    if (!s.m || !mods[s.m] || have.has(key(s.m, s.fn))) continue;
+    have.add(key(s.m, s.fn));
+    const index = mods[s.m].fns.findIndex((x) => x.name === s.fn);
+    const f = index >= 0 ? mods[s.m].fns[index] : null;
+    into.push({
+      mod: s.m,
+      name: s.fn,
+      index,
+      kind: f ? f.kind : "same",
+      docs: !!f?.docs_only,
+      ...(f?.var ? { var: true } : {}),
+      ...(mods[s.m].status === "other" && s.mod ? { file: s.mod.split(".").pop() } : {}),
+    });
+  }
+}
+
+/** A part with its counts worked out from its functions. */
+function make(data: Data, p: Omit<Part, "n" | "added" | "removed" | "changed" | "vars" | "mods" | "drawn" | "lines" | "built">, lines: Part["lines"]): Part {
+  const judged = !!data.plan && !!data.built;
+  const real = p.fns.filter((f) => f.index >= 0 && !f.docs);
+  const fn = (f: PartFn) => data.mods[f.mod].fns[f.index];
+  const sum = real.reduce((t, f) => [t[0] + (data.mods[f.mod].fns[f.index].lines?.[0] ?? 0), t[1] + (data.mods[f.mod].fns[f.index].lines?.[1] ?? 0)], [0, 0]) as [number, number];
+  return {
+    ...p,
+    n: 0,
+    added: real.filter((f) => f.kind === "new").length,
+    removed: real.filter((f) => f.kind === "gone").length,
+    changed: real.filter((f) => f.kind === "sig" || f.kind === "body").length,
+    vars: real.filter((f) => f.var).length,
+    mods: [...new Set(p.fns.map((f) => f.mod))],
+    drawn: new Set(p.fns.slice(0, PART_MAX).map((f) => key(f.mod, f.name))),
+    lines: lines ?? (real.some((f) => data.mods[f.mod].fns[f.index].lines) ? sum : null),
+    ...(judged
+      ? {
+          built: {
+            yes: real.filter((f) => fn(f).built === "yes").length,
+            no: real.filter((f) => fn(f).built === "no").length,
+            extra: real.filter((f) => fn(f).unplanned).length,
+            vars: {
+              yes: real.filter((f) => f.var && fn(f).built === "yes").length,
+              no: real.filter((f) => f.var && fn(f).built === "no").length,
+              extra: real.filter((f) => f.var && fn(f).unplanned).length,
+            },
+          },
+        }
+      : {}),
+  };
+}
+
 function build(data: Data, withAgent: boolean): Parts | null {
   const flows = data.flows ?? [];
   const hasAgent = flows.some(isAgent);
@@ -177,54 +229,6 @@ function build(data: Data, withAgent: boolean): Parts | null {
 
   const home = new Map<string, Part>();
   const list: Part[] = [];
-  const fnsOf = (mods: Data["mods"], steps: Flow["now"], into: PartFn[], have: Set<string>) => {
-    for (const s of steps) {
-      if (!s.m || !mods[s.m] || have.has(key(s.m, s.fn))) continue;
-      have.add(key(s.m, s.fn));
-      const index = mods[s.m].fns.findIndex((x) => x.name === s.fn);
-      const f = index >= 0 ? mods[s.m].fns[index] : null;
-      into.push({
-        mod: s.m,
-        name: s.fn,
-        index,
-        kind: f ? f.kind : "same",
-        docs: !!f?.docs_only,
-        ...(f?.var ? { var: true } : {}),
-        ...(mods[s.m].status === "other" && s.mod ? { file: s.mod.split(".").pop() } : {}),
-      });
-    }
-  };
-  const judged = !!data.plan && !!data.built;
-  const make = (p: Omit<Part, "n" | "added" | "removed" | "changed" | "vars" | "mods" | "drawn" | "lines" | "built">, lines: Part["lines"]): Part => {
-    const real = p.fns.filter((f) => f.index >= 0 && !f.docs);
-    const fn = (f: PartFn) => data.mods[f.mod].fns[f.index];
-    const sum = real.reduce((t, f) => [t[0] + (data.mods[f.mod].fns[f.index].lines?.[0] ?? 0), t[1] + (data.mods[f.mod].fns[f.index].lines?.[1] ?? 0)], [0, 0]) as [number, number];
-    return {
-      ...p,
-      n: 0,
-      added: real.filter((f) => f.kind === "new").length,
-      removed: real.filter((f) => f.kind === "gone").length,
-      changed: real.filter((f) => f.kind === "sig" || f.kind === "body").length,
-      vars: real.filter((f) => f.var).length,
-      mods: [...new Set(p.fns.map((f) => f.mod))],
-      drawn: new Set(p.fns.slice(0, PART_MAX).map((f) => key(f.mod, f.name))),
-      lines: lines ?? (real.some((f) => data.mods[f.mod].fns[f.index].lines) ? sum : null),
-      ...(judged
-        ? {
-            built: {
-              yes: real.filter((f) => fn(f).built === "yes").length,
-              no: real.filter((f) => fn(f).built === "no").length,
-              extra: real.filter((f) => fn(f).unplanned).length,
-              vars: {
-                yes: real.filter((f) => f.var && fn(f).built === "yes").length,
-                no: real.filter((f) => f.var && fn(f).built === "no").length,
-                extra: real.filter((f) => f.var && fn(f).unplanned).length,
-              },
-            },
-          }
-        : {}),
-    };
-  };
   for (const i of shown) {
     const f = flows[i];
     const all: PartFn[] = [];
@@ -243,6 +247,7 @@ function build(data: Data, withAgent: boolean): Parts | null {
     const rest = Math.max((taken ? own.length : (f.changed ?? fns.length)) - 1, 0);
     const lead = taken && own.length ? own[0].name : f.label.split(" · ")[0];
     const p = make(
+      data,
       {
         id: partBox(i),
         flow: i,
@@ -309,6 +314,7 @@ function build(data: Data, withAgent: boolean): Parts | null {
     const run = loose.filter((f) => onEntry.has(key(f.mod, f.name))).length;
     const asking = !!data.plan && !data.built;
     const sepLines = make(
+      data,
       { id: LOOSE, flow: null, title: asking ? "In no part of the plan" : "Separate edits", by: "loose", skim: false, starts: "", entries: [], fns: loose, reached: 0, unknown: [], claimed: 0 },
       null,
     );
@@ -428,12 +434,86 @@ export function worthParts(data: Data): boolean {
 export const partFor = (data: Data, agent: boolean, mod: string, fn: string): Part | undefined => partsOf(data, agent)?.home.get(key(mod, fn));
 const partOf = (data: Data, open: Set<string>, mod: string, fn: string) => partFor(data, !open.has(NO_AGENT), mod, fn);
 
+const flowParts = new WeakMap<Data, Map<number, Part>>();
+/**
+ * A flow that is not a part of the change (an entry point, or a group another part already draws), as a box of
+ * its own: its steps, each once, in the order they run. It is drawn alone, as the one list the panel shows.
+ */
+export function flowPart(data: Data, index: number): Part | null {
+  const f = data.flows?.[index];
+  if (!f) return null;
+  let made = flowParts.get(data);
+  if (!made) flowParts.set(data, (made = new Map()));
+  let p = made.get(index);
+  if (!p) {
+    const fns: PartFn[] = [];
+    const have = new Set<string>();
+    fnsOf(data.mods, f.now, fns, have);
+    fnsOf(data.mods, f.before, fns, have);
+    p = make(
+      data,
+      {
+        id: partBox(index),
+        flow: index,
+        title: f.kind === "group" || isAgent(f) ? f.label : NOUN[f.kind] + entryName(f),
+        by: "computed",
+        skim: false,
+        starts: "",
+        entries: [],
+        fns,
+        reached: f.reached ?? 0,
+        unknown: f.unknown ?? [],
+        claimed: 0,
+      },
+      f.lines ?? null,
+    );
+    made.set(index, p);
+  }
+  return p;
+}
+
+const flowOpen = new WeakMap<Set<string>, Part | null>();
+/** The flow drawn as a list of its own, when the open boxes name one: a part box that no part of the change has. */
+export function flowBoxOf(data: Data, open: Set<string>): Part | null {
+  let p = flowOpen.get(open);
+  if (p === undefined) {
+    p = null;
+    const parts = partsOf(data, !open.has(NO_AGENT));
+    for (const id of open) {
+      if (!id.startsWith("part:") || id === LOOSE || parts?.list.some((x) => x.id === id)) continue;
+      const index = Number(id.slice(5));
+      if (Number.isInteger(index)) p = flowPart(data, index);
+      if (p) break;
+    }
+    flowOpen.set(open, p);
+  }
+  return p;
+}
+
+/**
+ * In a flow drawn as a list of its own, the step each step stands under: the one the flow says runs it. The list is
+ * set in by this, so it is the list the panel shows, with the steps that were not edited in their place.
+ */
+export function flowUnder(data: Data, open: Set<string>): Map<string, string> | null {
+  const flow = flowBoxOf(data, open);
+  if (!flow) return null;
+  const under = new Map<string, string>();
+  readOrder(data, flow, sideOf(open), under);
+  return under;
+}
+
+/** The part a box on the map stands for: a part of the change, or a flow drawn as a list of its own. */
+export function partOfBox(data: Data, open: Set<string>, id: string): Part | undefined {
+  const flow = flowBoxOf(data, open);
+  return flow?.id === id ? flow : partsOf(data, !open.has(NO_AGENT))?.list.find((x) => x.id === id);
+}
+
 /** The boxes inside an open part: its functions. The separate edits have no calls to follow, so they are grouped by module, the most edited first. */
 /**
  * The order the functions of a part are read in, by box id: the steps as they run now, and a step that no longer
  * runs right after the steps under the one that ran it. Top to bottom on the map is this order.
  */
-function readOrder(data: Data, p: Part, side: "before" | "now" | "change"): Map<string, number> {
+function readOrder(data: Data, p: Pick<Part, "flow">, side: "before" | "now" | "change", under?: Map<string, string>): Map<string, number> {
   const rank = new Map<string, number>();
   const f = p.flow === null ? null : data.flows?.[p.flow];
   if (!f) return rank;
@@ -454,6 +534,7 @@ function readOrder(data: Data, p: Part, side: "before" | "now" | "change"): Map<
         n = { id, kids: [] };
         made.set(id, n);
         stack[stack.length - 1].n.kids.push(n);
+        if (stack.length > 1) under?.set(id, stack[stack.length - 1].n.id);
       }
       stack.push({ n, d: s.d });
     }
@@ -524,6 +605,15 @@ function smallsOf(data: Data, parts: NonNullable<ReturnType<typeof partsOf>>) {
 }
 
 export function partsTree(data: Data, open: Set<string>): VNode[] {
+  const flow = flowBoxOf(data, open);
+  if (flow) {
+    // with one side shown, only the steps of that side are in the list; a flow that has none on that side is a card that says so
+    const side = sideOf(open);
+    const f = data.flows![flow.flow!];
+    const on = side === "change" ? null : new Set(f[side].flatMap((s) => (s.m ? [fnId(s.m, s.fn)] : [])));
+    const children = partChildren(data, flow, side).filter((c) => !on || on.has(c.id));
+    return [{ id: flow.id, kind: "part", label: flow.title, open: children.length > 0, children, seq: 0 }];
+  }
   const parts = partsOf(data, !open.has(NO_AGENT));
   if (!parts) return [];
   const smalls = smallsOf(data, parts);
@@ -550,6 +640,9 @@ export function partsTree(data: Data, open: Set<string>): VNode[] {
 
 /** The box a function is drawn in: itself while its part is open, else the part. */
 export function partRep(data: Data, open: Set<string>, mod: string, fn: string): string {
+  // a flow drawn as a list of its own is alone on the map: its steps are boxes, nothing else is
+  const flow = flowBoxOf(data, open);
+  if (flow) return flow.drawn.has(key(mod, fn)) ? fnId(mod, fn) : NONE;
   const p = partOf(data, open, mod, fn);
   if (!p) return NONE;
   return open.has(p.id) && p.drawn.has(key(mod, fn)) ? fnId(mod, fn) : p.id;

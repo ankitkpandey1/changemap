@@ -19,8 +19,8 @@ import {
 import { Bot, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CirclePlus, CircleX, Eye, Flag, Undo2, Variable } from "lucide-react";
 import { absolute, arrowWords, BEND, elbow, HEAD, type Placed, type Pt } from "./layout";
 import { n as count } from "./common";
-import { BY_PART, LOOSE, NO_AGENT } from "./lens";
-import { builtWords, partsOf } from "./parts";
+import { BY_PART, LOOSE } from "./lens";
+import { builtWords, flowBoxOf, partOfBox } from "./parts";
 import { partDone } from "./nav";
 import { arrows, boxName, classesOf, clsStatus, drawnIn, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, things, tree, valueOf, type VNode } from "./model";
 import type { Mark } from "./watch";
@@ -773,16 +773,18 @@ export function MapView({
       let d: Omit<BoxData, "dim" | "picked" | "seen" | "flagged" | "badge" | "kind" | "label" | "open" | "verdict" | "mark" | "sub">;
       let gone: boolean;
       if (n.kind === "part") {
-        const p = partsOf(data, !open.has(NO_AGENT))!.list.find((x) => x.id === n.id)!;
+        const p = partOfBox(data, open, n.id)!;
         const real = p.fns.filter((f) => f.index >= 0 && !f.docs);
         const all = (k: string) => real.length > 0 && real.every((f) => f.kind === k);
         const judged = mode === "built" && !!p.built;
         const status: Status = judged ? "other" : all("new") ? "new" : all("gone") ? "gone" : "changed";
+        // a flow drawn as a list of its own that has no step on the side shown says so on its card
+        const none = !n.open && flowBoxOf(data, open)?.id === n.id;
         d = {
-          status,
-          mini: status,
-          canOpen: true,
-          line: p.starts,
+          status: none ? "other" : status,
+          mini: none ? "other" : status,
+          canOpen: !none,
+          line: none ? (mode === "before" ? "Did not exist before the change." : "Does not run after the change.") : p.starts,
           dashed: plan && !data.built && mode !== "before",
           added: p.added,
           removed: p.removed,
@@ -816,7 +818,7 @@ export function MapView({
                       : undefined
               : undefined,
         };
-        gone = p.fns.length > 0 && p.fns.every((f) => fnHidden(mode, f.kind));
+        gone = !none && p.fns.length > 0 && p.fns.every((f) => fnHidden(mode, f.kind));
       } else if (n.kind === "pkg") {
         const ids = Object.keys(data.mods).filter((k) => data.mods[k].group === n.label);
         const mods = ids.map((k) => data.mods[k]);
@@ -896,7 +898,7 @@ export function MapView({
       if (plan && !data.built && mode === "before") {
         d = { ...d, added: 0, removed: 0, changed: 0 };
         if (n.kind === "part" && d.part) {
-          const p = partsOf(data, !open.has(NO_AGENT))!.list.find((x) => x.id === n.id)!;
+          const p = partOfBox(data, open, n.id)!;
           const real = p.fns.filter((f) => f.index >= 0 && !f.docs);
           const there = p.fns.filter((f) => f.kind !== "new").length;
           const planned = real.filter((f) => f.kind === "new").length;
@@ -1079,6 +1081,34 @@ export function MapView({
         style: { stroke: "var(--mut)", strokeWidth: 1.6, strokeDasharray: "1 7", strokeLinecap: "round" },
         markerEnd: { type: MarkerType.Arrow, color: "var(--mut)", width: 13, height: 13, strokeWidth: 1.4 },
       }));
+    // A flow drawn as a list of its own: a step that was not edited stands under the step that runs it, joined by a
+    // plain line. The data has no changed call between the two, so the line has no colour and no count.
+    const tree: Edge[] = (layout.tree ?? [])
+      .filter(([a, b]) => boxes[a] && boxes[b] && !hidden.has(a) && !hidden.has(b))
+      .map(([a, b]): Edge => ({
+        id: `tree:${a}>${b}`,
+        ariaLabel: `${boxName(data, a)} runs ${boxName(data, b)}. This call was not changed.`,
+        type: "route",
+        source: a,
+        target: b,
+        zIndex: 1,
+        selectable: false,
+        focusable: false,
+        data: {
+          path: rounded(
+            [
+              { x: boxes[a].x + 11, y: boxes[a].y + boxes[a].h },
+              { x: boxes[a].x + 11, y: boxes[b].y + boxes[b].h / 2 },
+              { x: boxes[b].x, y: boxes[b].y + boxes[b].h / 2 },
+            ],
+            7,
+          ),
+          color: "var(--mut)",
+        },
+        className: "arrow a-tree",
+        style: { stroke: "var(--mut)", strokeWidth: 1.4 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: "var(--mut)", width: 12, height: 12 },
+      }));
     // Where an arrow runs. One the layout placed keeps its line; when a box at an end of it was dragged, the line
     // moves with the boxes if both ends moved alike, else it is drawn again from one box to the other.
     const shift = (id: string) => (boxes[id] && base[id] ? { x: boxes[id].x - base[id].x, y: boxes[id].y - base[id].y } : { x: 0, y: 0 });
@@ -1187,6 +1217,7 @@ export function MapView({
         }),
       ...claimed,
       ...order,
+      ...tree,
     ];
   }, [data, layout, boxes, base, moved, open, mode, focus, picked, lit, inside, plan, arrowVerdicts, calm, hover, trail, claims, hidden, around, wayRoutes, partsLens, rest, hotBox]);
 
@@ -1220,6 +1251,12 @@ export function MapView({
       let r = around(focus ? [...focus] : Object.keys(boxes).filter((id) => !layout.boxes[id].parent && !grid.has(id))) ?? around(Object.keys(boxes).filter((id) => !layout.boxes[id].parent));
       if (!r) return;
       const most = focus ? 1.15 : 1.25;
+      // the steps of one open part: the part is framed whole, with its name, when it fits at a size that can be read
+      if (focus && partsLens) {
+        const homes = new Set([...focus].filter((id) => boxes[id] && !hidden.has(id)).map((id) => layout.boxes[id].parent ?? id));
+        const whole = homes.size === 1 ? around([...homes]) : null;
+        if (whole && zoomFor(whole, most) >= READ) r = whole;
+      }
       let zoom = zoomFor(r, most);
       let corner = false;
       const floor = partsLens ? PARTS_READ : WHOLE;

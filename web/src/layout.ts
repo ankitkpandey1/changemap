@@ -4,6 +4,7 @@ import type { ElkNode } from "elkjs/lib/elk-api";
 import { BY_PART, LOOSE, sideOf } from "./lens";
 import { routeAround } from "./route";
 import { arrows, classOf, fnHidden, homeOf, modHidden, packages, parseCls, parseFn, pkgLine, tree, type Arrow, type VNode } from "./model";
+import { flowBoxOf, flowUnder } from "./parts";
 import type { Data } from "./types";
 
 export interface Box {
@@ -40,6 +41,8 @@ export interface Placed {
   rest?: Set<string>;
   /** by part: each part and the part read after it, in reading order */
   path?: [string, string][];
+  /** a flow drawn as a list of its own: a step and the step set in under it, where the data has no changed call between the two to draw */
+  tree?: [string, string][];
   /** by part: words set above the smaller parts and above each folder of them */
   headings?: { x: number; y: number; w: number; text: string; level: 1 | 2 }[];
 }
@@ -322,7 +325,16 @@ function layOutline(data: Data, open: Set<string>, part: VNode): Placed {
   const depth = new Map<string, number>();
   const under = new Map<string, string>();
   const stack: string[] = [];
+  // a flow drawn as a list of its own is set in as the flow says, so a step that was not edited stands under the step that runs it
+  const own = flowBoxOf(data, open)?.id === part.id ? flowUnder(data, open) : null;
   for (const k of kids) {
+    if (own) {
+      let up = own.get(k.id);
+      while (up && !ids.has(up)) up = own.get(up);
+      if (up && depth.has(up)) under.set(k.id, up);
+      depth.set(k.id, under.has(k.id) ? depth.get(under.get(k.id)!)! + 1 : 0);
+      continue;
+    }
     while (stack.length && !calls.has(`${stack[stack.length - 1]}>${k.id}`)) stack.pop();
     if (stack.length) under.set(k.id, stack[stack.length - 1]);
     depth.set(k.id, stack.length);
@@ -385,7 +397,8 @@ function layOutline(data: Data, open: Set<string>, part: VNode): Placed {
   boxes[part.id] = { x: 0, y: 0, w: Math.max(right + PAD + lanes, Math.round(Math.min(part.label.length, 30) * 8.6 + 190)), h: Math.max(bottom + PAD, HEAD + 30) };
   const words = Object.fromEntries(links.map((l) => [l.id, arrowWords(l)]).filter(([, t]) => t));
   placeLabels(routes, words, {}, new Set(Object.keys(routes)));
-  return { boxes, routes, open, plain };
+  const tree = [...under].filter(([t, s]) => !calls.has(`${s}>${t}`)).map(([t, s]): [string, string] => [s, t]);
+  return { boxes, routes, open, plain, ...(tree.length ? { tree } : {}) };
 }
 
 /** Layout of the boxes `top`, with everything inside them. */

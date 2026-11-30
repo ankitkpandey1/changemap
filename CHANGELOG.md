@@ -20,6 +20,11 @@ All notable changes are listed here. The format follows
   set in under the step that calls it, with a short line between the two. The other calls
   inside the part are drawn at its right edge when a step is picked or pointed at. Boxes in a
   part are no longer grouped by module. Separate edits stand in two columns.
+- An entry point (a route, a command, a task) opens on the map as one list of its own steps,
+  top to bottom, numbered and set in as in the panel, with the steps that were not edited in
+  their place. It used to open every part that holds one of its steps: 22 boxes and 75 steps
+  for one route of the example, now 1 box and 10 steps. The same list is drawn when the flow
+  is opened from By folder; the whole picture is by folder again.
 - A step's calls from and into other parts are no longer drawn as lines across the map. The
   step says the count ("← 15 parts", "→ 2 parts"), in green or red when all of them are new or
   removed. When the step is picked, the cards of those parts say "calls this step" or "this
