@@ -327,6 +327,35 @@ function bend(a: Rect, b: Rect) {
   return `M${sx},${sy} C${x},${sy} ${x},${ty} ${tx},${ty}`;
 }
 
+/**
+ * An arrow between two boxes of a list that stands in columns, kept in the gaps between the boxes: out of the
+ * caller into the gap beside it, along the gap above or below the row it goes to, and in from the gap beside that box.
+ */
+function throughGaps(a: Rect, b: Rect): Pt[] {
+  const [sy, ty] = [a.y + a.h / 2, b.y + b.h / 2];
+  const left = b.x < a.x;
+  const [sx, tx] = left ? [a.x, b.x + b.w] : [a.x + a.w, b.x];
+  const [x1, x2] = left ? [sx - 12, tx + 12] : [sx + 12, tx - 12];
+  if (left ? x1 - x2 < 4 : x2 - x1 < 4) {
+    const x = (x1 + x2) / 2;
+    return [
+      { x: sx, y: sy },
+      { x, y: sy },
+      { x, y: ty },
+      { x: tx, y: ty },
+    ];
+  }
+  const y = b.y > a.y ? b.y - 14 : b.y + b.h + 14;
+  return [
+    { x: sx, y: sy },
+    { x: x1, y: sy },
+    { x: x1, y },
+    { x: x2, y },
+    { x: x2, y: ty },
+    { x: tx, y: ty },
+  ];
+}
+
 /** How far apart the lanes are that arrows of one list run in, and how many fit beside it. */
 const LANE = 9;
 const LANES = Math.floor((BEND - 14) / LANE);
@@ -748,7 +777,11 @@ export function MapView({
     tree(data, open).forEach((n) => add(n));
     return { nodes, lit, hidden, counts: new Map(nodes.map((n) => [n.id, n.data.added + n.data.removed + n.data.changed])) };
   }, [data, layout, open, mode, focus, picked, badges, seen, flagged, plan, verdicts, fresh, around, partsLens, hotTop, neighbours, nextStep]);
-  const shown = useMemo(() => [...(moved.size ? nodes.map((n) => (moved.has(n.id) ? { ...n, position: moved.get(n.id)! } : n)) : nodes), ...headings], [nodes, headings, moved]);
+  // a box that was moved lies on top of the boxes it was dropped on; an open box keeps its place under what it holds
+  const shown = useMemo(
+    () => [...(moved.size ? nodes.map((n) => (moved.has(n.id) ? { ...n, position: moved.get(n.id)!, ...(layout.open.has(n.id) ? {} : { zIndex: (n.zIndex ?? 0) + 2 }) } : n)) : nodes), ...headings],
+    [nodes, headings, moved, layout],
+  );
 
   // The arrows leaving the picked box each get a port of their own on its right side, ordered by where the target is,
   // and a vertical run of their own, so no two share a segment and each can be followed by eye to its target.
@@ -860,7 +893,7 @@ export function MapView({
       used.set(list, (used.get(list) ?? 0) + 1);
     }
     const listLine = (a: ReturnType<typeof arrows>[number]) =>
-      Math.abs(boxes[a.s].x - boxes[a.t].x) < 30 ? rounded(bracket(boxes[a.s], boxes[a.t], lanes.get(a.id) ?? 0), 7) : rounded(elbow(boxes[a.s], boxes[a.t]), 10);
+      Math.abs(boxes[a.s].x - boxes[a.t].x) < 30 ? rounded(bracket(boxes[a.s], boxes[a.t], lanes.get(a.id) ?? 0), 7) : rounded(throughGaps(boxes[a.s], boxes[a.t]), 7);
     return [
       ...arrows(data, open, mode)
         // an arrow between the functions of one module is drawn when the layout placed it, or for the picked function in a list

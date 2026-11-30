@@ -239,7 +239,7 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
 - **Inside an open module** of up to 120 boxes, the functions are laid out by the calls between
   them: callers at the left, what they call at the right, with every arrow drawn, and the
   functions no call joins in columns beside them. A longer module is a list in columns; the
-  arrows between its functions are drawn for the picked function, each in a lane of its own.
+  arrows between its functions are drawn for the picked function, in the gaps between the boxes.
 - **Before and Now in a function's panel.** Before shows the code and the signature as they
   were and leaves out calls that are new; Now shows them as they are and leaves out calls that
   were removed; What changed shows the diff. The tabs still switch by hand.

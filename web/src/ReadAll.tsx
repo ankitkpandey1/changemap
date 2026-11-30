@@ -102,7 +102,7 @@ export function ReadAll({ data, flow, mode, go, onClose }: { data: Data; flow: n
               </h3>
               <Lazy height={fn.lines ? Math.min(700, 120 + (fn.lines[0] + fn.lines[1]) * 20) : 240}>
                 <CallLinks.Provider value={links}>
-                  <FnCode m={mod} f={fn} />
+                  <FnCode m={mod} f={fn} mode={mode} />
                 </CallLinks.Provider>
               </Lazy>
             </section>

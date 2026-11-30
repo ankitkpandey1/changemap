@@ -39,8 +39,8 @@ All notable changes are listed here. The format follows
 ### Changed
 - "By folder": the functions of an open module are laid out by the calls between them, callers
   at the left and what they call at the right, with the arrows drawn. They were one column with
-  curved arrows piled at its right. A module of more than 120 boxes is a list in columns, and each
-  arrow of the picked function has a lane of its own.
+  curved arrows piled at its right. A module of more than 120 boxes is a list in columns, and the
+  arrows of the picked function run in the gaps between the boxes.
 - Arrowheads keep one size. On a thick arrow they were three times as big.
 - Only the next step of a flow says "next". Every function the picked one calls used to.
 - A very large change opens in seconds. The map draws the 24 biggest parts and the 150 biggest
