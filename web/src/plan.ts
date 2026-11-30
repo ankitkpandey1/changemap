@@ -11,7 +11,7 @@ export function linkWords(d: Data, id: string) {
 /* Plan against built */
 
 export interface Thing {
-  kind: "module" | "function" | "link" | "entry";
+  kind: "module" | "function" | "variable" | "link" | "entry";
   title: string;
   view: View;
   /** the module it is in, where the link starts, or the module that handles the entry point; null when an entry point has none */
@@ -41,7 +41,7 @@ export function builtSets(d: Data): Record<BuiltGroup, Thing[]> {
     });
     m.fns.forEach((f, index) =>
       sort(f, {
-        kind: "function",
+        kind: f.var ? "variable" : "function",
         title: `${f.name} in ${file(m)}`,
         view: { kind: "fn", id, index },
         mod: id,

@@ -65,6 +65,25 @@ Two full examples are in the changemap repository: `plan/plan-loop.json` (versio
 }
 ```
 
+A module may also list variables to add, change or delete (Python only): a value of the file, a
+constant, a class field or an enum member. A variable is written like a function.
+
+```json
+{"path": "shop/settings.py", "why": "The tax rate goes up.", "variables": [
+  {"name": "TAX_RATE", "status": "changed", "value": "TAX_RATE = 0.25",
+   "does": "The new rate.", "used_by": ["shop/orders.py:total"]},
+  {"name": "FEE", "status": "new", "value": "FEE = 1"}
+]}
+```
+
+`name` is `RATE` or `Class.FIELD`. `status` is `new`, `changed` or `deleted`, as for a function;
+leave it out and it is `changed` if the file has the variable today, else `new`. `value` is the
+line that sets it, for `new` and `changed`. `does` and `used_by` are optional; `used_by` lists the
+functions (`path:function`) that will read or write it, and the page draws them as uses, not calls.
+A part may list a variable in its `steps` as `path:NAME`, or just list a function that uses it.
+The check refuses a `new` variable the file has, a `changed` or `deleted` one it does not, and a
+`used_by` function that is in neither the code nor the plan.
+
 A function is named everywhere as `path:function`: the file's path from the repository root,
 a colon, and the name as the code spells it (`Class.method` for a method).
 

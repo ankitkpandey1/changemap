@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, ClipboardCopy, Send } from "lucide-react";
 import { SAID, type Answers } from "./answers";
 import { Crumbs, Row, Tag, n } from "./common";
+import { things } from "./model";
 import { Label, kindWord } from "./FlowPanel";
 import { Skipped } from "./Panel";
 import { PLAN_WORD, RoundTag, type P } from "./PlanPanel";
@@ -201,7 +202,9 @@ function SinceLast({ p }: { p: P }) {
   );
 }
 
-const fnsOf = (f: Flow) => new Set([...f.now, ...f.before].filter((s) => s.st !== "same").map((s) => s.id)).size;
+const changedIn = (f: Flow) => [...new Map([...f.before, ...f.now].filter((s) => s.st !== "same").map((s) => [s.id, s])).values()];
+const fnsOf = (f: Flow) => changedIn(f).filter((s) => !s.v).length;
+const varsOf = (f: Flow) => changedIn(f).filter((s) => s.v).length;
 
 /** The first screen of a plan: what it is, its parts in the order to read them, and how to answer. */
 export function PlanOverview({ p }: { p: P }) {
@@ -210,7 +213,8 @@ export function PlanOverview({ p }: { p: P }) {
   const mods = Object.entries(data.mods).filter(([, m]) => m.planned);
   const fns = mods.flatMap(([, m]) => m.fns);
   const count = (s: string) => mods.filter(([, m]) => m.status === s).length;
-  const kinds = (k: string[]) => fns.filter((f) => k.includes(f.kind)).length;
+  const kinds = (k: string[]) => fns.filter((f) => !f.var && k.includes(f.kind)).length;
+  const vars = fns.filter((f) => f.var).length;
   const parts = (data.flows ?? []).map((f, index) => ({ f, index })).filter(({ f }) => isPartFlow(f));
   const bare = mods.filter(([, m]) => m.fns.length === 0);
   const loose = looseFns(data);
@@ -226,7 +230,8 @@ export function PlanOverview({ p }: { p: P }) {
           </>
         ) : null}
         . <b>{n(count("new"), "file")}</b> to add, <b>{count("changed")}</b> to change, <b>{count("gone")}</b> to delete · <b>{kinds(["new"])}</b> {kinds(["new"]) === 1 ? "function" : "functions"} to
-        add, <b>{kinds(["sig", "body"])}</b> to change, <b>{kinds(["gone"])}</b> to delete.
+        add, <b>{kinds(["sig", "body"])}</b> to change, <b>{kinds(["gone"])}</b> to delete
+        {vars > 0 && <>, and {n(vars, "variable")} to add, change or delete</>}.
       </p>
       {plan_.note && <p className="plan-why">{plan_.note}</p>}
       <SendBar plan={plan} />
@@ -256,7 +261,7 @@ export function PlanOverview({ p }: { p: P }) {
                       <b>{f.label}</b>
                       {f.why && <span className="part-why">{f.why}</span>}
                       <span className="mut small">
-                        {n(fnsOf(f), "function")} · {partState(f)}
+                        {things(fnsOf(f), varsOf(f))} · {partState(f)}
                         {f.skim ? " · the agent says: mechanical, safe to skim" : ""}
                         {f.derived ? " · made from the build order: the plan names no parts" : ""}
                       </span>

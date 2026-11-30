@@ -7,6 +7,11 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- A plan can name variables to add, change or delete (Python only): a `variables` list in a
+  module of the plan file, with the functions that use each. They are drawn as variable boxes,
+  answered with the same keys as functions, and plan against built says built, not found or
+  never planned. A use is drawn and counted apart from a call, and the lists of built and
+  never planned say "variable" and count variables apart from functions.
 - A plan reads like a finished change that has not been made yet. Version 2 of the plan file
   has parts (what each is for, and its functions in run order), and for each function one
   sentence on what it does, its steps in plain words and its calls. The first screen of a plan

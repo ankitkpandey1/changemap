@@ -129,6 +129,7 @@ An id is PATH:NAME, as the plan file writes it.
 Marks: + to add  - to delete  ~ to change  = in today's code, not changed by the plan.
 A part lists its functions in the order they run, indented one space per level of planned calls.
 A planned function has what the plan says it does after its id, the first time it appears."""
+PLAN_VARIABLES = "A line with `var` is a planned variable, not a function: `now` is the line that sets it."
 PLAN_WORDS = {"+": "to add", "~": "to change", "-": "to delete"}
 
 
@@ -137,6 +138,7 @@ def _plan(data: Data) -> str:
     marks = {"new": "+", "gone": "-"}
     files: dict[str, str] = {}
     fns: dict[str, tuple[str, str, str]] = {}  # the page's id: the plan's id, mark, what it does
+    variables: set[str] = set()  # the page's ids that are planned variables
     for mod in data.get("mods", {}).values():
         if "module" not in mod:
             continue
@@ -145,10 +147,13 @@ def _plan(data: Data) -> str:
             files[path] = {"new": "+", "gone": "-", "deleted": "-"}.get(mod.get("status", ""), "~")
         for fn in mod["fns"]:
             does = " ".join(str(fn.get("does") or "").split())
+            if fn.get("var"):
+                variables.add(f"{mod['module']}:{fn['name']}")
+                does = " ".join([f"now `{fn['now']}`"] * bool(fn.get("now")) + [does] * bool(does))
             fns[f"{mod['module']}:{fn['name']}"] = (f"{path}:{fn['name']}", marks.get(fn["kind"], "~"), does)
     plan = data["plan"]
     flows: list[Data] = data.get("flows", [])
-    count = {mark: sum(1 for f in fns.values() if f[1] == mark) for mark in "+~-"}
+    count = {mark: sum(1 for i, f in fns.items() if f[1] == mark and i not in variables) for mark in "+~-"}
     kinds = {mark: sum(1 for m in files.values() if m == mark) for mark in "+~-"}
     title = " ".join(str(data.get("title", "")).split())
     out = [
@@ -160,6 +165,10 @@ def _plan(data: Data) -> str:
         + f", {len(data.get('loose', ()))} in no part",
         f"parts: {len(flows)}, numbered as the page shows them",
     ]
+    if variables:
+        mine = {mark: sum(1 for i in variables if fns[i][1] == mark) for mark in "+~-"}
+        out.insert(1, PLAN_VARIABLES)
+        out.insert(5, "variables: " + ", ".join(f"{mine[m]} {PLAN_WORDS[m]}" for m in "+~-"))
     seen: set[str] = set()
 
     def line(ident: str, depth: int) -> str:
@@ -170,7 +179,8 @@ def _plan(data: Data) -> str:
         written, mark, does = fns[ident]
         first = ident not in seen
         seen.add(ident)
-        return " " * (depth + 1) + f"{mark}{written}" + (f"  {does}" if first and does else "")
+        tag = "  var" if ident in variables else ""
+        return " " * (depth + 1) + f"{mark}{written}{tag}" + (f"  {does}" if first and does else "")
 
     for n, flow in enumerate(flows, 1):
         tags = "  [skim]" if flow.get("skim") else ""

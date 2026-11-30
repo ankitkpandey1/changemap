@@ -59,6 +59,8 @@ export interface Fn {
    * first line it is written on. It is listed like a function, so everything that can be done with one works.
    */
   var?: boolean;
+  /** plan only, a variable: the line the plan says sets it, as written in the plan file */
+  value?: string;
   /** a variable: the functions (and variables) that use it on each side, as "module · function"; a long list is cut */
   used_before?: string[];
   used_now?: string[];

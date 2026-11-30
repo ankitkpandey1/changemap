@@ -355,12 +355,18 @@ The format, with an example, is in `skills/changemap/references/plan-file.md`.
 - `modules[]`: `path`, `status` (`new`, `changed`, `deleted`), `why`, `functions[]`. A function
   is a signature as text, or `{sig, status, does, steps, calls}`; a step is plain words or
   `{"call": "path:function", "text": ...}`.
+- `modules[].variables[]`, optional, Python files only: `name` (`RATE` or `Class.FIELD`),
+  `status` (`new`, `changed`, `deleted`, read as for a function), `value` (the line that sets
+  it, for `new` and `changed`), `does`, and `used_by` (functions, as `path:function`, that read
+  or write it). A part may list a variable in its `steps` as `path:NAME`; a part that lists a
+  function shows the planned variables that function is said to use.
 - `links[]` and `entries[]`, both optional; `title`, `note`, `base_sha`.
 - A function is named `path:function` everywhere.
 
 **The check** (`plancheck.py`). Before anything is drawn the file is compared with the code at
 HEAD: a `new` file must not exist, a `changed` or `deleted` one must; a `changed` or `deleted`
-function must be in its file; every call, step and link must name something in the plan or in
+function must be in its file; a `new` variable must not be in its file at HEAD, a `changed` or
+`deleted` one must; every call, step, `used_by` and link must name something in the plan or in
 the code; a removed link must be a call the code has. A plan with problems is not drawn: the
 command prints the count and one line for each problem and ends with code 2. When the files a
 plan marks `new` exist, the message names the command that shows the plan against the code.
@@ -406,7 +412,10 @@ planned item as built or not found in the code, and each changed thing the plan 
 built but not planned (a fourth view, "Plan against built"). The plan's parts are the parts of
 the page, each with how many of its functions were built, not found, or changed without being
 planned; a built function shows what the plan said beside its code. Files match by path and
-functions by name.
+functions by name. A planned variable is a box like a function: built when the code has that
+variable with that change (new, deleted or changed), not found when not, and never planned when
+the code changes one the plan did not name. A function that uses a variable is a use, drawn and
+counted apart from the calls: a use is never a call that was not planned.
 
 Tokens are spent only on writing the plan file, which the model does anyway. The skill tells
 the model to write the plan file and run this whenever it proposes work.

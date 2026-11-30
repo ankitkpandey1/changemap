@@ -43,6 +43,7 @@ def build(plan: Data, today: Snapshot, title: str, repo_url: str) -> Data:
     planned = {m["path"]: m for m in plan["modules"]}
     called = [plancheck.split_id(c)[0] for m in plan["modules"] for f in m["functions"] for c in f["calls"]]
     stepped = [plancheck.split_id(s)[0] for part in plan["parts"] for s in part["steps"]]
+    called += [plancheck.split_id(u)[0] for m in plan["modules"] for v in m["variables"] for u in v["used_by"]]
     # Files the plan does not list are drawn only when something planned touches them.
     others = {p for link in plan["links"] for p in (link["from"], link["to"])}
     others |= {e["module"] for e in plan["entries"] if e["module"]} | set(called) | set(stepped)
@@ -76,10 +77,13 @@ def build(plan: Data, today: Snapshot, title: str, repo_url: str) -> Data:
             "planned": item is not None,
         }
         if item:
-            said = (item["status"], item["why"], item["step"], [f["name"] for f in item["functions"]])
+            said: tuple[Any, ...] = (item["status"], item["why"], item["step"], [f["name"] for f in item["functions"]])
+            if item["variables"]:
+                said += ([v["name"] for v in item["variables"]],)
             mods[nid[path]].update(why=item["why"], step=item["step"], key=f"m:{path}", dig=dig(*said))
 
     pairs: dict[tuple[str, str], list[tuple[str, str, bool]]] = {}  # (file, file) -> (function, function, today)
+    use_pairs: dict[tuple[str, str], set[tuple[str, str]]] = {}  # the pairs that are a function using a variable
     for path, item in planned.items():
         for fn in item["functions"]:
             calls: list[Data] = []
@@ -128,6 +132,10 @@ def build(plan: Data, today: Snapshot, title: str, repo_url: str) -> Data:
                 made["calls"] = calls
             mods[nid[path]]["fns"].append(made)
 
+    for path, item in planned.items():
+        for var in item["variables"]:
+            mods[nid[path]]["fns"].append(_variable(var, path, nid, mods, today, pairs, use_pairs))
+
     gone = {p for p, item in planned.items() if item["status"] == "deleted"}
     said_links = {(link["from"], link["to"]): link for link in plan["links"]}
     edges: Data = {}
@@ -153,6 +161,8 @@ def build(plan: Data, today: Snapshot, title: str, repo_url: str) -> Data:
             "now": [list(p) for p in now],
             "planned": True,
         }
+        if uses := sorted(use_pairs.get((a, b), ())):
+            edge["uses"] = [list(p) for p in uses]
         if link:  # the plan names this link itself, so it can be answered; the rest are answered call by call
             edge.update(key=f"l:{a}>{b}", dig=dig(when))
         edges[f"e{len(edges)}"] = edge
@@ -199,6 +209,76 @@ def build(plan: Data, today: Snapshot, title: str, repo_url: str) -> Data:
     return data
 
 
+def _shown(text: str) -> str:
+    """A variable's line as the map shows it: one line, cut at the length the data file uses."""
+    line = text.strip().split("\n")[0].strip()
+    return line if len(line) <= delta.MAX_SHOWN else line[: delta.MAX_SHOWN - 1] + "…"
+
+
+def _variable(
+    var: Data,
+    path: str,
+    nid: dict[str, str],
+    mods: Data,
+    today: Snapshot,
+    pairs: dict[tuple[str, str], list[tuple[str, str, bool]]],
+    use_pairs: dict[tuple[str, str], set[tuple[str, str]]],
+) -> Data:
+    """A planned variable as an item of its module's `fns`, the same shape as a changed variable in a data file.
+
+    `used_by` is what the plan says; the users of today's code come from the linker. A use is drawn as a use:
+    in the arrow's `uses`, never as a call.
+    """
+    name, was = var["name"], var["today"]
+    qual = f"{today.index.names.get(path, module_name(path))}:{name}"
+    users = sorted(today.index.used_by.get(qual, ()))[: delta.MAX_USERS]
+    used_before = [_user_label(today, u) for u in users]
+    used_now: list[str] = []
+    for written in var["used_by"]:
+        a, fa = plancheck.split_id(written)
+        used_now.append(f"{mods[nid[a]]['name']} · {fa}")
+        there = f"{today.index.names.get(a, '')}:{fa}" in today.index.used_by.get(qual, ())
+        if a != path:
+            pairs.setdefault((a, path), []).append((fa, name, there))
+            use_pairs.setdefault((a, path), set()).add((fa, name))
+    before = None
+    if was and today.text(path) is not None:
+        before = _shown(today.text(path).split("\n")[was.start - 1] if today.text(path) else "")  # type: ignore[union-attr]
+    made: Data = {
+        "name": name,
+        "sig": name,
+        "kind": KIND[var["status"]],
+        "route": None,
+        "main": True,
+        "before": before,
+        "now": _shown(var["value"]) if var["value"] else None,
+        "bline": was.line if was else None,
+        "hline": None,
+        "cb": [],
+        "ch": [],
+        "src_before": None,
+        "src_now": None,
+        "bstart": was.start if was else None,
+        "bend": was.end if was else None,
+        "key": f"f:{path}:{name}",
+        "dig": dig(name, var["status"], var["does"], var["value"], sorted(var["used_by"])),
+        "var": True,
+        "value": var["value"],
+        "used_before": used_before,
+        "used_now": sorted(used_now),
+        "users": [len(today.index.used_by.get(qual, ())), len(used_now)],
+    }
+    if var["does"]:
+        made["does"] = var["does"]
+    return made
+
+
+def _user_label(today: Snapshot, qual: str) -> str:
+    mod, fn = delta.module_of(qual), delta.func_of(qual)
+    path = today.index.paths.get(mod)
+    return f"{naming.short(_display(path) if path else mod)} · {fn}"
+
+
 MAX_NAMES = 5000
 
 
@@ -213,7 +293,7 @@ def _names(today: Snapshot, paths: list[str], planned: dict[str, Data]) -> list[
         text = today.text(path) if reader and path in today.files else None
         record = reader.parse(text.encode()) if reader and text is not None else None
         dropped = {f["name"] for f in said.get("functions", ()) if f["status"] == "deleted"}
-        out.update(f"{path}:{f.qual}" for f in (record.funcs if record else ()) if f.qual not in dropped)
+        out.update(f"{path}:{f.qual}" for f in (record.funcs if record else ()) if f.qual not in dropped and not f.var)
         out.update(f"{path}:{f['name']}" for f in said.get("functions", ()) if f["status"] != "deleted")
     return sorted(out)[:MAX_NAMES]
 
@@ -249,7 +329,7 @@ def _parts(plan: Data, planned: dict[str, Data], nid: dict[str, str], mods: Data
     if not parts:
         by_step: dict[int, list[Data]] = {}
         for item in plan["modules"]:
-            if item["functions"]:
+            if item["functions"] or item["variables"]:
                 by_step.setdefault(item["step"], []).append(item)
         if len(by_step) > 1:
             derived = True
@@ -263,26 +343,45 @@ def _parts(plan: Data, planned: dict[str, Data], nid: dict[str, str], mods: Data
                         "title": f"Step {n}: {', '.join(named[:3])}{more}",
                         "why": files[0]["why"] if len(files) == 1 else "",
                         "skim": False,
-                        "steps": [f"{m['path']}:{f['name']}" for m in files for f in m["functions"]],
+                        "steps": [f"{m['path']}:{f['name']}" for m in files for f in m["functions"] + m["variables"]],
                     }
                 )
-    fn_of = {(p, f["name"]): f for p, item in planned.items() for f in item["functions"]}
+    fn_of = {(p, f["name"]): f for p, item in planned.items() for f in item["functions"] + item["variables"]}
+    variable = {(p, f["name"]) for p, item in planned.items() for f in item["variables"]}
+    users_of: dict[tuple[str, str], list[tuple[str, str]]] = {}  # a variable -> the functions the plan says use it
+    uses_of: dict[tuple[str, str], list[tuple[str, str]]] = {}  # a function -> the variables it uses
+    for p, item in planned.items():
+        for v in item["variables"]:
+            for written in v["used_by"]:
+                user = plancheck.split_id(written)
+                users_of.setdefault((p, v["name"]), []).append(user)
+                uses_of.setdefault(user, []).append((p, v["name"]))
     out: list[Data] = []
     used: set[tuple[str, str]] = set()
     for part in parts:
         depth: dict[tuple[str, str], int] = {}
         before: list[Data] = []
         now: list[Data] = []
+        # a function is followed by the planned variables it uses, one level down, unless the part lists them itself
+        listed: list[tuple[str, str]] = []
         for written in part["steps"]:
-            at = plancheck.split_id(written)
+            listed.append(plancheck.split_id(written))
+            listed += uses_of.get(listed[-1], [])
+        for at in dict.fromkeys(listed):
             if at[0] not in nid:
                 continue
+            written = f"{at[0]}:{at[1]}"
             fn = fn_of.get(at)
-            callers = [depth[c] for c in depth if c != at and written in (fn_of.get(c) or {}).get("calls", ())]
+            if at in variable:
+                callers = [depth[u] for u in users_of.get(at, ()) if u in depth]
+            else:
+                callers = [depth[c] for c in depth if c != at and written in (fn_of.get(c) or {}).get("calls", ())]
             depth[at] = min(callers) + 1 if callers else 0
             used.add(at)
             box = mods[nid[at[0]]]
             step = {"id": f"{box['module']}:{at[1]}", "m": nid[at[0]], "mod": box["name"], "fn": at[1], "d": depth[at]}
+            if at in variable:
+                step["v"] = True
             status = fn["status"] if fn else "same"
             if status != "new":
                 before.append({**step, "st": {"deleted": "only", "changed": "changed"}.get(status, "same")})
@@ -458,6 +557,9 @@ def _merge_modules(mods: Data, real: Data, head: Snapshot) -> dict[str, str]:
             continue
         for fn in mod["fns"]:
             new_calls = set(fn.get("ch", ())) - set(fn.get("cb", ())) if fn.get("built") == "yes" else set()
+            new_calls -= set(fn.get("uses", ()))  # a variable the code uses is a use, not a call
+            if fn.get("var"):
+                new_calls = set()
             for call in fn.get("calls", ()):
                 path, name = plancheck.split_id(call["to"])
                 caller = f"{names.get(mod['file'], '')}:{fn['name']}"
@@ -478,21 +580,37 @@ def _judge_module(mod: Data, real: Data) -> None:
     mod.update({**real, **keep, "fns": fns, "built": "yes"})
 
 
-SAID = ("sig", "does", "steps", "calls", "key", "dig")  # what the plan says about a function, kept beside its code
+SAID = (
+    "sig",
+    "does",
+    "steps",
+    "calls",
+    "key",
+    "dig",
+    "value",
+)  # what the plan says about a function, kept beside its code
 
 
 def _judge_functions(planned: list[Data], real: list[Data]) -> list[Data]:
     """Planned functions found by name in the real change are built; real ones left over were never planned."""
-    unused = {f["name"]: f for f in real}
+    unused = {(f["name"], bool(f.get("var"))): f for f in real}
     out: list[Data] = []
     for fn in planned:
-        found = unused.get(fn["name"])
-        if found and (found["kind"] == "gone") == (fn["kind"] == "gone"):
-            del unused[fn["name"]]
+        key = (fn["name"], bool(fn.get("var")))
+        found = unused.get(key)
+        if found and _same_change(fn, found):
+            del unused[key]
             out.append({**found, **{k: fn[k] for k in SAID if k in fn}, "built": "yes"})
         else:
             out.append({**fn, "built": "no"})
     return out + [{**f, "unplanned": True} for f in unused.values()]
+
+
+def _same_change(planned: Data, real: Data) -> bool:
+    """Both delete it or neither does. A variable must also be new, or not new, as planned."""
+    if (real["kind"] == "gone") != (planned["kind"] == "gone"):
+        return False
+    return not planned.get("var") or (real["kind"] == "new") == (planned["kind"] == "new")
 
 
 def _mark(mod: Data, built: str) -> None:
@@ -518,13 +636,20 @@ def _merge_links(
         pair = (names.get(a, module_name(a)), names.get(b, module_name(b)))
         edge["built"] = "yes" if (pair in calls) != (edge["when"] == "before") else "no"
         if edge["now"]:
+            used = {tuple(p) for p in edge.get("uses", ())}
             edge["said"] = edge["now"]
             edge["missing"] = [
                 [fa, fb]
                 for fa, fb in edge["now"]
-                if f"{pair[1]}:{fb}" not in head.index.calls.get(f"{pair[0]}:{fa}", ())
+                if not (
+                    f"{pair[0]}:{fa}" in head.index.used_by.get(f"{pair[1]}:{fb}", ())
+                    if (fa, fb) in used
+                    else f"{pair[1]}:{fb}" in head.index.calls.get(f"{pair[0]}:{fa}", ())
+                )
             ]
-            edge["before"], edge["now"] = [], []  # the real pairs come from the real link, when there is one
+            if not all(tuple(p) in used for p in edge["now"]):
+                edge["before"], edge["now"] = [], []  # the real pairs come from the real link, when there is one
+                edge.pop("uses", None)
     planned = {(e["a"], e["b"]): i for i, e in data["edges"].items()}
     placed: dict[str, str] = {}
     for rid, edge in real.items():
@@ -534,10 +659,24 @@ def _merge_links(
             mine = data["edges"][planned[pair]]
             if "said" in mine:
                 mine.update({k: edge[k] for k in ("before", "now", "guessed", "refs") if k in edge})
+                mine.pop("uses", None)
+                if "uses" in edge:
+                    mine["uses"] = edge["uses"]
         elif edge["when"] != "both":
             placed[rid] = f"x{len(data['edges'])}"
             ends = mods[pair[0]].get("file") and mods[pair[1]].get("file")  # a package with no file is not a claim
-            data["edges"][placed[rid]] = {**edge, "a": pair[0], "b": pair[1], **({"unplanned": True} if ends else {})}
+            used = {
+                tuple(p) for p in edge.get("uses", ())
+            }  # a link that holds only uses is no call that was not planned
+            calls_only = not (edge["before"] + edge["now"]) or any(
+                tuple(p) not in used for p in edge["before"] + edge["now"]
+            )
+            data["edges"][placed[rid]] = {
+                **edge,
+                "a": pair[0],
+                "b": pair[1],
+                **({"unplanned": True} if ends and calls_only else {}),
+            }
     return placed
 
 
@@ -552,4 +691,6 @@ def _existing_links(today: Snapshot) -> set[tuple[str, str]]:
     for caller, callees in today.index.calls.items():
         a = caller.split(":")[0]
         pairs.update((a, c.split(":")[0]) for c in callees)
+    for variable, users in today.index.used_by.items():  # a use is a link too
+        pairs.update((u.split(":")[0], variable.split(":")[0]) for u in users)
     return pairs

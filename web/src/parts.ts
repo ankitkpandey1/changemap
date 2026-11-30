@@ -1,5 +1,5 @@
 import { LOOSE, NO_AGENT, NONE, BY_PART, partBox } from "./lens";
-import { allCalls, callHidden, fnId, valueOf, type Arrow, type Call, type VNode } from "./model";
+import { allCalls, callHidden, fnId, things, valueOf, type Arrow, type Call, type VNode } from "./model";
 import { span } from "./source";
 import type { Data, Flow, FnKind, Mode } from "./types";
 
@@ -68,12 +68,15 @@ export interface Part {
   unknown: string[];
   claimed: number;
   /** plan against built: its functions the plan named and the code has, named and not found, and changed without being named */
-  built?: { yes: number; no: number; extra: number };
+  built?: { yes: number; no: number; extra: number; vars: { yes: number; no: number; extra: number } };
 }
 
 /** A part's functions against the built code, in words: "4 built · 1 not found · 1 not planned". */
-export const builtWords = (b: NonNullable<Part["built"]>) =>
-  [b.yes && `${b.yes} built`, b.no && `${b.no} not found`, b.extra && `${b.extra} not planned`].filter(Boolean).join(" · ") || "nothing of it changed";
+export const builtWords = (b: NonNullable<Part["built"]>) => {
+  // a part with variables says how many of its things are functions and how many are variables
+  const say = (k: "yes" | "no" | "extra", word: string) => (b.vars.yes + b.vars.no + b.vars.extra ? b[k] && `${things(b[k] - b.vars[k], b.vars[k])} ${word}` : b[k] && `${b[k]} ${word}`);
+  return [say("yes", "built"), say("no", "not found"), say("extra", "not planned")].filter(Boolean).join(" · ") || "nothing of it changed";
+};
 
 export interface Parts {
   list: Part[];
@@ -201,7 +204,20 @@ function build(data: Data, withAgent: boolean): Parts | null {
       mods: [...new Set(p.fns.map((f) => f.mod))],
       drawn: new Set(p.fns.slice(0, PART_MAX).map((f) => key(f.mod, f.name))),
       lines: lines ?? (real.some((f) => data.mods[f.mod].fns[f.index].lines) ? sum : null),
-      ...(judged ? { built: { yes: real.filter((f) => fn(f).built === "yes").length, no: real.filter((f) => fn(f).built === "no").length, extra: real.filter((f) => fn(f).unplanned).length } } : {}),
+      ...(judged
+        ? {
+            built: {
+              yes: real.filter((f) => fn(f).built === "yes").length,
+              no: real.filter((f) => fn(f).built === "no").length,
+              extra: real.filter((f) => fn(f).unplanned).length,
+              vars: {
+                yes: real.filter((f) => f.var && fn(f).built === "yes").length,
+                no: real.filter((f) => f.var && fn(f).built === "no").length,
+                extra: real.filter((f) => f.var && fn(f).unplanned).length,
+              },
+            },
+          }
+        : {}),
     };
   };
   for (const i of shown) {

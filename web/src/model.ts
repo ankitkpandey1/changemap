@@ -74,8 +74,9 @@ export function allCalls(data: Data): Call[] {
         ref: refd.has(k),
         ...(used.has(k) ? { use: true } : {}),
         planned: claim || from?.planned,
-        built: from?.built,
-        unplanned: from?.unplanned,
+        // a use is judged with its variable, never as a call that was or was not planned
+        built: used.has(k) ? undefined : from?.built,
+        unplanned: used.has(k) ? undefined : from?.unplanned,
       });
     }
   };

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -42,6 +43,8 @@ STATUS = {
 }
 ENTRY_STATUS = {"new": "added", "changed": "changed", "deleted": "removed"}  # an entry's words, kept as before
 SAMPLE = "billing/api.py:create_invoice"
+VAR_SAMPLE = "TAX_RATE"
+VARIABLE = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")  # RATE, Limits.MAX
 MAX_PROBLEMS = 60  # lines printed; the count of the rest is said
 
 
@@ -134,6 +137,7 @@ class _Check:
         self.problems: list[str] = []
         self.warnings: list[str] = []
         self._funcs: dict[str, dict[str, Func] | None] = {}
+        self._vars: dict[str, dict[str, Func]] = {}
         self._linked: set[tuple[str, str]] | None = None
         self.unsure: set[str] = set()  # planned files whose function list could not be read
 
@@ -146,15 +150,22 @@ class _Check:
         """The functions of today's file by name. None when there is no such file or no reader reads it."""
         if path not in self._funcs:
             found: dict[str, Func] | None = None
+            self._vars[path] = {}
             reader = readers.for_path(path)
             if path in self.today.files and reader:
                 self.today.load_text([path])
                 text = self.today.text(path)
                 record = reader.parse(text.encode()) if text is not None else None
                 if record is not None:
-                    found = {f.qual: f for f in record.funcs}
+                    found = {f.qual: f for f in record.funcs if not f.var}
+                    self._vars[path] = {f.qual: f for f in record.funcs if f.var}
             self._funcs[path] = found
         return self._funcs[path]
+
+    def variables_today(self, path: str) -> dict[str, Func]:
+        """The variables of today's file by name (`RATE`, `Class.FIELD`); none when the file is not read."""
+        self.functions_today(path)
+        return self._vars[path]
 
     def linked(self, a: str, b: str) -> bool | None:
         """Does today's code call from file `a` into file `b`? None when changemap does not read one of them."""
@@ -240,6 +251,7 @@ class _Check:
         planned = self.modules(raw["modules"])
         plan["modules"] = list(planned.values())
         self.calls(planned)
+        self.uses(planned)
         plan["links"] = self.links(self.items(raw, "links", "plan"), planned)
         plan["entries"] = self.entries(self.items(raw, "entries", "plan"), planned)
         plan["parts"] = self.parts(self.items(raw, "parts", "plan"), planned)
@@ -288,13 +300,15 @@ class _Check:
             if group is not None and not isinstance(group, str):
                 self.bad(where, "`group` must be text, the name of the folder box to draw the file in.")
                 group = None
+            fns = self.functions(item, path, status or "changed", where)
             planned[path] = {
                 "path": path,
                 "status": status or "changed",
                 "group": group.strip() if group else None,
                 "step": self.step(item, where),
                 "why": self.text(item, "why", where),
-                "functions": self.functions(item, path, status or "changed", where),
+                "functions": fns,
+                "variables": self.variables(item, path, status or "changed", where, {f["name"] for f in fns}),
             }
         return planned
 
@@ -364,8 +378,77 @@ class _Check:
             )
         return out
 
-    def target(self, written: Any, where: str, planned: dict[str, Data], calling: bool) -> str | None:
-        """A function named as `path:function`, as "path:function" in its clean form; None with a problem."""
+    def variables(self, item: Data, path: str, status: str, where: str, taken: set[str]) -> list[Data]:
+        """A file's planned variables, checked like its functions: the same words, the same rules about today's file."""
+        listed = self.items(item, "variables", where)
+        reader = readers.for_path(path)
+        if listed and (reader is None or reader.language != "Python"):
+            self.bad(where, "has `variables`, which are read in Python files only. Drop them.")
+            return []
+        today = self.variables_today(path) if path in self.today.files else None
+        out: list[Data] = []
+        names: set[str] = set()
+        for j, written in enumerate(listed):
+            at = f"{where} variables[{j}]"
+            if not isinstance(written, dict):
+                self.bad(at, f'must be an object: {{"name": "{VAR_SAMPLE}", "status": "new", "value": "..."}}.')
+                continue
+            name = written.get("name")
+            if not isinstance(name, str) or not VARIABLE.fullmatch(name.strip()):
+                self.bad(at, f"`name` must be the variable as the code writes it, such as {VAR_SAMPLE} or Limits.MAX.")
+                continue
+            name = name.strip()
+            at = f"{where} {name}"
+            if name in names or name in taken:
+                self.bad(at, "this name is listed twice in the file, as a variable or a function. Keep one.")
+                continue
+            names.add(name)
+            there = today is not None and name in today
+            said = self.word(written["status"], at) if written.get("status") is not None else None
+            if status in ("new", "deleted"):
+                if said not in (None, status):
+                    self.bad(at, f"is marked {said} in a file the plan marks {status}. Drop its `status`.")
+                kind = status
+            elif said is None:
+                kind = "changed" if there else "new"
+            else:
+                kind = said
+                if today is not None and said == "new" and there:
+                    self.bad(at, "is marked new, but today's file has a variable of that name. Use changed.")
+                elif today is not None and said != "new" and not there:
+                    self.bad(
+                        at, f"is marked {said}, but today's file has no variable of that name.{self.close(name, today)}"
+                    )
+            if kind == "deleted" and status == "deleted" and today is not None and not there:
+                self.bad(
+                    at, f"is to be deleted, but today's file has no variable of that name.{self.close(name, today)}"
+                )
+            value = self.text(written, "value", at).split("\n")[0].strip()
+            if kind != "deleted" and not value:
+                self.bad(
+                    at, f"needs `value`: the line that sets it, as it will be written, such as {VAR_SAMPLE} = 0.2."
+                )
+            used = list(self.items(written, "used_by", at))
+            if kind == "deleted" and used:
+                self.bad(at, "is to be deleted, so it cannot have `used_by`. Drop it.")
+                used = []
+            out.append(
+                {
+                    "name": name,
+                    "status": kind,
+                    "value": value,
+                    "does": self.text(written, "does", at),
+                    "used_by": used,
+                    "today": today.get(name) if today else None,
+                }
+            )
+        return out
+
+    def target(
+        self, written: Any, where: str, planned: dict[str, Data], calling: bool, variables: bool = False
+    ) -> str | None:
+        """A function named as `path:function`, as "path:function" in its clean form; None with a problem.
+        With `variables`, a variable of the plan or of today's file is found too."""
         if not isinstance(written, str) or ":" not in written:
             shown = json.dumps(written, ensure_ascii=False)
             self.bad(where, f"{shown} does not name a function. Write path:function, such as {SAMPLE}.")
@@ -375,10 +458,13 @@ class _Check:
             self.bad(where, f'"{written}" does not name a function. Write path:function, such as {SAMPLE}.')
             return None
         today = self.functions_today(path)
+        if variables and today is not None:
+            today = {**today, **self.variables_today(path)}
         if path in self.unsure:
             return f"{path}:{name}"
         if path in planned:
-            fn = next((f for f in planned[path]["functions"] if f["name"] == name), None)
+            mine = planned[path]["functions"] + (planned[path]["variables"] if variables else [])
+            fn = next((f for f in mine if f["name"] == name), None)
             if fn:
                 if calling and fn["status"] == "deleted":
                     self.bad(where, f"calls {path}:{name}, which the plan deletes.")
@@ -386,7 +472,7 @@ class _Check:
                 return f"{path}:{name}"
             if planned[path]["status"] != "new" and (today is None or name in today):
                 return f"{path}:{name}"
-            names = {f["name"] for f in planned[path]["functions"]} | set(today or ())
+            names = {f["name"] for f in mine} | set(today or ())
             self.bad(where, f"{path} has no function {name} in the plan or in today's code.{self.close(name, names)}")
             return None
         if path in self.today.files:
@@ -424,6 +510,25 @@ class _Check:
                     self.bad(where, "is to be deleted, so it cannot have calls. Drop `calls` and `steps`.")
                     found = []
                 fn["calls"] = [c for c in found if c != f"{path}:{fn['name']}"]
+
+    def uses(self, planned: dict[str, Data]) -> None:
+        """The functions each planned variable says use it, checked and written as `path:function`."""
+        for path, module in planned.items():
+            for var in module["variables"]:
+                where = f"{path} {var['name']} used_by"
+                found: list[str] = []
+                for written in var["used_by"]:
+                    to = self.target(written, where, planned, False)
+                    if to and to not in found:
+                        at, name = split_id(to)
+                        if any(
+                            f["name"] == name and f["status"] == "deleted"
+                            for f in planned.get(at, {}).get("functions", ())
+                        ):
+                            self.bad(where, f"{to} is deleted by the plan, so it cannot use a variable.")
+                        else:
+                            found.append(to)
+                var["used_by"] = found
 
     def links(self, raw: list[Any], planned: dict[str, Data]) -> list[Data]:
         out: list[Data] = []
@@ -530,7 +635,7 @@ class _Check:
                 skim = False
             steps: list[str] = []
             for written in self.items(part, "steps" if "steps" in part else "functions", where):
-                to = self.target(written, f"{where} steps", planned, False)
+                to = self.target(written, f"{where} steps", planned, False, True)
                 if to and to not in steps:
                     steps.append(to)
             if not steps and not any(p.startswith(where) for p in self.problems):

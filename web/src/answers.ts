@@ -14,7 +14,7 @@ import type { Answer, Data, Round, Verdict, View } from "./types";
 export interface Item {
   key: string;
   dig: string;
-  /** "part", "file", "function", "call", "step", "link", or the kind of an entry point */
+  /** "part", "file", "function", "variable", "call", "step", "link", or the kind of an entry point */
   what: string;
   name: string;
   view: View;
@@ -41,7 +41,7 @@ export function planItems(d: Data): Item[] {
     m.fns.forEach((f, index) => {
       const view: View = { kind: "fn", id, index };
       const name = `${m.file}:${f.name}`;
-      put(f, "function", name, view, fnId(id, f.name));
+      put(f, f.var ? "variable" : "function", name, view, fnId(id, f.name));
       for (const c of f.calls ?? []) put(c, "call", `${name} -> ${c.to}`, view);
       // a step that is a call is answered as that call
       (f.steps ?? []).forEach((s, n) => !s.call && put(s, "step", `${name} step ${n + 1}: ${s.text}`, view));

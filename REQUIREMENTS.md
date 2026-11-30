@@ -231,6 +231,8 @@ Done:
   answers back to the AI through the command that serves the page (`--plan FILE --watch`),
   the next plan on the same page with what changed marked, and Approve.
 - Plan against built (`--plan FILE BASE HEAD`), read by the plan's own parts.
+- A plan can name variables to add, change or delete (Python only). They are answered like
+  functions, and plan against built says built, missing or never planned.
 - A very large change: on one made-up change (40 packages, 4,000 files, 40,000 functions, 1.8
   million changed lines) the first box is drawn in about 3 seconds in Chrome, where it took
   169 seconds before, and the first screen has 165 boxes, where it had 26,878.
@@ -245,7 +247,6 @@ Still missing or limited:
   is not built yet; those still list only new named values. In Python a value set as
   `self.x = ...` inside a method is not a variable of the map, and a use is followed only where
   the code says what an object is: a field read through an object nothing types is not seen.
-- A plan cannot name variables yet.
 
 - Very large changes were measured once, on a made-up repository, in one browser. On it the
   command still takes about nine and a half minutes and 1.4 GB of memory, and the page is one

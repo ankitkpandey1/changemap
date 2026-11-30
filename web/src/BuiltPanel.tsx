@@ -5,7 +5,7 @@ import type { BuiltGroup, Data, Fn } from "./types";
 /* The page that puts a plan next to the code that was built from it. */
 
 export const tallyThings = (things: Thing[]) =>
-  (["module", "function", "link", "entry"] as const)
+  (["module", "function", "variable", "link", "entry"] as const)
     .flatMap((k) => {
       const count = things.filter((t) => t.kind === k).length;
       return count ? [n(count, k === "entry" ? "entry point" : k === "module" ? "file" : k)] : [];
@@ -71,7 +71,7 @@ export function PlanSaid({ data, f, go }: { data: Data; f: Fn; go: Props["go"] }
   if (f.unplanned)
     return (
       <p className="plan-said">
-        <Built x={f} how={f.kind === "gone" ? "deleted" : f.kind === "new" ? undefined : "edited"} /> The plan did not name this function.
+        <Built x={f} how={f.kind === "gone" ? "deleted" : f.kind === "new" ? undefined : "edited"} /> The plan did not name this {f.var ? "variable" : "function"}.
       </p>
     );
   if (!f.built && !f.does && !f.steps?.length && !f.calls?.length) return null;
@@ -87,7 +87,18 @@ export function PlanSaid({ data, f, go }: { data: Data; f: Fn; go: Props["go"] }
       <h3>
         What the plan said <Built x={f} />
       </h3>
-      {f.sig && (
+      {f.var && f.value && (
+        <p className="small">
+          <code>{f.value}</code>
+          {f.now && f.now !== f.value && (
+            <>
+              {" "}
+              <span className="mut">The code has</span> <code>{f.now}</code>
+            </>
+          )}
+        </p>
+      )}
+      {f.sig && !f.var && (
         <p className="small">
           <code>{f.sig}</code>
           {differs && (

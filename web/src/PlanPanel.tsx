@@ -283,13 +283,51 @@ function InParts({ p, id, name, now }: { p: P; id: string; name: string; now: nu
   );
 }
 
+/** Who uses a planned variable: the functions the plan says do, and those that use it in today's code. */
+function PlanUsedBy({ p, f }: { p: P; f: Fn }) {
+  const { data, go } = p;
+  const [now, was] = [f.used_now ?? [], f.used_before ?? []];
+  const row = (u: string, say: string) => {
+    const [mod, fn] = u.split(" · ");
+    const id = Object.keys(data.mods).find((k) => data.mods[k].name === mod);
+    const at = id ? data.mods[id].fns.findIndex((x) => x.name === fn) : -1;
+    const body = (
+      <>
+        <span className="mut">{mod}</span> <code>{fn}</code> <span className="mut small">{say}</span>
+      </>
+    );
+    return id ? (
+      <Row key={u + say} onClick={() => go(at >= 0 ? { kind: "fn", id, index: at } : { kind: "mod", id })}>
+        {body}
+      </Row>
+    ) : (
+      <div key={u + say} className="prow">
+        {body}
+      </div>
+    );
+  };
+  return (
+    <>
+      <h3>Used by</h3>
+      {now.length === 0 && <p className="mut small">{f.kind === "gone" ? "The plan deletes it." : "The plan names no function that uses it."}</p>}
+      {now.map((u) => row(u, "the plan says it uses this"))}
+      {was.filter((u) => !now.includes(u)).map((u) => row(u, "uses it in today's code"))}
+      {(f.users?.[0] ?? 0) > was.length && (
+        <p className="mut small">
+          The first {was.length.toLocaleString()} of {f.users![0].toLocaleString()} functions that use it today are named.
+        </p>
+      )}
+    </>
+  );
+}
+
 function PlanFn({ p, id, index, flow }: { p: P; id: string; index: number; flow?: { index: number; stop: Stop } }) {
   const { data, plan, go, mode, lens } = p;
   const m = data.mods[id];
   const f = m.fns[index];
   const today = fnSource(m, f, "before");
   const sig = f.sig ?? f.name;
-  const changed = f.before && f.sig && f.before !== f.sig && f.kind !== "new";
+  const changed = f.var ? !!f.before && f.kind !== "new" : f.before && f.sig && f.before !== f.sig && f.kind !== "new";
   return (
     <>
       <Crumbs
@@ -306,23 +344,35 @@ function PlanFn({ p, id, index, flow }: { p: P; id: string; index: number; flow?
       />
       {flow ? <StopBar data={data} flow={flow.index} stop={flow.stop} mode={mode} go={go} /> : <Walk data={data} view={{ id, index }} go={go} />}
       <h2>
-        <code>{sig}</code>
+        <code>{f.var ? f.name : sig}</code>
       </h2>
       <p>
-        <Tag kind={f.kind}>{FN_WORD[f.kind]}</Tag> <RoundTag plan={plan} k={f.key} /> <span className="mut small">in {file(m)}</span>
+        <Tag kind={f.kind}>{FN_WORD[f.kind]}</Tag> <RoundTag plan={plan} k={f.key} />{" "}
+        <span className="mut small">
+          {f.var ? "variable " : ""}in {file(m)}
+        </span>
       </p>
+      {f.var && f.now && (
+        <p className="small">
+          Will be: <code>{f.now}</code>
+        </p>
+      )}
       {changed && (
         <p className="small mut">
           Today: <code>{f.before}</code>
         </p>
       )}
-      {f.does ? <p className="plan-does">{f.does}</p> : <p className="mut small">The plan does not say what this function does. Ask for more detail if you need it.</p>}
+      {f.does ? (
+        <p className="plan-does">{f.does}</p>
+      ) : (
+        <p className="mut small">{f.var ? "The plan does not say what this variable is for." : "The plan does not say what this function does."} Ask for more detail if you need it.</p>
+      )}
       <AnswerBox key={f.key} p={p} k={f.key} main />
-      <Planned p={p} id={id} f={f} flow={flow} />
+      {f.var ? <PlanUsedBy p={p} f={f} /> : <Planned p={p} id={id} f={f} flow={flow} />}
       <InParts p={p} id={id} name={f.name} now={flow?.index ?? null} />
       {today != null ? (
         <>
-          <h3>{f.kind === "gone" ? "The code the plan deletes" : "The code today"}</h3>
+          <h3>{f.kind === "gone" ? `The code the plan deletes` : `The code today`}</h3>
           <Code text={today} kind={f.kind === "gone" ? "del" : "same"} start={startLine(m, f, "before")} />
         </>
       ) : (
@@ -365,11 +415,12 @@ function PlanMod({ p, id }: { p: P; id: string }) {
         <Code text={today} kind="same" />
       ) : (
         <>
-          <h3>Planned functions</h3>
+          <h3>{m.fns.length > 0 && m.fns.every((f) => f.var) ? "Planned variables" : m.fns.some((f) => f.var) ? "Planned functions and variables" : "Planned functions"}</h3>
           {m.fns.length === 0 && <p className="mut">{m.planned ? "The plan names no function in this file." : "The plan changes nothing here. Planned code calls into it."}</p>}
           {m.fns.map((f, index) => (
             <Row key={f.name} onClick={() => go({ kind: "fn", id, index })} right={<Tag kind={f.kind}>{FN_WORD[f.kind]}</Tag>}>
               <code>{f.sig ?? f.name}</code>
+              {f.var && f.now && <code className="mut var-value">{f.now}</code>}
               {f.does && <span className="mut small">{f.does}</span>}
               <RoundTag plan={plan} k={f.key} />
               {plan.get(f.key) && <span className={`when ans-w-${plan.get(f.key)!.verdict}`}>{SAID[plan.get(f.key)!.verdict]}</span>}
@@ -421,7 +472,7 @@ function PlanLinks({ p }: { p: P }) {
           ["arrow", null],
         ]}
       />
-      <h2>{n(named.length + whole.length, "planned call")} in this arrow</h2>
+      <h2>{n(named.length + whole.length, named.length > 0 && !whole.length && named.every((c) => c.use) ? "planned use" : "planned call")} in this arrow</h2>
       {named.map((c) => {
         const k = callKey(data, c.a, c.fa, c.b, c.fb);
         const pc = planned(c.a, c.fa, k);
@@ -430,11 +481,23 @@ function PlanLinks({ p }: { p: P }) {
             <button className="linkish" onClick={() => go(fnView(data, c.a, c.fa, undefined, mode))}>
               <code>{c.fa}</code>
             </button>
-            <ArrowRight size={13} aria-label="calls" />
+            <ArrowRight size={13} aria-label={c.use ? "uses" : "calls"} />
             <button className="linkish" onClick={() => go(fnView(data, c.b, c.fb, undefined, mode))}>
               <code>{c.fb}</code>
             </button>
-            <span className={`when w-${c.when}`}>{c.when === "now" ? "call to add" : c.when === "before" ? "call to remove" : "already called today"}</span>
+            <span className={`when w-${c.when}`}>
+              {c.use
+                ? c.when === "now"
+                  ? "use to add"
+                  : c.when === "before"
+                    ? "use to remove"
+                    : "already used today"
+                : c.when === "now"
+                  ? "call to add"
+                  : c.when === "before"
+                    ? "call to remove"
+                    : "already called today"}
+            </span>
             {pc && <AnswerBox key={k} p={p} k={k} which={["reject", "ask"]} call={pc} small />}
           </div>
         );
@@ -555,7 +618,7 @@ function PlanPart({ p, index }: { p: P; index: number }) {
           Walk this part <ChevronRight size={14} aria-hidden="true" />
         </button>
       )}
-      <h3>Its functions, in the order they run</h3>
+      <h3>{rows.some(({ s }) => s.v) ? "Its functions and variables, in the order they run" : "Its functions, in the order they run"}</h3>
       <div className="part-fns">
         {rows.map(({ s, side }, i) => {
           const fn = s.m ? data.mods[s.m].fns.find((x) => x.name === s.fn) : undefined;
@@ -566,6 +629,7 @@ function PlanPart({ p, index }: { p: P; index: number }) {
               <span className="step-main">
                 <span className="mut small">{s.m ? file(data.mods[s.m]) : s.mod}</span>
                 <code>{fn?.sig ?? s.fn}</code>
+                {fn?.var && fn.now && <code className="mut var-value">{fn.now}</code>}
                 {fn?.does && <span className="small">{fn.does}</span>}
                 <span className="step-tags">
                   <Tag kind={fn ? fn.kind : "other"}>{fn ? FN_WORD[fn.kind] : s.m ? "exists today, not changed" : "not in the code or the plan"}</Tag>

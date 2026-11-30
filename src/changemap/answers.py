@@ -43,7 +43,7 @@ def items(data: Data) -> dict[str, Data]:
         put(mod, "file", mod["file"] or mod["name"])
         for fn in mod["fns"]:
             name = f"{mod['file']}:{fn['name']}"
-            put(fn, "function", name)
+            put(fn, "variable" if fn.get("var") else "function", name)
             for call in fn.get("calls", ()):
                 put(call, "call", f"{name} -> {call['to']}")
             for n, step in enumerate(fn.get("steps", ()), 1):
