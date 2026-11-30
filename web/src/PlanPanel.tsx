@@ -612,7 +612,7 @@ function PlanPart({ p, index }: { p: P; index: number }) {
       </p>
       <Why text={f.why} />
       <AnswerBox key={f.key} p={p} k={f.key} main />
-      {lens.parts && <PartLinks data={data} lens={lens} id={partBox(index)} mode={mode} go={go} />}
+      {lens.parts && <PartLinks key={index} data={data} lens={lens} id={partBox(index)} mode={mode} go={go} />}
       {first && (
         <button className="btn primary" onClick={() => go({ kind: "flow", index, stop: first.stop })} title="Open the first function of this part. Then n and p move along it.">
           Walk this part <ChevronRight size={14} aria-hidden="true" />

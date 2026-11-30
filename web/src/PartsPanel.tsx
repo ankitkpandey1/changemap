@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bot, Check, PackageOpen, Play } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronRight, PackageOpen, Play } from "lucide-react";
 import { Crumbs, FnRow, Paged, ROOT, Row, n, type Props } from "./common";
 import { NO_AGENT } from "./lens";
 import { builtWords, fnById, partArrows, partsOf, type Part } from "./parts";
@@ -16,6 +16,8 @@ const plural = (k: number, one: string) => n(k, one);
 /** "Calls: …" and "Called by: …" for a part: the parts it is linked to, one click each. The map draws only the strongest links at rest; every link is here. */
 export function PartLinks({ data, lens, id, mode, go }: Pick<Props, "data" | "lens" | "mode" | "go"> & { id: string }) {
   const parts = partsOf(data, lens.agent);
+  // the counts are one line; the names of one of them open under it
+  const [shown, setShown] = useState<string | null>(null);
   if (!parts) return null;
   const arrows = partArrows(data, new Set(lens.agent ? [] : [NO_AGENT]), mode);
   // a use of a changed variable is not a call: the two are said apart
@@ -38,24 +40,47 @@ export function PartLinks({ data, lens, id, mode, go }: Pick<Props, "data" | "le
     ["Called by", side(false)],
     ["Its variables are used by", side(false, true)],
   ] as const;
-  if (!rows.some(([, l]) => l.length)) return null;
+  const some = rows.filter(([, l]) => l.length > 0);
+  if (!some.length) return null;
+  const unit = (word: string) => (word.includes("ariables") ? "use" : "call");
+  const list = some.find(([word]) => word === shown)?.[1];
   return (
-    <div className="part-links">
-      {rows.map(
-        ([word, list]) =>
-          list.length > 0 && (
-            <p key={word} className="small">
-              <b>{word}:</b>{" "}
-              {list.map(({ p, calls }, i) => (
-                <span key={p.id}>
-                  {i > 0 && ", "}
-                  <button type="button" className="call-link" onClick={() => go(partView(p))} title={`${calls} ${word.includes("ariables") ? "use" : "call"}${calls === 1 ? "" : "s"}`}>
-                    {p.title}
-                  </button>
-                </span>
-              ))}
-            </p>
+    <div className="part-links small">
+      <p className="part-heads">
+        {some.map(([word, l]) =>
+          l.length === 1 ? (
+            <span key={word}>
+              <span className="mut">{word}</span>{" "}
+              <button type="button" className="linkish" onClick={() => go(partView(l[0].p))} title={n(l[0].calls, unit(word))}>
+                {l[0].p.title}
+              </button>
+            </span>
+          ) : (
+            <button
+              key={word}
+              type="button"
+              className="linkish"
+              aria-expanded={shown === word}
+              onClick={() => setShown(shown === word ? null : word)}
+              title={shown === word ? "Hide the names" : "Show the names"}
+            >
+              {word} {l.length} parts
+              {shown === word ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+            </button>
           ),
+        )}
+      </p>
+      {list && (
+        <ul className="part-names">
+          {list.map(({ p, calls }) => (
+            <li key={p.id}>
+              <button type="button" className="linkish" onClick={() => go(partView(p))}>
+                {p.title}
+              </button>
+              <span className="mut">{n(calls, unit(shown!))}</span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -129,6 +154,12 @@ export function PartsList({ data, agent, seen, mode, go }: { data: Data; agent: 
   const STEP = 50;
   const shown = main.length <= head + 2 ? main : main.slice(0, head + extra);
   const more = main.length - shown.length;
+  // a change read by part has its parts on the map: the list would say them a second time, so it is one click away.
+  // A plan is answered in the list, and a narrow screen may not show the map, so there it stays open.
+  // A very large change has more parts than the map draws: there the list is the way to the rest, and it stays open too.
+  const onMap = parts.list.every((p) => !p.small || parts.smallDrawn.has(p.id));
+  const fold = !data.plan && main.length > 1 && onMap;
+  const narrow = typeof matchMedia === "function" && matchMedia("(max-width: 800px)").matches;
   return (
     <>
       {ticks && (
@@ -145,15 +176,35 @@ export function PartsList({ data, agent, seen, mode, go }: { data: Data; agent: 
           </span>
         </div>
       )}
-      <div className="cards">
-        {shown.map((p) => (
-          <PartCard key={p.id} p={p} done={done.has(p)} go={go} />
-        ))}
-      </div>
-      {shown.length < main.length && (
-        <button className="more" onClick={() => setExtra(extra + STEP)}>
-          {more <= STEP ? `Show the other ${more} part${more === 1 ? "" : "s"}` : `Show ${STEP} more of the other ${more.toLocaleString()} parts`}
-        </button>
+      {fold ? (
+        <details className="skipped fold parts-fold" open={narrow}>
+          <summary>
+            The parts as a list <span className="mut">· the map shows the same parts</span>
+          </summary>
+          <div className="cards">
+            {shown.map((p) => (
+              <PartCard key={p.id} p={p} done={done.has(p)} go={go} />
+            ))}
+          </div>
+          {shown.length < main.length && (
+            <button className="more" onClick={() => setExtra(extra + STEP)}>
+              {more <= STEP ? `Show the other ${more} part${more === 1 ? "" : "s"}` : `Show ${STEP} more of the other ${more.toLocaleString()} parts`}
+            </button>
+          )}
+        </details>
+      ) : (
+        <>
+          <div className="cards">
+            {shown.map((p) => (
+              <PartCard key={p.id} p={p} done={done.has(p)} go={go} />
+            ))}
+          </div>
+          {shown.length < main.length && (
+            <button className="more" onClick={() => setExtra(extra + STEP)}>
+              {more <= STEP ? `Show the other ${more} part${more === 1 ? "" : "s"}` : `Show ${STEP} more of the other ${more.toLocaleString()} parts`}
+            </button>
+          )}
+        </>
       )}
       {skim.length > 0 && (
         <details className="skipped">

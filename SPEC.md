@@ -223,6 +223,15 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
 - **Facts in view, explanations one click away.** A count worked out from the code is always
   shown. The sentences that say how to read a list ("a step set further right is called by the
   one above it") are behind "How to read this" beside the count.
+- **A thing is said once on the first screen.** By part the parts stand on the map, so the panel
+  beside it does not list them a second time: the list of parts, the biggest changes by file and
+  the rows of entry points are one click away, and what the author wrote is one row that opens.
+  Where the map cannot draw every part (a very large change), and for a plan, the list of parts
+  stays open, because it is then the way to the rest. In a part's panel the parts it calls and
+  is called by are one line of counts ("Called by 15 parts", "Calls 2 parts"); a click on a
+  count lists the names under it, each with its number of calls. A single part is named in the line.
+- **The key says the colours.** What each kind of line means, and what a click and a drag do, is
+  behind "Lines and clicks" in the key; the page remembers the choice.
 - **The details panel opens on a click and closes again** (the X, or `Esc`). It is secondary
   to the map; it never replaces the picture with a long list.
 - **Click a function**: its diff, per function, in one column or side by side (the reader

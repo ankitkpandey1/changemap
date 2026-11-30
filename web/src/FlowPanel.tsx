@@ -229,7 +229,7 @@ export function FlowView({ data, view, go, mode, lens }: Props & { view: { kind:
           : {flowWord(f)}. {flowSize(f)}.
         </p>
       )}
-      {lens.parts && isPartFlow(f) && <PartLinks data={data} lens={lens} id={partBox(view.index)} mode={mode} go={go} />}
+      {lens.parts && isPartFlow(f) && <PartLinks key={view.index} data={data} lens={lens} id={partBox(view.index)} mode={mode} go={go} />}
       {first && (
         <button className="btn primary" onClick={() => go({ kind: "flow", index: view.index, stop: first.stop })} title="Open the first changed step. Then n and p move along the flow.">
           Start at step {first.stop.n} <ChevronRight size={14} aria-hidden="true" />

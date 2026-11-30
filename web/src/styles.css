@@ -3081,3 +3081,58 @@ header .send-bar .btn {
 .react-flow__node.sized .box-top {
   align-items: flex-start;
 }
+
+/* a list that is on the map already, one click away */
+.fold > summary {
+  padding: 8px 12px;
+  font-weight: 600;
+}
+.fold > summary .mut {
+  font-weight: 400;
+}
+.author summary {
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+.author h3 .plain {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+.author details {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  background: none;
+}
+
+/* the parts a part calls and is called by: counts in one line, the names of one of them under it */
+.part-heads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin: 6px 0;
+}
+.part-heads .linkish svg {
+  vertical-align: -2px;
+}
+.part-names {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 4px 0 4px 10px;
+  border-left: 2px solid var(--line);
+  max-height: 240px;
+  overflow: auto;
+}
+.part-names li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+}
+.part-names .mut {
+  flex: none;
+}

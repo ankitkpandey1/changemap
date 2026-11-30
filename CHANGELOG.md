@@ -31,6 +31,15 @@ All notable changes are listed here. The format follows
   "Uses", "Called by") are gone; the lists below the code carry them. When the function was
   reached on a flow, its calls are in the order they run and a name goes to its step on that
   flow.
+- The first screen says a thing once. By part, the panel beside the map no longer lists the
+  parts a second time: the list of parts, the biggest changes by file and the rows of entry
+  points are one click away, and the author's words are one row that opens. For a plan, and for
+  a change with more parts than the map draws, the list stays open.
+- A part's panel says how many parts it calls and is called by in one line ("Called by 15
+  parts"); a click on a count lists the names, each with its number of calls. It used to name
+  every one in bold links.
+- The key shows the colours. The kinds of line, and what a click and a drag do, are behind
+  "Lines and clicks".
 - Fewer words at rest. The words that say how to read the parts and the steps are behind
   "How to read this"; the counts stay in view. A step in a part's panel is two lines: its name,
   then its module, what happened to it and its marks. The card of edits in one file shows the

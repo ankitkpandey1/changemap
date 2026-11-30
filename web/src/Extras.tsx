@@ -21,20 +21,23 @@ export function AuthorWords({ data }: { data: Data }) {
       )}
     </>
   );
+  const said = [commits.length && `${n(commits.length, "commit subject")}`, about && "the description"].filter(Boolean).join(" and ");
   return (
     <section className="author" aria-label="The author's words">
-      <h3>The author's words</h3>
-      <p className="mut small">
-        {[commits.length && `${n(commits.length, "commit subject")}`, about && "the description"].filter(Boolean).join(" and ")}, as the author wrote{" "}
-        {commits.length + (about ? 1 : 0) > 1 ? "them" : "it"}. The script does not check them against the code.
-      </p>
       {long ? (
         <details>
-          <summary>Show what the author wrote</summary>
+          <summary>
+            <b>The author's words</b> <span className="mut small">· {said} · not checked against the code</span>
+          </summary>
           {body}
         </details>
       ) : (
-        body
+        <>
+          <h3>
+            The author's words <span className="mut small plain">· not checked against the code</span>
+          </h3>
+          {body}
+        </>
       )}
     </section>
   );

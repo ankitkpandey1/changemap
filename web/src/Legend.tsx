@@ -41,6 +41,22 @@ export function Legend({
       /* the choice lasts for this visit only */
     }
   };
+  // at rest the key says the colours; what each kind of line means, and what a click does, is one click away
+  const [more, setMore] = useState(() => {
+    try {
+      return localStorage.getItem("changemap:legend-more") === "yes";
+    } catch {
+      return false;
+    }
+  });
+  const flipMore = () => {
+    setMore(!more);
+    try {
+      localStorage.setItem("changemap:legend-more", more ? "no" : "yes");
+    } catch {
+      /* the choice lasts for this visit only */
+    }
+  };
   const Chev = shut ? ChevronUp : ChevronDown;
   return (
     <div className="legend" role="group" aria-label="Key" tabIndex={0}>
@@ -81,15 +97,19 @@ export function Legend({
             <i className="d-solid" />
             exists today
           </span>
-          <span>
-            <i className="ln l-now dashed-key" />
-            call to add
-          </span>
-          <span>
-            <i className="ln l-before dashed-key" />
-            call to remove
-          </span>
-          {byPart && (
+          {more && (
+            <>
+              <span>
+                <i className="ln l-now dashed-key" />
+                call to add
+              </span>
+              <span>
+                <i className="ln l-before dashed-key" />
+                call to remove
+              </span>
+            </>
+          )}
+          {more && byPart && (
             <span title="By part: a dotted line joins a part to the part read after it where the plan names no call between the two. It is the reading order, not a call.">
               <i className="ln l-order" />
               read next, no call
@@ -135,31 +155,35 @@ export function Legend({
               variable
             </span>
           )}
-          <span>
-            <i className="ln l-now" />
-            new call
-          </span>
-          <span>
-            <i className="ln l-before" />
-            call removed
-          </span>
-          <span>
-            <i className="ln l-guess" />
-            matched by name only
-          </span>
-          {refs && (
+          {more && (
+            <>
+              <span>
+                <i className="ln l-now" />
+                new call
+              </span>
+              <span>
+                <i className="ln l-before" />
+                call removed
+              </span>
+              <span>
+                <i className="ln l-guess" />
+                matched by name only
+              </span>
+            </>
+          )}
+          {more && refs && (
             <span>
               <i className="ln l-ref" />
               refers to, does not call
             </span>
           )}
-          {byPart && (
+          {more && byPart && (
             <span title="By part: a dotted line joins a part to the part read after it where the code shows no call between the two. It is the reading order, not a call.">
               <i className="ln l-order" />
               read next, no call
             </span>
           )}
-          {vars && (
+          {more && vars && (
             <span title="A function reads or writes the variable the arrow points at. Nothing is called.">
               <svg className="use-key" width="26" height="10" viewBox="0 0 26 10" aria-hidden="true">
                 <path d="M1 5H24M19 1L24 5L19 9" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -181,7 +205,12 @@ export function Legend({
           </span>
         </>
       )}
-      {!shut && <span className="mut hint">Click a box to open it. Drag a box to move it, its corner to resize it. An arrow means calls.</span>}
+      {!shut && more && <span className="mut hint">Click a box to open it. Drag a box to move it, its corner to resize it. An arrow means calls.</span>}
+      {!shut && (
+        <button className="linkish" onClick={flipMore} aria-expanded={more} title={more ? "Show only the colours" : "Show what each kind of line means, and what a click or a drag does"}>
+          {more ? "Less" : "Lines and clicks"}
+        </button>
+      )}
       <a href="https://github.com/ankitkpandey1/changemap/issues/new?template=feedback.yml" target="_blank" rel="noreferrer">
         Feedback
       </a>

@@ -263,8 +263,7 @@ function Overview({ data, go, lens, seen, mode }: Props) {
         </>
       ) : (
         <>
-          <h2>The change at a glance</h2>
-          <p className="mut small">The numbers, the parts and the biggest changes are worked out from the code of the two commits. No AI wrote them.</p>
+          <h2 title="The numbers, the parts and the biggest changes are worked out from the code of the two commits. No AI wrote them.">The change at a glance</h2>
         </>
       )}
       {data.notice && mods.length > 0 && (
@@ -309,8 +308,9 @@ function Overview({ data, go, lens, seen, mode }: Props) {
                   </>
                 }
               >
-                A part is changed functions that call each other{h.vars > 0 ? ", with the variables they use" : ""}. The map draws the parts in the order to read them, a part before the parts it
-                calls, and the smaller ones in a grid below. Click one to open it. Start opens the first change of part 1; Next then goes on, part after part, to the last change.
+                The numbers and the parts are worked out from the code of the two commits. No AI wrote them. A part is changed functions that call each other
+                {h.vars > 0 ? ", with the variables they use" : ""}. The map draws the parts in the order to read them, a part before the parts it calls, and the smaller ones in a grid below. Click
+                one to open it. Start opens the first change of part 1; Next then goes on, part after part, to the last change.
               </Explain>
             </>
           )}
@@ -347,10 +347,9 @@ function Overview({ data, go, lens, seen, mode }: Props) {
               .join(", ")}
             . Open one to see what it runs, before and now.
           </p>
-          {entries.slice(0, 5).map((i) => (
-            <FlowRow key={i} data={data} index={i} go={go} />
-          ))}
-          {entries.length > 5 && (
+          {/* by part an entry point is a part on the map already: its rows are one click away, not listed a second time */}
+          {!showParts && entries.slice(0, 5).map((i) => <FlowRow key={i} data={data} index={i} go={go} />)}
+          {(showParts || entries.length > 5) && (
             <button className="more" onClick={() => go({ kind: "flows" })}>
               All {entries.length} entry points <ArrowRight size={14} aria-hidden="true" />
             </button>
@@ -358,14 +357,22 @@ function Overview({ data, go, lens, seen, mode }: Props) {
         </>
       )}
 
-      {!judged && (
-        <>
-          <h3>Biggest changes</h3>
-          {big.map((id) => (
-            <ModRow key={id} data={data} id={id} go={go} />
-          ))}
-        </>
-      )}
+      {!judged &&
+        (showParts ? (
+          <details className="skipped fold">
+            <summary>Biggest changes by file · {big.length}</summary>
+            {big.map((id) => (
+              <ModRow key={id} data={data} id={id} go={go} />
+            ))}
+          </details>
+        ) : (
+          <>
+            <h3>Biggest changes</h3>
+            {big.map((id) => (
+              <ModRow key={id} data={data} id={id} go={go} />
+            ))}
+          </>
+        ))}
 
       <OtherFiles data={data} />
 
