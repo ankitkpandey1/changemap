@@ -46,6 +46,8 @@ All notable changes are listed here. The format follows
 - The key shows the colours and, by part, the dotted line "read next, no call". The other
   kinds of line, and what a click and a drag do, are behind "Lines and clicks".
 - A list the reader opened stays open: the page remembers it.
+- A new or deleted function shown as plain code wraps its long lines, with the same Wrap
+  button as a diff.
 - Fewer words at rest. The words that say how to read the parts and the steps are behind
   "How to read this"; the counts stay in view. A step in a part's panel is two lines: its name,
   then its module, what happened to it and its marks. The card of edits in one file shows the

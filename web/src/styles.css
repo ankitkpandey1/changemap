@@ -3136,3 +3136,7 @@ header .send-bar .btn {
 .part-names .mut {
   flex: none;
 }
+.code-bar {
+  justify-content: flex-end;
+  padding: 4px 6px 0;
+}

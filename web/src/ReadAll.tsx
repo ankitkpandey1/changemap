@@ -114,13 +114,13 @@ export function ReadAll({ data, flow, mode, go, onClose }: { data: Data; flow: n
 }
 
 /** The button that opens the reading view, and takes the map to the step that was being read when it closes. */
-export function ReadButton({ data, flow, mode, go }: { data: Data; flow: number; mode: Props["mode"]; go: Props["go"] }) {
+export function ReadButton({ data, flow, mode, go, what = "part" }: { data: Data; flow: number; mode: Props["mode"]; go: Props["go"]; what?: "part" | "flow" }) {
   const [open, setOpen] = useState(false);
   if (!stopsOf(data, flow, mode).length) return null;
   return (
     <>
-      <button className="btn" onClick={() => setOpen(true)} title="All the code of this part, one function under the other, in run order">
-        <BookOpen size={14} aria-hidden="true" /> Read this part top to bottom
+      <button className="btn" onClick={() => setOpen(true)} title={`All the code of this ${what}, one function under the other, in run order`}>
+        <BookOpen size={14} aria-hidden="true" /> Read this {what} top to bottom
       </button>
       {open && (
         <ReadAll

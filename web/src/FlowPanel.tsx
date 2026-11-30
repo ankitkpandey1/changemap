@@ -236,7 +236,7 @@ export function FlowView({ data, view, go, mode, lens }: Props & { view: { kind:
         </button>
       )}
       <p>
-        <ReadButton data={data} flow={view.index} mode={mode} go={go} />
+        <ReadButton data={data} flow={view.index} mode={mode} go={go} what={isPartFlow(f) ? "part" : "flow"} />
       </p>
       {!!f.unknown?.length && (
         <p className="note small">

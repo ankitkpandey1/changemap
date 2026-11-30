@@ -674,8 +674,18 @@ export function Code({ text, kind, start = 1, file }: { text: string; kind: "sam
       ),
     [lines],
   );
+  // the same choice as in a diff: a long line is wrapped, so its end is never off the right edge
+  const [wrap, setWrap] = useStored<boolean>("changemap:wrap", true);
+  const long = cols > 80;
   return (
-    <div className="diff" tabIndex={0} role="group" aria-label="Code" style={{ "--cols": cols } as React.CSSProperties}>
+    <div className={`diff${wrap ? " diff-wrap" : ""}`} tabIndex={0} role="group" aria-label="Code" style={{ "--cols": cols } as React.CSSProperties}>
+      {long && (
+        <div className="diff-bar code-bar">
+          <button className="btn small-btn" aria-pressed={wrap} onClick={() => setWrap(!wrap)} title={wrap ? "Long lines are wrapped. Press to keep each line on one row." : "Wrap long lines"}>
+            <WrapText size={13} aria-hidden="true" /> Wrap
+          </button>
+        </div>
+      )}
       {lines.slice(0, limit).map((t, i) => (
         <div key={i} className={`dl dl-${kind}`}>
           <span className="ln-no">{start + i}</span>
