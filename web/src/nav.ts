@@ -308,6 +308,11 @@ export function stepFrom(data: Data, view: View, mode: Mode, dir: 1 | -1): View 
   return list[to] ? { kind: "flow", index: view.index, stop: list[to].stop } : null;
 }
 
+/** A change with no parts: every function worth reading, in the order of the map. */
+function plainOrder(data: Data): { id: string; index: number }[] {
+  return Object.entries(data.mods).flatMap(([id, m]) => m.fns.flatMap((f, index) => (f.docs_only ? [] : [{ id, index }])));
+}
+
 /** One change in the order the whole change is read in, and the part that draws it. */
 export interface TourStop {
   part: Part;
@@ -338,7 +343,8 @@ export function tourOf(data: Data, agent: boolean): Tour | null {
     const stops: TourStop[] = [];
     const span = new Map<Part, [number, number]>();
     for (const p of parts.list) {
-      const own = p.fns.filter((f) => f.index >= 0 && !f.docs);
+      // a function two parts name is a change of the one part that draws it, so the walk meets it once
+      const own = p.fns.filter((f) => f.index >= 0 && !f.docs && parts.home.get(`${f.mod}\0${f.name}`) === p);
       span.set(p, [stops.length, own.length]);
       for (const f of own) stops.push({ part: p, mod: f.mod, fn: f.name, index: f.index });
     }
@@ -383,7 +389,12 @@ export function tourLeft(data: Data, agent: boolean, seen: Set<string>, mode: Mo
 /** Where a view is in the walk: its part, and which change of all it is. */
 export function tourAt(data: Data, agent: boolean, view: View): { part: Part | null; parts: number; change: number | null; total: number } | null {
   const t = tourOf(data, agent);
-  if (!t) return null;
+  if (!t) {
+    // a change with no parts: its functions in the order of the map
+    const all = plainOrder(data);
+    const k = view.kind === "fn" ? all.findIndex((x) => x.id === view.id && x.index === view.index) : -1;
+    return k < 0 ? null : { part: null, parts: 0, change: k + 1, total: all.length };
+  }
   const out = (part: Part | null, k: number | undefined) => ({ part, parts: t.parts.list.filter((p) => p.n > 0).length, change: k === undefined ? null : k + 1, total: t.stops.length });
   if (view.kind === "fn") {
     const k = t.at.get(`${view.id}\0${data.mods[view.id]?.fns[view.index]?.name}`);
@@ -405,7 +416,12 @@ export function tourAt(data: Data, agent: boolean, view: View): { part: Part | n
  */
 export function tourStep(data: Data, agent: boolean, view: View, mode: Mode, dir: 1 | -1): View | null {
   const t = tourOf(data, agent);
-  if (!t) return stepFrom(data, view, mode, dir);
+  if (!t) {
+    if (view.kind !== "fn") return stepFrom(data, view, mode, dir);
+    const all = plainOrder(data);
+    const to = all[all.findIndex((x) => x.id === view.id && x.index === view.index) + dir];
+    return to && all.some((x) => x.id === view.id && x.index === view.index) ? { kind: "fn", ...to } : null;
+  }
   // from the page of a part: Next is its first change, Previous the last change of the part before
   const edge = (p: Part) => (dir > 0 ? t.span.get(p)![0] - 1 : t.span.get(p)![0]);
   let i: number;

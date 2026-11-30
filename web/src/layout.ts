@@ -575,7 +575,8 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
   const rowEnd = new Map<number, number>();
   for (const n of main) rowEnd.set(rowOf.get(n.id)!, Math.max(rowEnd.get(rowOf.get(n.id)!) ?? 0, at.get(n.id)!.y + dims(n).height));
   // each part and the one read after it
-  const path = main.slice(1).map((n, i): [string, string] => [main[i].id, n.id]);
+  // a part that is drawn here out of its turn, a smaller one that was opened, is joined to nothing
+  const path = main.slice(1).flatMap((n, i): [string, string][] => (n.seq && main[i].seq && n.seq === main[i].seq + 1 ? [[main[i].id, n.id]] : []));
   const next = new Set(path.map(([p, q]) => pairKey(p, q)));
   // the smaller parts: a compact grid under the picture, a heading for the lot and one for each folder, the most changed folder first
   const headings: NonNullable<Placed["headings"]> = [];
@@ -746,7 +747,8 @@ async function layParts(data: Data, open: Set<string>, spare: boolean, top: VNod
       };
       const spots = tries.map((d) => along(pts, d));
       const costs = spots.map(hit);
-      const c = spots[costs.indexOf(Math.min(...costs))] ?? along(pts, Math.min(60, len / 2));
+      // on the short line between two cards of a row the words sit in the middle of the gap
+      const c = len < GAP_X + 40 ? along(pts, len / 2) : (spots[costs.indexOf(Math.min(...costs))] ?? along(pts, Math.min(60, len / 2)));
       route.label = c;
       labels.push({ x: c.x - w / 2, y: c.y - LABEL_H / 2, w, h: LABEL_H });
     }

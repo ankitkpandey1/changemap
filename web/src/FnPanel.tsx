@@ -111,18 +111,6 @@ export function Signature({ f, mode = "change" }: { f: Fn; mode?: Props["mode"] 
 export function TourBar({ data, agent, view, mode, go }: { data: Data; agent: boolean; view: View; mode: Props["mode"]; go: Props["go"] }) {
   const [prev, next] = [tourStep(data, agent, view, mode, -1), tourStep(data, agent, view, mode, 1)];
   const at = tourAt(data, agent, view);
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if (document.querySelector('[aria-modal="true"]')) return;
-      const el = document.activeElement;
-      if (e.ctrlKey || e.metaKey || e.altKey || (el instanceof HTMLElement && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)))) return;
-      // j and k do what n and p do, which the page handles everywhere
-      if (e.key === "j" && next) go(next);
-      else if (e.key === "k" && prev) go(prev);
-    };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  });
   const what = data.plan && !data.built ? "planned change" : hasVars(data) ? "change" : "changed function";
   const stop = view.kind === "flow" ? view.stop : undefined;
   const f = view.kind === "flow" ? data.flows![view.index] : null;

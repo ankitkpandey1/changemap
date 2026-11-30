@@ -497,6 +497,7 @@ export function partsTree(data: Data, open: Set<string>): VNode[] {
       open: isOpen,
       children: isOpen ? partChildren(data, p) : [],
       small: p.small,
+      seq: p.n,
       folder,
       ...(p.small && smalls.total > smalls.drawn.size ? { smallTotal: smalls.total, folderTotal: smalls.folders.get(folder ?? "other") } : {}),
     });

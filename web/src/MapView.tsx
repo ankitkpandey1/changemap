@@ -1069,8 +1069,8 @@ export function MapView({
             data: {
               path: wayRoutes.has(a.id) ? rounded(wayRoutes.get(a.id)!.pts, 8) : route ? rounded(route.pts, route.round) : listLine(a),
               color,
-              // between parts the count is said on the strong lines and on the ones of the box in focus
-              text: wayRoutes.has(a.id) ? wayRoutes.get(a.id)!.label : partsLens && thin && w < 3 ? undefined : words || undefined,
+              // between parts the count is said on the line from a part to the next, on the strong lines and on the ones of the box in focus
+              text: wayRoutes.has(a.id) ? wayRoutes.get(a.id)!.label : partsLens && thin && w < 3 && !rest.has(a.id) ? undefined : words || undefined,
               at: wayRoutes.has(a.id) ? wayRoutes.get(a.id)!.at : route?.label,
             },
             className: `arrow a-${kind}${way ? " way" : ""}${thin ? " thin" : ""}${on ? "" : " dim"}${picked === a.id ? " picked" : ""}${verdict === "reject" ? " rej" : ""}`,

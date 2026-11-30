@@ -379,6 +379,8 @@ export interface VNode {
   children: VNode[];
   /** by part: a smaller part, drawn as a compact card in the grid below the layered picture */
   small?: boolean;
+  /** by part: the part's number in the order the change is read in */
+  seq?: number;
   /** by part: the folder a smaller part is grouped under */
   folder?: string;
   /** by part, when not every smaller part is drawn: how many there are, and how many in this one's folder */

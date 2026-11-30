@@ -260,8 +260,9 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
         // back to the opening picture; once more closes the summary
         if (loc.view.kind !== "overview") go({ mode: loc.mode, view: { kind: "overview" }, panel: true });
         else go({ mode: loc.mode, view: { kind: "overview" } });
-      } else if ((e.key === "n" || e.key === "p") && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const to = tourStep(data, lens.agent, loc.view, loc.mode, e.key === "n" ? 1 : -1);
+      } else if (["n", "p", "j", "k"].includes(e.key) && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // j and k do what n and p do
+        const to = tourStep(data, lens.agent, loc.view, loc.mode, e.key === "n" || e.key === "j" ? 1 : -1);
         if (to) go({ mode: loc.mode, view: to, panel: true });
       } else if (asking && KEYS[e.key] && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey) {
         // the answer keys press the buttons of the open panel, so a key and a click do the same

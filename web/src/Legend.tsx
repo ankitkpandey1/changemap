@@ -89,6 +89,12 @@ export function Legend({
             <i className="ln l-before dashed-key" />
             call to remove
           </span>
+          {byPart && (
+            <span title="By part: a dotted line joins a part to the part read after it where the plan names no call between the two. It is the reading order, not a call.">
+              <i className="ln l-order" />
+              read next, no call
+            </span>
+          )}
           <span className="mut" title="Dashed means planned by the agent. It is a claim, not computed from code.">
             {asking ? "dashed: planned, not code yet" : "dashed: what the plan said"}
           </span>
