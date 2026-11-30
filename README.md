@@ -21,7 +21,7 @@ lines into one offline HTML page: a call-graph diff you can click through.
   used, no tokens are spent, and it gives no verdict.
 - **No clone needed.** Give it a pull request address.
 
-![The page opens on the parts of a change, opens one part, steps through it along the heavy next arrows, follows a call in the code to its step, and reads the whole part top to bottom](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/demo.gif)
+![The page opens on the parts of a change, opens one part as a list of steps top to bottom, steps through it with the code beside it, follows a call in the code to its step, and reads the whole part top to bottom](https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/demo.gif)
 
 ## Install
 
@@ -82,7 +82,7 @@ exact lines only where you choose.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot-dark.png">
-  <img alt="changemap on a real pull request: one part opened at step 1, with heavy arrows to the five functions it calls next and the code beside it, each call linked to its step" src="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot.png">
+  <img alt="changemap on a real pull request: one part opened as its steps top to bottom, step 1 picked, its code beside it right under its name, each call linked to its step" src="https://raw.githubusercontent.com/ankitkpandey1/changemap/main/docs/screenshot.png">
 </picture>
 
 - **Parts first.** When the change has parts, the page opens on them and the flows through

@@ -2918,3 +2918,9 @@ header .send-bar .btn {
 .step-main .step-tags {
   margin-top: 0;
 }
+
+/* the map's toolbar: a button keeps its words on one line; the note beside it gives way */
+.pill {
+  flex: none;
+  white-space: nowrap;
+}

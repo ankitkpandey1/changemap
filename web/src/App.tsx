@@ -662,7 +662,11 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
                   Drawing the map…
                 </span>
               )}
-              {lay && lay.plain.size > 0 && <span className="map-note">{lay.plain.size.toLocaleString()} more arrows show when you point at a box or click it</span>}
+              {lay && lay.plain.size > 0 && (
+                <span className="map-note" title="The other arrows of a box are drawn when you point at it or click it">
+                  {lay.plain.size.toLocaleString()} more arrows: point at a box or click it
+                </span>
+              )}
             </div>
           </div>
           <Legend
