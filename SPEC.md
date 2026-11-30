@@ -224,7 +224,9 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
 - **Click a function**: its diff, per function, in one column or side by side (the reader
   chooses), with tabs What changed, Whole file, Before and Now. The code comes first, right
   under the name. One line above it counts what is around the function (Calls, Uses, Called by,
-  Flows, Tests); each count goes to its list, and the lists stand below the code. A removed run of three or more
+  Flows, Tests); each count goes to its list, and the lists stand below the code. A call is
+  listed once. When the function was reached on a flow, its calls are in the order they run and
+  a name goes to its step on that flow. A removed run of three or more
   lines that is added again elsewhere is tagged as moved. A line that stays where it was and only
   starts further in or out is shown once, marked as indent only. `j` and `k`, and the Previous and Next buttons,
   walk through the changes in the reading order of the parts.
@@ -303,7 +305,8 @@ Words on the page follow AGENTS.md rule 3. Test the wording on someone new to th
   Parts with no call between them are laid out one by one and packed into rows; otherwise the
   layered layout stacks them into one tall column.
 - Lay out the union of before and after once, so boxes never move between views (an opened
-  part is laid out for the side shown; see section 3).
+  part is laid out for the side shown; see "One layout for Before, Now and What changed"
+  above).
 - Layout must be deterministic for a given delta.
 - Build with `npm run build` in `web/`. The built page is about 1.9 MB, most of it ELK. There
   is no size budget beyond that. Target: a 10,000-line pull request opens in under 2 seconds
@@ -500,3 +503,24 @@ were opened in full; treat details as leads to check, not as settled fact.
   Hence tree-sitter plus our own resolver.
 - Nearby tools are compared in the README ("How it compares"). They were read about, not
   all run.
+
+A second pass was done on 2026-11-30 for the way the page is laid out. Each source below was
+found by a web search and its abstract or summary was read; the full texts were not.
+
+- Of five rules for drawing a graph that were tested on readers, fewer crossing lines helped
+  understanding by far the most; fewer bends and more symmetry helped less (Purchase, "Which
+  Aesthetic Has the Greatest Effect on Human Understanding?", Graph Drawing 1997, LNCS 1353,
+  doi:10.1007/3-540-63938-1_67). Hence an opened part is a list with one short line per step,
+  and the other calls are drawn only for the step picked or pointed at.
+- About four things can be held in mind at once (Cowan, "The magical number 4 in short-term
+  memory", Behavioral and Brain Sciences 24(1), 2001, doi:10.1017/S0140525X01003922; the
+  figure is argued over in the replies printed with it). Hence a step's place says who calls
+  it, so the reader does not carry an arrow across the map, and a panel says each thing once.
+- Put what matters most first and the detail after it, because a reader may stop at any point
+  (Schade, "Inverted Pyramid: Writing for Comprehension", Nielsen Norman Group, 2018). Hence
+  a function's panel starts with its code, and the lists around it stand below.
+- Show the main things first and put the rest one step away; what is on the first screen is
+  read as what matters (Nielsen, "Progressive Disclosure", Nielsen Norman Group). "Get rid of
+  half the words on each page, then get rid of half of what's left" (Krug, "Don't Make Me
+  Think", chapter "Omit needless words"). Hence the words that say how to read a list are
+  behind "How to read this", and the counts worked out from the code stay in view.

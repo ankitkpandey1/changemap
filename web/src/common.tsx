@@ -140,7 +140,24 @@ export function Explain({ fact, children }: { fact: ReactNode; children: ReactNo
   );
 }
 
-export function CallList({ data, calls, side, go, own, quiet }: { data: Data; calls: Call[]; side: "a" | "b"; go: Props["go"]; own?: boolean; quiet?: boolean }) {
+export function CallList({
+  data,
+  calls,
+  side,
+  go,
+  own,
+  quiet,
+  asGiven,
+}: {
+  data: Data;
+  calls: Call[];
+  side: "a" | "b";
+  go: Props["go"];
+  own?: boolean;
+  quiet?: boolean;
+  /** the list is already in the order to read it (the order the calls run); else new and removed calls come first */
+  asGiven?: boolean;
+}) {
   if (!calls.length && quiet) return null;
   if (!calls.length) return <p className="mut">None found. The script follows direct calls and emitted events; a call through an object it cannot type is not seen.</p>;
   const order = { now: 0, before: 1, both: 2 };
@@ -149,7 +166,7 @@ export function CallList({ data, calls, side, go, own, quiet }: { data: Data; ca
   return (
     <Paged
       step={60}
-      items={[...calls].sort((x, y) => order[x.when] - order[y.when])}
+      items={asGiven ? calls : [...calls].sort((x, y) => order[x.when] - order[y.when])}
       show={(c, i) => {
         const mod = side === "a" ? c.a : c.b;
         const fn = side === "a" ? c.fa : c.fb;

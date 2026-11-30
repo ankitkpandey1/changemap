@@ -257,8 +257,10 @@ export function FlowView({ data, view, go, mode, lens }: Props & { view: { kind:
           </>
         }
       >
-        Steps are in the order the calls are written in the code. A step set further right is called by the one above it. Click a step to see its code; then <kbd>n</kbd> and <kbd>p</kbd> go to the
-        next and the previous.
+        {f.together && f.together !== "variables"
+          ? `These are changed functions in the same ${f.together === "class" ? "class" : "file"}. They do not call each other, so no step is set to the right. `
+          : "Steps are in the order the calls are written in the code. A step set further right is called by the one above it. "}
+        Click a step to see its code; then <kbd>n</kbd> and <kbd>p</kbd> go to the next and the previous.
         {[...f.before, ...f.now].some((x) => x.v) && " A step with the variable mark is a changed variable; the step above it reads or writes it."}
         {[...f.before, ...f.now].some((x) => x.r) && " A step marked “named above, called later” is only named by the one above it, for example in a table; something else calls it later."}
       </Explain>

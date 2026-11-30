@@ -2404,10 +2404,6 @@ select:focus-visible,
   font: 600 11px/18px var(--sans, system-ui);
 }
 
-.next-calls p {
-  margin: 4px 0;
-}
-
 /* calls in the code that can be followed */
 .what a {
   padding: 6px 0;
@@ -2923,4 +2919,14 @@ header .send-bar .btn {
 .pill {
   flex: none;
   white-space: nowrap;
+}
+
+/* the note goes under the buttons when there is no room beside them; it is never squeezed into a column */
+.map-top {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.map-note {
+  flex: 0 1 auto;
+  min-width: 230px;
 }

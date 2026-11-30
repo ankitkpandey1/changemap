@@ -14,6 +14,10 @@ All notable changes are listed here. The format follows
 - In Before and in Now an opened part holds the steps of that side only, closed up.
 - A function's panel starts with its code. One line above the code counts its calls, uses,
   callers, flows and tests; each count goes to its list, which now stands below the code.
+- A function's calls are listed once. The names that stood beside the code ("Calls next",
+  "Uses", "Called by") are gone; the lists below the code carry them. When the function was
+  reached on a flow, its calls are in the order they run and a name goes to its step on that
+  flow.
 - Fewer words at rest. The words that say how to read the parts and the steps are behind
   "How to read this"; the counts stay in view. A step in a part's panel is two lines: its name,
   then its module, what happened to it and its marks. The card of edits in one file shows the

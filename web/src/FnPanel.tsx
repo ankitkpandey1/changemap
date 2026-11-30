@@ -228,79 +228,6 @@ function Facts({ items }: { items: [label: string, n: number | null, id: string]
   );
 }
 
-/** Where the flow goes from this function, and who calls it, as names that can be clicked. */
-function NextCalls({ data, id, name, flow, mode, go }: { data: Data; id: string; name: string; flow?: { index: number; stop: Stop }; mode: Props["mode"]; go: Props["go"] }) {
-  const stops = flow ? stopsOf(data, flow.index, mode) : [];
-  const to = (mod: string, fn: string): View => {
-    const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
-    const at = stops.find((w) => w.step.m === mod && w.step.fn === fn);
-    if (flow && at) return { kind: "flow", index: flow.index, stop: at.stop };
-    return index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod };
-  };
-  const all = allCalls(data);
-  const pick = (list: typeof all, side: "a" | "b") => {
-    const seen = new Set<string>();
-    return list.filter((c) => {
-      const k = side === "a" ? `${c.a}:${c.fa}` : `${c.b}:${c.fb}`;
-      return !callHidden(mode === "before" ? "before" : "now", c.when) && !seen.has(k) && !!seen.add(k);
-    });
-  };
-  // the calls that are steps of the flow come first, in step order; then the rest
-  const rank = (c: (typeof all)[number]) => {
-    const i = stops.findIndex((w) => w.step.m === c.b && w.step.fn === c.fb);
-    return i < 0 ? 1e6 : i;
-  };
-  const outOf = all.filter((c) => c.a === id && c.fa === name && !(c.b === id && c.fb === name)).sort((x, y) => rank(x) - rank(y));
-  const next = pick(
-    outOf.filter((c) => !c.use),
-    "b",
-  );
-  const uses = pick(
-    outOf.filter((c) => c.use),
-    "b",
-  );
-  const isVar = !!varOf(data, id, name);
-  const from = pick(
-    all.filter((c) => c.b === id && c.fb === name && !(c.a === id && c.fa === name)),
-    "a",
-  );
-  const links = (list: typeof all, side: "a" | "b") =>
-    list.slice(0, 8).map((c, i) => {
-      const [m, f] = side === "a" ? [c.a, c.fa] : [c.b, c.fb];
-      return (
-        <span key={m + f}>
-          {i > 0 && ", "}
-          <button className="linkish" onClick={() => go(to(m, f))} title={data.mods[m].name}>
-            <code>{f}</code>
-          </button>
-        </span>
-      );
-    });
-  if (!next.length && !from.length && !uses.length) return null;
-  return (
-    <div className="next-calls">
-      {next.length > 0 && (
-        <p>
-          <b>Calls next:</b> {links(next, "b")}
-          {next.length > 8 && <span className="mut small"> and {next.length - 8} more, listed below</span>}
-        </p>
-      )}
-      {uses.length > 0 && (
-        <p>
-          <b>Uses:</b> {links(uses, "b")}
-          {uses.length > 8 && <span className="mut small"> and {uses.length - 8} more, listed below</span>}
-        </p>
-      )}
-      {from.length > 0 && (
-        <p>
-          <b>{isVar ? "Used by:" : "Called by:"}</b> {links(from, "a")}
-          {from.length > 8 && <span className="mut small"> and {from.length - 8} more, listed below</span>}
-        </p>
-      )}
-    </div>
-  );
-}
-
 /** The flows a function is on, each one a click back to the flow at this function. */
 function onFlows(data: Data, id: string, name: string) {
   const every = flowsAt(data, id, name);
@@ -452,8 +379,25 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
   // Before leaves out the calls that are new, Now the ones that were removed
   const calls = allCalls(data).filter((c) => !callHidden(mode, c.when));
   const into = calls.filter((c) => !c.ref && c.b === view.id && c.fb === f.name);
-  const out = calls.filter((c) => !c.ref && !c.use && c.a === view.id && c.fa === f.name);
-  const uses = calls.filter((c) => c.use && c.a === view.id && c.fa === f.name);
+  // on a flow, the calls that are its steps come first, in step order, and a name goes to its step: the reader stays on the flow
+  const stops = flow ? stopsOf(data, flow.index, mode) : [];
+  const rank = (c: Call) => {
+    const i = stops.findIndex((w) => w.step.m === c.b && w.step.fn === c.fb);
+    return i < 0 ? 1e6 : i;
+  };
+  const inOrder = (list: Call[]) =>
+    flow
+      ? list
+          .map((c, i) => ({ c, i }))
+          .sort((x, y) => rank(x.c) - rank(y.c) || x.i - y.i)
+          .map(({ c }) => c)
+      : list;
+  const out = inOrder(calls.filter((c) => !c.ref && !c.use && c.a === view.id && c.fa === f.name));
+  const uses = inOrder(calls.filter((c) => c.use && c.a === view.id && c.fa === f.name));
+  const goIn: Props["go"] = (v) => {
+    const at = v.kind === "fn" ? stops.find((w) => w.step.m === v.id && w.step.fn === data.mods[v.id].fns[v.index]?.name) : undefined;
+    go(flow && at ? { kind: "flow", index: flow.index, stop: at.stop } : v);
+  };
   const intoRefs = calls.filter((c) => c.ref && c.b === view.id && c.fb === f.name);
   const outRefs = calls.filter((c) => c.ref && c.a === view.id && c.fa === f.name);
   const tests = testFilesFor(data, view.id, f.name);
@@ -498,7 +442,30 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
         <FnCode key={view.id + view.index} m={m} f={f} mode={mode} />
       </CallLinks.Provider>
       <div id="fn-around" className="fn-around">
-        <NextCalls data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />
+        {f.var ? (
+          <div id="fn-called-by">
+            <UsedBy data={data} f={f} calls={into} mode={mode} go={goIn} />
+          </div>
+        ) : (
+          <>
+            <h3 id="fn-calls">{flow ? "Calls, in the order they run" : "Calls"}</h3>
+            <CallList data={data} calls={out} side="b" go={goIn} asGiven={!!flow} />
+            {uses.length > 0 && (
+              <>
+                <h3 id="fn-uses">Uses</h3>
+                <p className="mut small">Changed variables this function reads or writes.</p>
+                <CallList data={data} calls={uses} side="b" go={goIn} quiet asGiven={!!flow} />
+              </>
+            )}
+            <h3 id="fn-called-by">Is called by</h3>
+            {f.route && (
+              <p className="mut">
+                Run by the framework for <span className="route">{f.route}</span>.
+              </p>
+            )}
+            {(!f.route || into.length > 0) && <CallList data={data} calls={into} side="a" go={goIn} />}
+          </>
+        )}
         {flow && <ReachedFrom data={data} id={view.id} name={f.name} flow={flow} mode={mode} go={go} />}
         <div id="fn-flows">
           <OnFlows data={data} id={view.id} name={f.name} now={flow?.index ?? null} go={go} />
@@ -520,30 +487,6 @@ export function FnView({ data, view, go, mode, lens, flow }: Props & { view: { k
         {f.kind !== "new" && <Source data={data} side="before" file={m.file} line={f.bline} />}
         {f.kind !== "gone" && <Source data={data} side="now" file={m.file} line={f.hline} />}
       </p>
-      {f.var ? (
-        <div id="fn-called-by">
-          <UsedBy data={data} f={f} calls={into} mode={mode} go={go} />
-        </div>
-      ) : (
-        <>
-          <h3 id="fn-called-by">Is called by</h3>
-          {f.route && (
-            <p className="mut">
-              Run by the framework for <span className="route">{f.route}</span>.
-            </p>
-          )}
-          {(!f.route || into.length > 0) && <CallList data={data} calls={into} side="a" go={go} />}
-          <h3 id="fn-calls">Calls</h3>
-          <CallList data={data} calls={out} side="b" go={go} />
-          {uses.length > 0 && (
-            <>
-              <h3 id="fn-uses">Uses</h3>
-              <p className="mut small">Changed variables this function reads or writes.</p>
-              <CallList data={data} calls={uses} side="b" go={go} quiet />
-            </>
-          )}
-        </>
-      )}
       {(intoRefs.length > 0 || outRefs.length > 0) && (
         <>
           {outRefs.length > 0 && (

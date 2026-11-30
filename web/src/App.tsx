@@ -664,7 +664,7 @@ export function App({ source, link }: { source: Data; link: Link | null }) {
               )}
               {lay && lay.plain.size > 0 && (
                 <span className="map-note" title="The other arrows of a box are drawn when you point at it or click it">
-                  {lay.plain.size.toLocaleString()} more arrows: point at a box or click it
+                  {lay.plain.size.toLocaleString()} more {lay.plain.size === 1 ? "arrow" : "arrows"}: point at a box or click it
                 </span>
               )}
             </div>
