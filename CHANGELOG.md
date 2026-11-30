@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0]
+
 ### Added
 - A plan can name variables to add, change or delete (Python only): a `variables` list in a
   module of the plan file, with the functions that use each. They are drawn as variable boxes,

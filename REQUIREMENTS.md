@@ -214,7 +214,7 @@ is the product; if research shows a better form for some part, the builder may u
 - Design choices are checked against research and the current state of the art, and the
   sources are written down.
 
-## Known gaps between this file and what exists (version 1.0.2 and the unreleased changes in CHANGELOG.md)
+## Known gaps between this file and what exists (version 1.1.0)
 
 Done:
 
