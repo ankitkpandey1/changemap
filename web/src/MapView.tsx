@@ -227,7 +227,7 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
   // the corner that makes a box larger or smaller: a long name is read in full in a wider box
   const grip = (
     <span
-      className="grip nopan nodrag"
+      className="box-grip nopan nodrag"
       title="Drag to make this box larger or smaller"
       aria-hidden="true"
       onPointerDown={(e) => {

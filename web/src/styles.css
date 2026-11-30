@@ -3052,7 +3052,7 @@ header .send-bar .btn {
 }
 
 /* the corner of a box that makes it larger or smaller */
-.grip {
+.box-grip {
   position: absolute;
   right: 1px;
   bottom: 1px;
@@ -3064,9 +3064,9 @@ header .send-bar .btn {
   background: linear-gradient(135deg, transparent 0 50%, var(--mut) 50% 58%, transparent 58% 70%, var(--mut) 70% 78%, transparent 78%);
   z-index: 3;
 }
-.box:hover > .grip,
-.shell:hover > .grip,
-.dragging-box .grip {
+.box:hover > .box-grip,
+.shell:hover > .box-grip,
+.dragging-box .box-grip {
   opacity: 0.75;
 }
 .react-flow__node.sized .box-name,
