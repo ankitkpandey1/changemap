@@ -219,7 +219,7 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
   if (d.kind === "part") {
     const c = d.part!;
     return (
-      <div className={`box nopan ${cls}${c.skim ? " skim" : ""}`} title={d.label} onPointerDown={grab}>
+      <div className={`box nopan ${cls}${c.skim ? " skim" : ""}${!c.built && c.count.includes(",") ? " long-foot" : ""}`} title={d.label} onPointerDown={grab}>
         {handles}
         <span className="box-top">
           <ChevronRight size={14} aria-hidden="true" className="chev" />

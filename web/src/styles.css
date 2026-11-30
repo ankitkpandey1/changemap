@@ -2208,6 +2208,14 @@ select:focus-visible,
   font-size: 13px;
   margin-top: auto;
 }
+/* a count that names variables too takes two rows: the line above gives one of its two */
+.k-part.long-foot .box-line {
+  -webkit-line-clamp: 1;
+  flex-shrink: 0;
+}
+.k-part.long-foot .part-foot {
+  line-height: 1.25;
+}
 .part-foot .box-counts,
 .part-foot .c-add,
 .part-foot .c-del,
