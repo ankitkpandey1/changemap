@@ -128,6 +128,17 @@ function Counts({ d }: { d: BoxData }) {
   );
 }
 
+/** True when a part card's count row is too long for one row: functions, variables, lines and the three counts. */
+function longFoot(d: BoxData): boolean {
+  const c = d.part;
+  if (!c || c.built || !c.lines || !c.count.includes(",")) return false;
+  const words = `${c.count} · +${c.lines[0].toLocaleString()} −${c.lines[1].toLocaleString()}`.length;
+  const counts = [d.added, d.removed, d.changed].filter((n) => n > 0);
+  const digits = counts.reduce((sum, n) => sum + String(n).length + 1, 0) + Math.max(0, counts.length - 1);
+  // about 6.4px a letter of the words, 7.8px a letter of the counts, 8px between them, in a card 290px wide
+  return words * 6.4 + digits * 7.8 + 8 > 268;
+}
+
 function Bar({ d }: { d: BoxData }) {
   const total = d.added + d.removed + d.changed;
   if (!total) return null;
@@ -219,7 +230,7 @@ function BoxNode({ id, data: d }: NodeProps<Node<BoxData>>) {
   if (d.kind === "part") {
     const c = d.part!;
     return (
-      <div className={`box nopan ${cls}${c.skim ? " skim" : ""}${!c.built && c.count.includes(",") ? " long-foot" : ""}`} title={d.label} onPointerDown={grab}>
+      <div className={`box nopan ${cls}${c.skim ? " skim" : ""}${longFoot(d) ? " long-foot" : ""}`} title={d.label} onPointerDown={grab}>
         {handles}
         <span className="box-top">
           <ChevronRight size={14} aria-hidden="true" className="chev" />
