@@ -198,7 +198,8 @@ shows it on a public pull request, `examples/plan-loop.html` shows a plan, and
   to the map; it never replaces the picture with a long list.
 - **Click a function**: its diff, per function, in one column or side by side (the reader
   chooses), with tabs What changed, Whole file, Before and Now. A removed run of three or more
-  lines that is added again elsewhere is tagged as moved. `j` and `k`, and the Previous and Next buttons,
+  lines that is added again elsewhere is tagged as moved. A line that stays where it was and only
+  starts further in or out is shown once, marked as indent only. `j` and `k`, and the Previous and Next buttons,
   walk through the changed functions in map order.
 - **Click an arrow**: the pairs of calls behind it, added and removed.
 - **How it runs (flows).** Routes, tasks and event listeners that are new, moved, removed or

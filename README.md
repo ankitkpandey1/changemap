@@ -106,7 +106,9 @@ exact lines only where you choose.
 - **Flags.** Flag any box, arrow or flow and write a note. Copy the notes or download them as
   Markdown to give to the author or to an AI agent. They stay in your browser.
 - **Side by side.** A function's diff shows in one column or side by side. Code that moved
-  inside a function is tagged "moved to line N".
+  inside a function is tagged "moved to line N". A line that only starts further in or out (a
+  block put under a new `try:` or `if`) is shown once and marked, not as one line removed and
+  one added, so the lines that are really new stand out. A call that can be followed is blue.
 - **Keys.** `/` searches and Enter opens the first thing found, `Esc` returns to the whole
   picture, `j` and `k` go to the next or previous changed function, `?` lists every key. Back
   and Forward work. Light and dark theme.

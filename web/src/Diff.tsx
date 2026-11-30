@@ -4,10 +4,25 @@ import { createPortal } from "react-dom";
 import { Maximize2, WrapText, X } from "lucide-react";
 import { useStored } from "./flags";
 
-/** `from` is a run of removed lines that reappears elsewhere, `to` is where it reappears. */
-type Kind = "same" | "add" | "del" | "from" | "to";
+/**
+ * `from` is a run of removed lines that reappears elsewhere, `to` is where it reappears. `dent` is a line that
+ * stands where it stood and only starts further in or out (a block put under a new `try:` or `if`): it is shown
+ * once, as it is now, where a removed and an added copy would hide the lines that are really new.
+ */
+type Kind = "same" | "add" | "del" | "from" | "to" | "dent";
 /** a and b are real line numbers in the old and the new text; `mark` is the part of the line that differs from its partner */
-type Line = { kind: Kind; text: string; a: number | null; b: number | null; mark?: [number, number]; move?: { n: number; at: number } };
+type Line = {
+  kind: Kind;
+  text: string;
+  a: number | null;
+  b: number | null;
+  mark?: [number, number];
+  move?: { n: number; at: number };
+  /** on a `dent` line: the line as it was */
+  was?: string;
+  /** on the first `dent` line of a block: how many lines the block has */
+  dent?: number;
+};
 
 /** Above this many table cells the middle of a diff is shown as removed, then added, instead of matched. */
 const TABLE_LIMIT = 25_000_000;
@@ -50,9 +65,62 @@ export function diffLines(before: string, now: string, startA = 1, startB = 1): 
   }
   for (let k = 0; k < tail; k++) out.push({ kind: "same", text: a[a.length - tail + k], a: startA + a.length - tail + k, b: startB + b.length - tail + k });
   // when the table was too big, every line of the middle is removed and added: a "move" would be every line
+  if (matched) markDents(out);
   if (matched) markMoves(out);
   markWords(out);
   return out;
+}
+
+/** Above this many cells a removed and an added run are not searched for lines that only moved in or out. */
+const DENT_LIMIT = 4_000_000;
+
+/**
+ * Removed lines followed at once by added lines: the lines that are in both, in the same order, and differ only in
+ * how far in they start become one `dent` line each. What is left removed or added is what really changed.
+ */
+function markDents(lines: Line[]) {
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].kind !== "del") continue;
+    let d = i;
+    while (d < lines.length && lines[d].kind === "del") d++;
+    let e = d;
+    while (e < lines.length && lines[e].kind === "add") e++;
+    const [gone, came] = [lines.slice(i, d), lines.slice(d, e)];
+    const [n, m] = [gone.length, came.length];
+    if (!m || (n + 1) * (m + 1) > DENT_LIMIT) {
+      i = e - 1;
+      continue;
+    }
+    const alike = (p: number, q: number) => key(gone[p]) !== "" && key(gone[p]) === key(came[q]);
+    const t: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let p = n - 1; p >= 0; p--) for (let q = m - 1; q >= 0; q--) t[p][q] = alike(p, q) ? t[p + 1][q + 1] + 1 : Math.max(t[p + 1][q], t[p][q + 1]);
+    const pairs: [number, number][] = [];
+    for (let p = 0, q = 0; p < n && q < m;) {
+      if (alike(p, q)) pairs.push([p++, q++]);
+      else if (t[p + 1][q] >= t[p][q + 1]) p++;
+      else q++;
+    }
+    // a lone bracket that matches is no sign of a block that moved in: one real line has to
+    if (!pairs.some(([p]) => key(gone[p]).length > 2)) {
+      i = e - 1;
+      continue;
+    }
+    const out: Line[] = [];
+    let [p0, q0] = [0, 0];
+    for (const [p, q] of pairs) {
+      out.push(...gone.slice(p0, p), ...came.slice(q0, q), { kind: "dent", text: came[q].text, was: gone[p].text, a: gone[p].a, b: came[q].b });
+      [p0, q0] = [p + 1, q + 1];
+    }
+    out.push(...gone.slice(p0), ...came.slice(q0));
+    for (let k = 0; k < out.length; k++) {
+      if (out[k].kind !== "dent" || out[k - 1]?.kind === "dent") continue;
+      let end = k;
+      while (out[end]?.kind === "dent") end++;
+      out[k].dent = end - k;
+    }
+    lines.splice(i, e - i, ...out);
+    i += out.length - 1;
+  }
 }
 
 const key = (l: Line) => l.text.trim();
@@ -101,6 +169,15 @@ function markMoves(lines: Line[]) {
   }
 }
 
+const WORD_CHAR = /\w/;
+/** A mark never cuts a word in two: it grows to the start and the end of the words it touches. */
+function wholeWords(text: string, s: number, e: number): [number, number] {
+  const inWord = (k: number) => k > 0 && k < text.length && WORD_CHAR.test(text[k - 1]) && WORD_CHAR.test(text[k]);
+  while (inWord(s)) s--;
+  while (e > s && inWord(e)) e++;
+  return [s, e];
+}
+
 /** A removed run followed by an added run: pair the lines in order and mark what sits between the shared start and end. */
 function markWords(lines: Line[]) {
   for (let i = 0; i < lines.length;) {
@@ -121,8 +198,8 @@ function markWords(lines: Line[]) {
       while (t < o.text.length - s && t < w.text.length - s && o.text[o.text.length - 1 - t] === w.text[w.text.length - 1 - t]) t++;
       // two lines that share almost nothing are different lines, not an edit; a mark would only add noise
       if (s + t < Math.min(o.text.length, w.text.length) / 3) continue;
-      o.mark = [s, o.text.length - t];
-      w.mark = [s, w.text.length - t];
+      o.mark = wholeWords(o.text, s, o.text.length - t);
+      w.mark = wholeWords(w.text, s, w.text.length - t);
     }
     i = e;
   }
@@ -161,7 +238,10 @@ function onlySpacing(gone: Line[], came: Line[], free: boolean, blocks: boolean)
 
 /** Why a run of changed lines may be folded into one line, or null when it must be read. */
 function trivial(run: Line[], free: boolean, blocks: boolean): string | null {
-  const [gone, came] = [run.filter((l) => l.kind === "del"), run.filter((l) => l.kind === "add")];
+  const [gone, came] = [
+    run.filter((l) => l.kind === "del" || l.kind === "dent").map((l) => (l.kind === "dent" ? { ...l, text: l.was ?? l.text } : l)),
+    run.filter((l) => l.kind === "add" || l.kind === "dent"),
+  ];
   if (onlySpacing(gone, came, free, blocks)) return "in spacing";
   if (run.some((l) => l.text.trim()) && run.every((l) => !l.text.trim() || IMPORT.test(l.text))) return "in imports";
   return null;
@@ -187,9 +267,10 @@ function items(lines: Line[], free: boolean, blocks: boolean): Item[] {
   };
   for (let i = 0; i < lines.length; i++) {
     const kind = lines[i].kind;
-    if (kind === "add" || kind === "del") {
+    const changed = (k: Kind) => k === "add" || k === "del" || k === "dent";
+    if (changed(kind)) {
       let j = i;
-      while (j < lines.length && (lines[j].kind === "add" || lines[j].kind === "del")) j++;
+      while (j < lines.length && changed(lines[j].kind)) j++;
       const run = lines.slice(i, j);
       const why = trivial(run, free, blocks);
       if (why) out.push({ quiet: run, why });
@@ -207,10 +288,14 @@ function items(lines: Line[], free: boolean, blocks: boolean): Item[] {
   return out;
 }
 
-const SIGN: Record<Kind, string> = { add: "+", del: "−", same: " ", from: "»", to: "»" };
+const SIGN: Record<Kind, string> = { add: "+", del: "−", same: " ", from: "»", to: "»", dent: "⇥" };
 
-function Text({ l }: { l: Line }) {
-  const tag = l.move && <span className="mv-tag">{l.kind === "from" ? `moved to line ${l.move.at}` : `moved from line ${l.move.at}`}</span>;
+function Text({ l, narrow }: { l: Line; narrow?: boolean }) {
+  const tag = l.move ? (
+    <span className="mv-tag">{l.kind === "from" ? `moved to line ${l.move.at}` : `moved from line ${l.move.at}`}</span>
+  ) : l.dent && !narrow ? (
+    <span className="mv-tag dent-tag">{l.dent === 1 ? "same line, only the indent changed" : `${l.dent} lines the same, only the indent changed`}</span>
+  ) : null;
   if (!l.mark || l.mark[0] === l.mark[1])
     return (
       <>
@@ -250,14 +335,15 @@ function Half({ l, side, first }: { l: Line | null; side: "a" | "b"; first: bool
     <div className={`dl dh dl-${l.kind}`} data-first={first || undefined}>
       <span className="ln-no">{l[side] ?? ""}</span>
       <span className="ln-sign">{SIGN[l.kind]}</span>
-      <Text l={l} />
+      {/* half the width: the count above the code says how many lines only moved in or out */}
+      <Text l={l} narrow />
     </div>
   );
 }
 
 function Quiet({ run, why, split, first }: { run: Line[]; why: string; split: boolean; first: Line | null }) {
   const [open, setOpen] = useState(false);
-  const n = Math.max(run.filter((l) => l.kind === "del").length, run.filter((l) => l.kind === "add").length);
+  const n = Math.max(run.filter((l) => l.kind !== "add").length, run.filter((l) => l.kind !== "del").length);
   if (!open)
     return (
       <button className="dl dl-fold" onClick={() => setOpen(true)} aria-expanded="false">
@@ -290,6 +376,10 @@ function Pairs({ lines, first }: { lines: Line[]; first: Line | null }) {
     if (l.kind === "same") {
       flush();
       rows.push([l, l]);
+    } else if (l.kind === "dent") {
+      // the line as it was on the left, as it is on the right
+      flush();
+      rows.push([{ ...l, text: l.was ?? l.text, dent: undefined }, l]);
     } else (l.kind === "del" || l.kind === "from" ? left : right).push(l);
   }
   flush();
@@ -427,6 +517,7 @@ export function Diff(props: DiffProps) {
   }, [first, style]);
   const count = (k: Kind) => lines.filter((l) => l.kind === k).length;
   const moved = count("from");
+  const dented = count("dent");
   // A huge change is drawn a part at a time: thousands of rows make the page slow to open and to scroll.
   const [budget, more] = useState(DRAWN);
   const [shown, left] = useMemo(() => {
@@ -443,7 +534,8 @@ export function Diff(props: DiffProps) {
     <>
       <div className="diff-bar">
         <p className="mut diff-count">
-          <span className="c-add">+{count("add")}</span> <span className="c-del">−{count("del")}</span> lines{moved > 0 && <span className="c-mv"> · {moved} moved</span>}
+          <span className="c-add">+{count("add") + dented}</span> <span className="c-del">−{count("del") + dented}</span> lines{moved > 0 && <span className="c-mv"> · {moved} moved</span>}
+          {dented > 0 && <span className="c-mv"> · {dented} only moved in or out</span>}
         </p>
         <div className="seg small-seg" role="group" aria-label="How to show the code">
           {(["unified", "split"] as const).map((s) => (
