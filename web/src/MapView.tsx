@@ -20,7 +20,7 @@ import { Bot, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CirclePlus, Ci
 import { absolute, arrowWords, BEND, elbow, HEAD, type Placed, type Pt } from "./layout";
 import { BY_PART, LOOSE, NO_AGENT } from "./lens";
 import { builtWords, partsOf } from "./parts";
-import { arrows, boxName, classesOf, clsStatus, drawnIn, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, things, tree, type VNode } from "./model";
+import { arrows, boxName, classesOf, clsStatus, drawnIn, fnHidden, fnsOf, fnTally, modHidden, parseCls, parseFn, pkgLine, pkgStatus, quiet, tally, things, tree, valueOf, type VNode } from "./model";
 import type { Mark } from "./watch";
 import { WORD, type Data, type Mod, type Mode, type Status, type Verdict } from "./types";
 
@@ -602,6 +602,14 @@ export function MapView({
     [layout],
   );
   const { nodes, lit, hidden, counts } = useMemo(() => {
+    // Before and Now show a variable's value on that side, where What changed shows "0.2 → 0.25"
+    const sideValue = (id: string, sub: string | undefined, isVar: boolean) => {
+      if (!isVar || !sub || (mode !== "before" && mode !== "now") || !id.startsWith("f:")) return sub;
+      const { mod, fn } = parseFn(id);
+      const f = data.mods[mod]?.fns.find((x) => x.var && x.name === fn);
+      const both = f && valueOf(f);
+      return f && both && sub.endsWith(both) ? sub.slice(0, sub.length - both.length) + valueOf(f, mode) : sub;
+    };
     const nodes: Node<BoxData>[] = [];
     const lit = new Set<string>();
     const hidden = new Set<string>();
@@ -759,7 +767,7 @@ export function MapView({
           ...d,
           kind: n.kind,
           label: n.label,
-          sub: n.sub,
+          sub: sideValue(n.id, n.sub, !!n.var),
           isVar: !!n.var,
           open: n.open,
           dim: false,

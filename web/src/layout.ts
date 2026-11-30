@@ -96,9 +96,12 @@ export function arrowWords(a: Arrow) {
   if (a.planned) return "\u2713";
   if (a.s.startsWith("f:") || a.t.startsWith("f:")) return "";
   // an arrow that is only uses of variables says so: nothing is called along it
-  const use = a.uses > 0 && a.uses === a.calls.length ? (a.added + a.gone === 1 ? " use" : " uses") : "";
   const words = [a.added && `${a.added} new`, a.gone && `${a.gone} gone`].filter(Boolean).join(" · ");
-  return words && use ? `${words}${use}` : words;
+  if (!words || !a.uses || a.uses !== a.calls.length) return words;
+  // "8 new uses", "1 use gone"; with both, the word goes first so that it reads for both counts
+  if (a.added && a.gone) return `uses: ${words}`;
+  const k = a.added + a.gone;
+  return a.added ? `${k} new ${k === 1 ? "use" : "uses"}` : `${k} ${k === 1 ? "use" : "uses"} gone`;
 }
 
 const MONO = () => getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace";

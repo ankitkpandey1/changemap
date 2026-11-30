@@ -252,7 +252,7 @@ function build(data: Data, withAgent: boolean): Parts | null {
   for (const p of list) {
     if (p.by === "agent") continue;
     if (p.together === "variables") {
-      p.starts = "Changed variables that no one part above uses, each with the functions that use it.";
+      p.starts = "Changed variables that several parts use, or none, each with the functions that use it.";
       continue;
     }
     if (p.together) {

@@ -155,13 +155,36 @@ function valueIn(text: string): string | null {
   return m ? m[1] : null;
 }
 /** A variable's change in a few words, for its box: "0.2 → 0.25", "= 30", "was "EUR"". */
-export function valueOf(f: Fn): string {
+export function valueOf(f: Fn, mode?: Mode): string {
   const [was, is] = [written(f, f.before), written(f, f.now)];
+  // Before and Now show the one side: what it was, what it is
+  if (mode === "before") return was;
+  if (mode === "now") return is;
   if (f.kind === "new") return is;
   if (f.kind === "gone") return `was ${valueIn(was) ?? was}`;
   const [a, b] = [valueIn(was), valueIn(is)];
+  // the first line reads the same on both sides (a later line changed, or the line moved): say it once
+  if (was === is) return is;
   // the value is the same and something else on the line changed (its type, say): show the lines as written
   return a !== null && b !== null && a !== b ? `${a} → ${b}` : `${was} → ${is}`;
+}
+
+/** Where a function uses a changed variable: the file, the line and the code, from the variable's own lists. */
+export function whereUsed(data: Data, c: Call): [string, number, string] | undefined {
+  if (!c.use) return undefined;
+  const v = data.mods[c.b]?.fns.find((f) => f.var && f.name === c.fb);
+  if (!v) return undefined;
+  const from = data.mods[c.a];
+  // a function of a file that was not edited is listed under its own file's name, not under the box it is drawn in
+  const mine = (u: string) => u.endsWith(` · ${c.fa}`) && (from.status === "other" || u === `${from.name} · ${c.fa}`);
+  for (const [users, at] of [
+    [v.used_now, v.at_now],
+    [v.used_before, v.at_before],
+  ] as const) {
+    const i = (users ?? []).findIndex(mine);
+    if (i >= 0 && at?.[i]?.[1]) return at[i];
+  }
+  return undefined;
 }
 
 const fnCache = new WeakMap<Data, Map<string, FnBox[]>>();

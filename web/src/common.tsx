@@ -5,7 +5,7 @@ import type { Answers } from "./answers";
 import type { Mark } from "./watch";
 import type { Lens } from "./lens";
 import { partFor } from "./parts";
-import { fnId, quiet, tally, valueOf, type Arrow, type Call } from "./model";
+import { fnId, quiet, tally, whereUsed, valueOf, type Arrow, type Call } from "./model";
 import { WORD, changeWord, type Data, type Mod, type Mode, type View } from "./types";
 
 export interface Props {
@@ -137,6 +137,7 @@ export function CallList({ data, calls, side, go, own, quiet }: { data: Data; ca
         const mod = side === "a" ? c.a : c.b;
         const fn = side === "a" ? c.fa : c.fb;
         const index = data.mods[mod].fns.findIndex((f) => f.name === fn);
+        const at = whereUsed(data, c);
         return (
           <Row key={i} onClick={() => go(index >= 0 ? { kind: "fn", id: mod, index } : { kind: "mod", id: mod })} right={<span className={`when w-${c.when}`}>{whenWord(c)}</span>}>
             {own && side === "b" && (
@@ -155,6 +156,14 @@ export function CallList({ data, calls, side, go, own, quiet }: { data: Data; ca
                 <ArrowRight size={13} aria-label={c.ref ? "refers to" : c.use ? "uses" : "calls"} />
                 <code>{c.fb}</code>
               </>
+            )}
+            {at && (
+              <span className="use-at">
+                <span className="mut">
+                  {at[0]}:{at[1]}
+                </span>
+                <code>{at[2]}</code>
+              </span>
             )}
           </Row>
         );
